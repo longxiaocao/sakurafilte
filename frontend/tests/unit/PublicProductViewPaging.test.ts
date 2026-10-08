@@ -73,4 +73,30 @@ describe('PublicProductView 机型分页', () => {
     expect(wrapper.find('[data-testid="next-page"]').exists()).toBe(true)
     wrapper.unmount()
   })
+
+  it('较早的请求先完成时，不能提前关闭较新请求的 loading', async () => {
+    const page2 = deferred<any>()
+    const page3 = deferred<any>()
+    getMachineApplicationsPage.mockReturnValueOnce(page2.promise).mockReturnValueOnce(page3.promise)
+    const wrapper = mount(PublicProductView, {
+      global: { stubs: { 'el-pagination': paginationStub, 'el-button': true, 'el-table': tableStub, 'el-table-column': true, 'el-image': true, 'el-icon': true }, directives: { loading: {} } }
+    })
+    await vi.waitFor(() => expect(getByOem).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(wrapper.text()).toContain('120 条'))
+
+    const setup = wrapper.vm.$.setupState as any
+    const request2 = setup.loadMachinePage(2)
+    const request3 = setup.loadMachinePage(3)
+    page2.resolve({ items: [{ make: '旧页' }], total: 120, page: 2 })
+    await request2
+
+    expect(setup.machinePageLoading).toBe(true)
+    expect(wrapper.text()).not.toContain('旧页')
+
+    page3.resolve({ items: [{ make: '新页' }], total: 120, page: 3 })
+    await request3
+    expect(setup.machinePageLoading).toBe(false)
+    expect(wrapper.text()).toContain('新页')
+    wrapper.unmount()
+  })
 })
