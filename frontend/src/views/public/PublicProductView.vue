@@ -32,8 +32,11 @@ const machinePage = ref(1)
 const machinePageLoading = ref(false)
 const machinePageError = ref('')
 const machinePageSize = 50
+let machinePageRequestId = 0
 
 async function load() {
+  // 产品路由变化时作废未完成的分页请求，避免旧产品响应污染新页面。
+  machinePageRequestId++
   loading.value = true
   err.value = ''
   try {
@@ -51,22 +54,23 @@ async function load() {
 
 async function loadMachinePage(page: number) {
   if (!data.value) return
+  const requestId = ++machinePageRequestId
   const requestedSlug = slug.value
   const requestedProductId = data.value.id
   machinePageLoading.value = true
   machinePageError.value = ''
   try {
     const result = await productApi.getMachineApplicationsPage(slug.value, page, machinePageSize)
-    if (data.value?.id === requestedProductId && slug.value === requestedSlug) {
+    if (requestId === machinePageRequestId && data.value?.id === requestedProductId && slug.value === requestedSlug) {
       data.value.machineApplications = result.items
       data.value.machineApplicationCount = result.total
       machinePage.value = result.page
     }
   } catch (e: any) {
-    if (data.value?.id === requestedProductId && slug.value === requestedSlug)
+    if (requestId === machinePageRequestId && data.value?.id === requestedProductId && slug.value === requestedSlug)
       machinePageError.value = e?.problem?.detail || e?.response?.data?.detail || e?.message || '机型数据加载失败'
   } finally {
-    machinePageLoading.value = false
+    if (requestId === machinePageRequestId) machinePageLoading.value = false
   }
 }
 
@@ -195,6 +199,7 @@ const stats = computed(() => {
 
 // 清理 OG meta (避免页面切换残留)
 onUnmounted(() => {
+  machinePageRequestId++
   for (const el of ogTags) el.remove()
   ogTags = []
   document.title = 'SakuraFilter'
