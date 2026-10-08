@@ -167,7 +167,7 @@ if [ "$MODE" = "apply" ]; then
     DB_COUNT=$(psql -t -A -c "SELECT COUNT(*) FROM ${MIGRATIONS_TABLE};" 2>/dev/null | tr -d ' ')
     EXTRA=$(psql -t -A -c "SELECT basename FROM ${MIGRATIONS_TABLE};" 2>/dev/null | while read -r f; do
         [ -n "$f" ] && [ ! -f "$MIGRATIONS_DIR/$f" ] && echo "$f"
-    done)
+    done || true)
     if [ "$DIR_COUNT" = "$DB_COUNT" ] && [ "$DIR_COUNT" -gt 0 ] && [ -z "$EXTRA" ]; then
         echo "    [OK] ${MIGRATIONS_TABLE} 完整一致 ($DB_COUNT/$DIR_COUNT, 无多余记录)"
     else
