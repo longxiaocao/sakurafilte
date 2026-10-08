@@ -357,4 +357,50 @@ public class AdminProductServiceIntegrationTests : PgIntegrationTestBase
         items.Should().ContainSingle();
         items[0].Mr1.Should().Be("MRSEA001");
     }
+
+    [Fact]
+    public async Task GetByIdAsync_WithMachineApplicationLimit_ReturnsFirstPageAndFullCount_Integration()
+    {
+        if (!IsEnabled) { _output.WriteLine("Skip: PG_TEST_CONNECTION_STRING 未配置"); return; }
+
+        await using var db = CreateDbContext();
+        var sut = CreateAdminProductService(db);
+        var created = await sut.CreateAsync(CreateForm("MRAPP001", "OEM-APP-001", apps: new()
+        {
+            CreateMachine("Volvo", "FMX"),
+            CreateMachine("Alexander Dennis", "Enviro 200"),
+            CreateMachine("Volvo", "FH")
+        }), "test-user", default);
+
+        var detail = await sut.GetByIdAsync(created.Id, default, machineApplicationsPageSize: 1);
+
+        detail.MachineApplications.Should().ContainSingle();
+        detail.MachineApplications[0].MachineBrand.Should().Be("Alexander Dennis");
+        detail.MachineApplicationCount.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task GetMachineApplicationsPageAsync_ReturnsStablePagesWithoutDroppingRows_Integration()
+    {
+        if (!IsEnabled) { _output.WriteLine("Skip: PG_TEST_CONNECTION_STRING 未配置"); return; }
+
+        await using var db = CreateDbContext();
+        var sut = CreateAdminProductService(db);
+        var created = await sut.CreateAsync(CreateForm("MRAPP002", "OEM-APP-002", apps: new()
+        {
+            CreateMachine("Volvo", "FMX"),
+            CreateMachine("Alexander Dennis", "Enviro 200"),
+            CreateMachine("Volvo", "FH")
+        }), "test-user", default);
+
+        var first = await sut.GetMachineApplicationsPageAsync(created.Id, page: 1, pageSize: 2);
+        var second = await sut.GetMachineApplicationsPageAsync(created.Id, page: 2, pageSize: 2);
+
+        first.Total.Should().Be(3);
+        first.Items.Should().HaveCount(2);
+        second.Total.Should().Be(3);
+        second.Items.Should().ContainSingle();
+        first.Items.Select(x => x.Id).Intersect(second.Items.Select(x => x.Id)).Should().BeEmpty();
+        first.Items.Concat(second.Items).Select(x => x.Id).Should().OnlyHaveUniqueItems();
+    }
 }

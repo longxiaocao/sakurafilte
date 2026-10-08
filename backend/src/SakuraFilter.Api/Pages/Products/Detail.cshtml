@@ -86,7 +86,7 @@
     @if (Model.Product.MachineApplications != null && Model.Product.MachineApplications.Count > 0)
     {
         <div class="section">
-            <h2>适配机型 (@Model.Product.MachineApplications.Count)</h2>
+            <h2>适配机型 (@Model.Product.MachineApplicationCount)</h2>
             <ul class="machine-list">
                 @foreach (var m in Model.Product.MachineApplications)
                 {

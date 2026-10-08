@@ -28,18 +28,45 @@ const slug = computed(() => String(route.params.oem3 ?? route.params.oem ?? ''))
 const data = ref<PublicProductDetail | null>(null)
 const loading = ref(false)
 const err = ref('')
+const machinePage = ref(1)
+const machinePageLoading = ref(false)
+const machinePageError = ref('')
+const machinePageSize = 50
 
 async function load() {
   loading.value = true
   err.value = ''
   try {
     data.value = await productApi.getByOem(slug.value)
+    machinePage.value = 1
+    machinePageError.value = ''
     applySeo()
   } catch (e: any) {
     err.value = e?.problem?.detail || e?.response?.data?.detail || e?.message || '加载失败'
     data.value = null
   } finally {
     loading.value = false
+  }
+}
+
+async function loadMachinePage(page: number) {
+  if (!data.value) return
+  const requestedSlug = slug.value
+  const requestedProductId = data.value.id
+  machinePageLoading.value = true
+  machinePageError.value = ''
+  try {
+    const result = await productApi.getMachineApplicationsPage(slug.value, page, machinePageSize)
+    if (data.value?.id === requestedProductId && slug.value === requestedSlug) {
+      data.value.machineApplications = result.items
+      data.value.machineApplicationCount = result.total
+      machinePage.value = result.page
+    }
+  } catch (e: any) {
+    if (data.value?.id === requestedProductId && slug.value === requestedSlug)
+      machinePageError.value = e?.problem?.detail || e?.response?.data?.detail || e?.message || '机型数据加载失败'
+  } finally {
+    machinePageLoading.value = false
   }
 }
 
@@ -161,7 +188,7 @@ const stats = computed(() => {
   if (!d) return []
   return [
     { label: '替代 OEM', value: d.crossReferences?.length ?? 0 },
-    { label: '适配车型', value: d.machineApplications?.length ?? 0 },
+    { label: '适配车型', value: d.machineApplicationCount ?? d.machineApplications?.length ?? 0 },
     { label: '图片', value: imageUrls.value.length }
   ]
 })
@@ -457,10 +484,10 @@ function numOrDash(v?: number | string) {
     <section v-if="data" class="mb-12">
       <div class="flex items-baseline justify-between hairline-b pb-2 mb-6">
         <h2 class="text-sm font-medium uppercase tracking-wider">适配车型</h2>
-        <span class="text-xs text-muted font-mono tabular-nums">{{ data.machineApplications?.length ?? 0 }} 条</span>
+        <span class="text-xs text-muted font-mono tabular-nums">{{ data.machineApplicationCount ?? data.machineApplications?.length ?? 0 }} 条</span>
       </div>
-      <el-table v-if="data.machineApplications && data.machineApplications.length > 0"
-        :data="data.machineApplications" size="small" max-height="500">
+      <el-table v-loading="machinePageLoading" v-if="data.machineApplications && data.machineApplications.length > 0"
+        :data="data.machineApplications" row-key="id" size="small" max-height="500">
         <el-table-column prop="machineBrand" label="品牌" width="140" />
         <el-table-column prop="machineModel" label="型号" width="160" />
         <el-table-column prop="modelName" label="名称" width="160" />
@@ -471,6 +498,16 @@ function numOrDash(v?: number | string) {
         <el-table-column prop="power" label="功率" width="100" />
       </el-table>
       <div v-else class="text-muted text-sm py-8 text-center">暂无适配车型</div>
+      <div v-if="machinePageError" class="text-sm text-danger mt-3" role="alert">{{ machinePageError }}</div>
+      <div v-if="(data.machineApplicationCount ?? 0) > machinePageSize" class="flex justify-center mt-4">
+        <el-pagination
+          :current-page="machinePage"
+          :page-size="machinePageSize"
+          :total="data.machineApplicationCount"
+          layout="prev, pager, next, total"
+          @current-change="loadMachinePage"
+        />
+      </div>
     </section>
 
     <!-- ===== 图片画廊 (全宽 grid) ===== -->

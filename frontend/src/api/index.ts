@@ -372,6 +372,10 @@ export const productApi = {
     //   encodeURIComponent 不会误伤: 斜杠是唯一会被编码成 %2F 的字符, replace 还原安全。
     return http.get(`/public/product/${encodeURIComponent(slug).replace(/%2F/g, '/')}`).then((r) => r.data)
   },
+  getMachineApplicationsPage(oem: string, page: number, pageSize = 50): Promise<import('./types').MachineApplicationsPage> {
+    const encodedOem = encodeURIComponent(oem).replace(/%2F/g, '/')
+    return http.get(`/public/product-applications/${encodedOem}`, { params: { page, pageSize } }).then((r) => r.data)
+  },
   // 同组其他 OEM 3 列表，参数使用公开 OEM3，服务端内部按 MR1 聚合。
   //   GET /api/public/products/{oem3}/sibling-oem3
   //   返回排序后列表 (brand_sort_order → sort_order), 前端不再二次排序

@@ -196,7 +196,10 @@ public record ProductDetailDto(
     List<XrefInfo> CrossReferences,
     List<MachineAppInfo> MachineApplications,
     List<ProductImageInfo> Images
-);
+)
+{
+    public int MachineApplicationCount { get; init; }
+}
 
 /// <summary>
 /// 客户端公开产品详情契约。
@@ -229,6 +232,8 @@ public record PublicProductDetailDto(
     List<MachineAppInfo> MachineApplications,
     List<PublicProductImageInfo> Images)
 {
+    public int MachineApplicationCount { get; init; }
+
     public static PublicProductDetailDto From(ProductDetailDto source)
     {
         // 公开主编号统一取首个已发布 OEM3；主表 OemNoDisplay 仅保留作无交叉引用时的兼容回退。
@@ -260,9 +265,13 @@ public record PublicProductDetailDto(
             .ToList(),
         source.MachineApplications,
         source.Images.Select(x => new PublicProductImageInfo(
-            x.Slot, x.ImageKey, x.ImageUrl, x.IsPrimary, x.OemNo3, x.ImageRole, x.ShowDimension)).ToList());
+            x.Slot, x.ImageKey, x.ImageUrl, x.IsPrimary, x.OemNo3, x.ImageRole, x.ShowDimension)).ToList())
+        { MachineApplicationCount = source.MachineApplicationCount };
     }
 }
+
+/// <summary>公开机型适配分页结果；Total 是产品完整适配行数。</summary>
+public record PublicMachineApplicationsPageDto(int Page, int PageSize, int Total, List<MachineAppInfo> Items);
 
 /// <summary>客户可见的 OEM3 交叉引用，不包含后台排序、状态和并发字段。</summary>
 public record PublicXrefInfo(

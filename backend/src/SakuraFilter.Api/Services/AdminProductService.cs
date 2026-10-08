@@ -627,8 +627,10 @@ public class AdminProductService
     }
 
     // ========== 详情 ==========
-    public async Task<ProductDetailDto> GetByIdAsync(long id, CancellationToken ct = default)
+    public async Task<ProductDetailDto> GetByIdAsync(long id, CancellationToken ct = default, int? machineApplicationsPageSize = null)
     {
+        if (machineApplicationsPageSize is < 1 or > 200)
+            throw new ArgumentOutOfRangeException(nameof(machineApplicationsPageSize), "机型分页大小必须在 1 到 200 之间");
         // 🔧 fix(2026-08-23 走查): 详情 4 查询并发 — 首次加载 ~1s → ~300ms
         //   WHY: 单 scoped DbContext 非线程安全 (共享锁使 Task.WhenAll 退化为串行);
         //   注入 IDbContextFactory 后用 4 个独立上下文真正并行 (max(单查询) ≈ 250ms)。
@@ -636,6 +638,7 @@ public class AdminProductService
         Product p;
         List<XrefInfo> xrefs;
         List<MachineAppInfo> apps;
+        int appCount;
         List<ProductImage> imageRows;
 
         if (_dbFactory is not null)
@@ -643,12 +646,14 @@ public class AdminProductService
             // 4 个查询各用独立 DbContext, 真正并发
             var pTask = QueryProductAsync(id, ct);
             var xrefsTask = QueryXrefsAsync(id, ct);
-            var appsTask = QueryAppsAsync(id, ct);
+            var appsTask = QueryAppsAsync(id, ct, machineApplicationsPageSize);
+            var appCountTask = QueryAppCountAsync(id, ct);
             var imageRowsTask = QueryImageRowsAsync(id, ct);
-            await Task.WhenAll(pTask, xrefsTask, appsTask, imageRowsTask);
+            await Task.WhenAll(pTask, xrefsTask, appsTask, appCountTask, imageRowsTask);
             p = await pTask;
             xrefs = await xrefsTask;
             apps = await appsTask;
+            appCount = await appCountTask;
             imageRows = await imageRowsTask;
         }
         else
@@ -673,9 +678,12 @@ public class AdminProductService
                 select new XrefInfo(x.Id, x.ProductName1, x.OemBrand, x.OemNo3, x.Oem2, x.SortOrder, x.MachineType, x.IsPublished, x.RowVersion)
             ).ToListAsync(ct);
 
-            apps = await _db.MachineApplications.AsNoTracking()
-                .Where(m => m.ProductId == id)
-                .Select(m => new MachineAppInfo(
+            var appsQuery = _db.MachineApplications.AsNoTracking().Where(m => m.ProductId == id);
+            appCount = await appsQuery.CountAsync(ct);
+            IQueryable<MachineApplication> orderedApps = OrderMachineApps(appsQuery);
+            if (machineApplicationsPageSize.HasValue)
+                orderedApps = orderedApps.Take(machineApplicationsPageSize.Value);
+            apps = await orderedApps.Select(m => new MachineAppInfo(
                     m.Id, m.MachineBrand, m.MachineModel, m.ModelName,
                     m.EngineBrand, m.EngineType, m.EngineEnergy,
                     m.ProductionDateStart, m.ProductionDateEnd,
@@ -685,8 +693,7 @@ public class AdminProductService
                     m.EngineDisplacement, m.NumberOfCylinders,
                     m.Gvwr, m.Tonnage, m.GeographicArea,
                     m.ChassisType, m.EngineModel,
-                    m.CabinType, m.Capacity, m.EngineSerialNumber))
-                .ToListAsync(ct);
+                    m.CabinType, m.Capacity, m.EngineSerialNumber)).ToListAsync(ct);
 
             // P3.3 (Task 11): 加载产品图片 (主图 slot 1 + 副图 slot 2-6)
             imageRows = await _db.ProductImages.AsNoTracking()
@@ -744,7 +751,43 @@ public class AdminProductService
             p.VolumePerCartonM3,
             p.IsDiscontinued, p.CreatedAt, p.UpdatedAt,
             xrefs, apps, imageInfos
-        );
+        ) { MachineApplicationCount = appCount };
+    }
+
+    /// <summary>按产品分页读取完整机型适配行，排序以主键兜底保证页间稳定。</summary>
+    public async Task<PublicMachineApplicationsPageDto> GetMachineApplicationsPageAsync(
+        long productId, int page, int pageSize, CancellationToken ct = default)
+    {
+        if (page is < 1 or > 100000) throw new ArgumentOutOfRangeException(nameof(page));
+        if (pageSize is < 1 or > 200) throw new ArgumentOutOfRangeException(nameof(pageSize));
+        var query = _db.MachineApplications.AsNoTracking().Where(m => m.ProductId == productId);
+        var total = await query.CountAsync(ct);
+        var offset = checked((page - 1) * pageSize);
+        if (offset >= total)
+            return new PublicMachineApplicationsPageDto(page, pageSize, total, []);
+        var items = await OrderMachineApps(query)
+            .Skip(offset).Take(pageSize)
+            .Select(m => new MachineAppInfo(
+                m.Id, m.MachineBrand, m.MachineModel, m.ModelName,
+                m.EngineBrand, m.EngineType, m.EngineEnergy,
+                m.ProductionDateStart, m.ProductionDateEnd,
+                m.Power, m.SerialNumberFrom, m.SerialNumberTo,
+                m.CarBodyType, m.Series, m.Co2EmissionStandard, m.TransmissionType,
+                m.EngineDisplacement, m.NumberOfCylinders, m.Gvwr, m.Tonnage,
+                m.GeographicArea, m.ChassisType, m.EngineModel,
+                m.CabinType, m.Capacity, m.EngineSerialNumber))
+            .ToListAsync(ct);
+        return new PublicMachineApplicationsPageDto(page, pageSize, total, items);
+    }
+
+    private static IOrderedQueryable<MachineApplication> OrderMachineApps(IQueryable<MachineApplication> query) => query
+        .OrderBy(m => m.MachineBrand).ThenBy(m => m.MachineModel).ThenBy(m => m.ModelName)
+        .ThenBy(m => m.EngineType).ThenBy(m => m.Id);
+
+    private async Task<int> QueryAppCountAsync(long id, CancellationToken ct)
+    {
+        await using var ctx = await _dbFactory!.CreateDbContextAsync(ct);
+        return await ctx.MachineApplications.AsNoTracking().CountAsync(m => m.ProductId == id, ct);
     }
 
     // ========== 详情并发查询 (IDbContextFactory 独立上下文, 真正并行) ==========
@@ -774,11 +817,12 @@ public class AdminProductService
         ).ToListAsync(ct);
     }
 
-    private async Task<List<MachineAppInfo>> QueryAppsAsync(long id, CancellationToken ct)
+    private async Task<List<MachineAppInfo>> QueryAppsAsync(long id, CancellationToken ct, int? pageSize = null)
     {
         await using var ctx = await _dbFactory!.CreateDbContextAsync(ct);
-        return await ctx.MachineApplications.AsNoTracking()
-            .Where(m => m.ProductId == id)
+        IQueryable<MachineApplication> query = ctx.MachineApplications.AsNoTracking().Where(m => m.ProductId == id);
+        if (pageSize.HasValue) query = OrderMachineApps(query).Take(pageSize.Value);
+        return await query
             .Select(m => new MachineAppInfo(
                 m.Id, m.MachineBrand, m.MachineModel, m.ModelName,
                 m.EngineBrand, m.EngineType, m.EngineEnergy,
@@ -1303,7 +1347,7 @@ public class AdminProductService
                 p.VolumePerCartonM3,
                 p.IsDiscontinued, p.CreatedAt, p.UpdatedAt,
                 pXrefs, pApps, new List<ProductImageInfo>()
-            ));
+            ) { MachineApplicationCount = pApps.Count });
         }
         return result;
     }

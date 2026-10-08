@@ -158,7 +158,7 @@ public class PublicCompareController : ControllerBase
                 p.VolumePerCartonM3,
                 p.IsDiscontinued, p.CreatedAt, p.UpdatedAt,
                 pXrefs, pApps, imgList
-            ));
+            ) { MachineApplicationCount = pApps.Count });
         }
 
         _logger.LogInformation("PublicCompare: ids=[{Ids}] returned={Count}",

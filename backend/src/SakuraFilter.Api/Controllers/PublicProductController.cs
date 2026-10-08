@@ -94,6 +94,25 @@ public class PublicProductController : ControllerBase
         return Ok(PublicProductDetailDto.From(detail));
     }
 
+    /// <summary>按需分页读取产品的完整机型适配列表。</summary>
+    [HttpGet("product-applications/{**oem}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetMachineApplicationsPage(
+        string oem, [FromQuery] int page = 1, [FromQuery] int pageSize = 50, CancellationToken ct = default)
+    {
+        if (page < 1 || page > 100000 || pageSize is < 1 or > 200)
+            return BadRequest(new ProblemDetails
+            {
+                Title = "分页参数无效",
+                Detail = "page 必须在 1 到 100000 之间，pageSize 必须在 1 到 200 之间",
+                Status = StatusCodes.Status400BadRequest
+            });
+        var result = await _detailService.GetMachineApplicationsPageAsync(oem, page, pageSize, ct);
+        if (result is null)
+            return NotFound(new ProblemDetails { Title = "产品不存在", Status = StatusCodes.Status404NotFound });
+        return Ok(result);
+    }
+
     /// <summary>
     /// V2 Task 4.2: 旧 URL /product/{oem} 301 重定向到新 SEO URL /products/{pn1}/{pn2}/{brand}/{oem3}
     ///

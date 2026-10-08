@@ -317,6 +317,7 @@ export interface ProductDetail {
   updatedAt: string
   crossReferences: XrefInfo[]
   machineApplications: MachineAppInfo[]
+  machineApplicationCount: number
   images: ProductImageInfo[]
 }
 
@@ -382,6 +383,13 @@ export interface MachineAppInfo {
   cabinType?: string
   capacity?: string
   engineSerialNumber?: string
+}
+
+export interface MachineApplicationsPage {
+  page: number
+  pageSize: number
+  total: number
+  items: MachineAppInfo[]
 }
 
 export interface ProductImageInfo {

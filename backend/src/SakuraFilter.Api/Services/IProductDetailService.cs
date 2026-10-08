@@ -24,6 +24,10 @@ public interface IProductDetailService
     /// <returns>产品详情 DTO; 找不到返回 null</returns>
     Task<ProductDetailDto?> GetByOemAsync(string oem, CancellationToken ct = default);
 
+    /// <summary>按公开 OEM 定位产品并读取指定机型适配页。</summary>
+    Task<PublicMachineApplicationsPageDto?> GetMachineApplicationsPageAsync(
+        string oem, int page, int pageSize, CancellationToken ct = default);
+
     /// <summary>
     /// 按 SEO URL 路径段查询产品 (Task 4.1 PageModel 入口)
     /// 路径: /products/{pn1}/{pn2}/{brand}/{oem3}
@@ -56,6 +60,7 @@ public interface IProductDetailService
 /// </summary>
 public class ProductDetailService : IProductDetailService
 {
+    public const int DefaultMachineApplicationsPageSize = 50;
     private readonly ProductDbContext _db;
     private readonly AdminProductService _adminService;
     private readonly ILogger<ProductDetailService> _logger;
@@ -134,10 +139,18 @@ public class ProductDetailService : IProductDetailService
         }
         _ = priority;  // 优先级仅用于匹配顺序, 已按顺序分段查询; 保留变量便于扩展
         // 复用 AdminProductService.GetByIdAsync: 投影逻辑统一, 避免重复字段映射
-        var detail = await _adminService.GetByIdAsync(matchedId.Value, ct);
+        var detail = await _adminService.GetByIdAsync(matchedId.Value, ct, DefaultMachineApplicationsPageSize);
         // 缓存命中点: 30 秒, 产品数据 ETL 间变更可容忍 (管理员写入路径不读此缓存)
         _cache.SetWithSize(cacheKey, detail, TimeSpan.FromSeconds(30));
         return detail;
+    }
+
+    public async Task<PublicMachineApplicationsPageDto?> GetMachineApplicationsPageAsync(
+        string oem, int page, int pageSize, CancellationToken ct = default)
+    {
+        var detail = await GetByOemAsync(oem, ct);
+        if (detail is null) return null;
+        return await _adminService.GetMachineApplicationsPageAsync(detail.Id, page, pageSize, ct);
     }
 
     public async Task<ProductDetailDto?> GetBySlugSegmentsAsync(
