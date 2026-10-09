@@ -71,6 +71,8 @@ Invoke-WebRequest -UseBasicParsing -SkipCertificateCheck https://localhost/seo/S
 
 ### Task 3: 独立测试服务后台 E2E
 
+当前阻塞：工作区没有可安全使用的独立测试数据库。现有 Docker 环境同时包含生产 `sakura-*` 服务和压力测试 `sakurafilter-perf-*` 服务；根据约束不能对后者或生产库执行写入。`start-dev.ps1` 会启动后端到已被现有服务占用的 5148 端口，因此本轮不启动它，也不运行会写入数据库的后台 E2E。
+
 **Files:**
 - Read: `docker-compose.yml`
 - Read: `docker-compose.prod.yml`
