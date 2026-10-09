@@ -10,7 +10,7 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import App from './App.vue'
 import router from './router'
 import { installPerfInterceptor } from './utils/perf'
-import { initMonitor, installVueErrorHandler, addBreadcrumb } from './utils/errorMonitor'
+import { initMonitor, installVueErrorHandler } from './utils/errorMonitor'
 import i18n from './i18n'
 import './styles/index.css'
 

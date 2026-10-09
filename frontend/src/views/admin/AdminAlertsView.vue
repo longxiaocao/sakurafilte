@@ -9,7 +9,7 @@
 //   5. 规则列表抽屉 (点击 "规则" 标签打开)
 import { ref, reactive, onMounted, onBeforeUnmount, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { alertsApi } from '@/api'
 import type { AlertHistoryItem, AlertHistoryDetail, AlertStats, AlertRuleItem } from '@/api/types'
 

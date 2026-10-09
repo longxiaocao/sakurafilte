@@ -30,17 +30,6 @@ interface ProductUrlInput {
  *   - 首尾 - 截断
  *   - 空输入返回 "untitled"
  */
-function buildSlug(input: string | null | undefined): string {
-  if (!input || !input.trim()) return 'untitled'
-  const lower = input.trim().toLowerCase()
-  // 空白/下划线/连续- → 单-
-  const collapsed = lower.replace(/[\s_-]+/g, '-')
-  // 非 ASCII 转 %XX 编码 (encodeURIComponent 默认输出大写)
-  const encoded = encodeURIComponent(collapsed)
-  // 首尾 - 截断
-  return encoded.replace(/^-+|-+$/g, '')
-}
-
 /**
  * V2 Task 4.4 / 4.5.3: 拼 SEO URL
  *   格式: /products/{pn1Slug}/{pn2Slug}/{brandSlug}/{oem3Slug}

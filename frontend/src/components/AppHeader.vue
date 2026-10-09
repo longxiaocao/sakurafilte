@@ -16,7 +16,7 @@ function closeMobileNav() { mobileNavOpen.value = false }
 
 const route = useRoute()
 const router = useRouter()
-const { isAdmin, isAuthenticated, user, token, refreshToken, clearAuth } = useAdminAuth()
+const { isAdmin, isAuthenticated, user, refreshToken, clearAuth } = useAdminAuth()
 const theme = useThemeStore()  // P5.3
 // 🔧 fix(审查): 站点名从后端读取 (后台 AdminSiteContentView 可维护), 兜底 SakuraFilter
 const siteName = ref('SakuraFilter')

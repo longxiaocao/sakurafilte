@@ -109,15 +109,6 @@ function ensureGlobalListener() {
   mounted = true
 }
 
-function removeGlobalListener() {
-  if (!mounted) return
-  document.removeEventListener('dragenter', handleDragEnter)
-  document.removeEventListener('dragover', handleDragOver)
-  document.removeEventListener('dragleave', handleDragLeave)
-  document.removeEventListener('drop', handleDrop)
-  mounted = false
-}
-
 /**
  * 启用全局拖拽, 返回状态 ref 与回调注册函数
  * @example

@@ -97,15 +97,6 @@ function renderTurnstile(siteKey: string) {
   })
 }
 
-// 主题切换时重渲染 (widget 主题跟随)
-function onThemeChange() {
-  if (!turnstileLoaded.value || !turnstileWidget.value) return
-  // window.turnstile 类型在 env.d.ts 声明
-  if (window.turnstile?.reset) {
-    window.turnstile.reset(turnstileWidget.value)
-  }
-}
-
 onMounted(() => { initTurnstile() })
 onBeforeUnmount(() => {
   if (turnstileRenderTimer) clearTimeout(turnstileRenderTimer)

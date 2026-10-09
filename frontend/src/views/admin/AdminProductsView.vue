@@ -291,11 +291,6 @@ function fmtDate(iso?: string) {
   }
 }
 
-function numOrDash(v?: number | string) {
-  if (v === null || v === undefined || v === '') return '—'
-  return v
-}
-
 function onPageChange(p: number) {
   page.value = p
   load()

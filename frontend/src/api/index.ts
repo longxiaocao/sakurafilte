@@ -7,7 +7,6 @@ import type {
   SearchResult,
   ProductDetail,
   PublicProductDetail,
-  ProductHistoryItem,
   AdminSearchRequest,
   PageResp,
   ProductListItem,

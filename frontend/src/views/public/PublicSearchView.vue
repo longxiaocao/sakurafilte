@@ -351,7 +351,7 @@ async function loadFeatured() {
   try {
     const resp = await publicSearchApi.featured(20)
     featuredItems.value = resp.items || []
-  } catch (e) {
+  } catch {
     // 静默失败 — featured 失败不影响搜索功能
     featuredItems.value = []
   } finally {
@@ -367,10 +367,6 @@ function addToCompare(row: PublicSearchHit, event?: Event) {
 }
 
 // 对比抽屉 (全局浮动栏 CompareFloatingBar 持有; 本页只触发开关)
-function openCompare() {
-  store.openCompare()
-}
-
 // ===== SEO meta =====
 let ogTags: HTMLMetaElement[] = []
 function applySeo() {

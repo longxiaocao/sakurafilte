@@ -12,7 +12,7 @@ import { ElMessage } from 'element-plus'
 import i18n from '@/i18n'
 import { useAdminAuthStore } from '@/composables/useAdminAuth'
 import type { LoginResponse } from '@/api/types'
-import { captureException, addBreadcrumb } from './errorMonitor'
+import { captureException } from './errorMonitor'
 
 const TOKEN_HEADER_LEGACY = 'X-Admin-Token'
 const TOKEN_HEADER_BEARER = 'Authorization'

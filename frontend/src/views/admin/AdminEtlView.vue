@@ -16,7 +16,7 @@ import { ref, reactive, onMounted, onBeforeUnmount, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { etlApi } from '@/api'
-import type { EtlDryRunResult, EtlProgress, ReindexResult } from '@/api/types'
+import type { EtlDryRunResult, ReindexResult } from '@/api/types'
 import EtlReasonCodePie from '@/components/EtlReasonCodePie.vue'
 import EtlPipeline from '@/components/EtlPipeline.vue'
 import EtlKpiCards from '@/components/EtlKpiCards.vue'
@@ -34,17 +34,6 @@ const form = reactive({
   cascade: true,
   jsonlPath: 'D:/data/sakurafilter/products.jsonl'
 })
-
-const entityPaths: Record<string, string> = {
-  products: 'D:/data/sakurafilter/products.jsonl',
-  xrefs: 'D:/data/sakurafilter/xrefs.jsonl',
-  apps: 'D:/data/sakurafilter/apps.jsonl'
-}
-
-function changeEntity(v: 'products' | 'xrefs' | 'apps') {
-  form.entity = v
-  form.jsonlPath = entityPaths[v]
-}
 
 // ===== 全局拖拽 =====
 const { register: registerDrag, unregister: unregisterDrag } = useGlobalDragDrop()

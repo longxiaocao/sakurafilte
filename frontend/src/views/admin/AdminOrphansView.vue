@@ -2,7 +2,7 @@
 // V25: 孤儿机型管理页 — 列出 product_id=NULL 的 MachineApplication 记录
 //   支持关键字搜索 (brand / model / name) + 分页
 //   操作: 关联到产品 (弹出产品搜索对话框, 选产品后 PATCH /orphan/{id}/link)
-import { ref, reactive, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { orphanApi, adminProductApi } from '@/api'
@@ -25,7 +25,7 @@ async function load() {
     const res = await orphanApi.list(page.value, pageSize.value, keyword.value || undefined)
     items.value = res.items
     total.value = res.total
-  } catch (e: any) {
+  } catch {
     ElMessage.error(t('admin.orphansview.error.load_failed'))
   } finally {
     loading.value = false

@@ -11,7 +11,6 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminProductApi, imageApi, dictApi } from '@/api'
-import type { ProductDetail } from '@/api/types'
 import FieldHelpPopover from '@/components/FieldHelpPopover.vue'  // P5.2
 // V24-F48 (spec Task 5.1.25): 表单数据 localStorage 持久化, 409 冲突时恢复草稿
 import { useFormDraft } from '@/composables/useFormDraft'
@@ -408,7 +407,7 @@ async function queryOemBrands(q: string, cb: (items: { value: string; brand: str
     // 转成 el-autocomplete 期望的 { value } 格式
     const mapped = items.map((it) => ({ value: it.brand, brand: it.brand }))
     cb(mapped)
-  } catch (e) {
+  } catch {
     cb([])
   }
 }

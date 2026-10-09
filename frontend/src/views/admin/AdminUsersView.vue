@@ -6,7 +6,7 @@
 import { ref, reactive, onMounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { authApi, usersApi } from '@/api'
+import { usersApi } from '@/api'
 import { useAdminAuthStore } from '@/composables/useAdminAuth'
 import type { UserListItem, UserCreateRequest, UserUpdateRequest, UserRole, LoginAuditLog } from '@/api/types'
 
@@ -242,25 +242,6 @@ function onTabChange(tab: string) {
   if (tab === 'audit' && audit.value.length === 0 && !auditLoading.value) {
     loadAudit()
   }
-}
-
-// ===== 顶部用户菜单 (退出登录) =====
-async function handleLogout() {
-  if (userSubmitting.value) return
-  userSubmitting.value = true
-  try {
-    if (auth.refreshToken) {
-      await authApi.logout(auth.refreshToken)
-    }
-  } catch (e) {
-    // V24-F101 (P2-2, 规则 8): 即使后端 logout 失败也前端清场, console.warn 便于排查
-    console.warn('[AdminUsersView] handleLogout 后端 logout 失败 (前端继续清场):', e)
-  } finally {
-    userSubmitting.value = false
-  }
-  auth.clearAuth()
-  ElMessage.success(t('admin.usersview.success.logout'))
-  window.location.href = '/login'
 }
 
 function fmtDate(iso?: string): string {

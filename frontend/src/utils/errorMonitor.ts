@@ -200,7 +200,7 @@ function genId(): string {
 // ============================================================
 
 /** 初始化监控 (幂等) */
-export function initMonitor(options?: { release?: string; environment?: string }): void {
+export function initMonitor(_options?: { release?: string; environment?: string }): void {
   if (installed) return
   installed = true
 
