@@ -1,4 +1,5 @@
 <script setup lang="ts">
+/* eslint-disable vue/no-v-html -- _formatted 内容统一经过 sanitizeFormatted 白名单过滤，仅允许 mark 标签 */
 // V2 Task 1.3.2: 聚合搜索页 (需求 5)
 //   URL: /search/aggregate?q=CAT 320D&page=1
 //   - 调 POST /api/public/search/aggregate (Meili 主 + PG 兜底)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+/* eslint-disable vue/no-v-html -- 高亮内容由本文件 highlight() 先完整转义后仅插入固定 mark 标签 */
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 // P3.4 (Task 11.5): 公开搜索页 8 字段多框模糊搜索
