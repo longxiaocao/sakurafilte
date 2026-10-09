@@ -603,9 +603,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!--         </div>
-      </div>
-
       <!-- 右侧: OEM 3 拖拽列表 + 分页 + 搜索 + CRUD -->
       <!-- V3(2026-08-25): min-height 撑满视口高度, 内部 el-empty/el-skeleton 居中, 避免白名单为 0 时底部裸露 -->
       <div class="flex-1 border border-gray-200 rounded dark:border-[var(--color-border)]" style="min-height: calc(100vh - 180px); display: flex; flex-direction: column;">
