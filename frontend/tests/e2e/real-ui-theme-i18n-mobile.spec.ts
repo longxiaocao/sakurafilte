@@ -50,7 +50,7 @@ const PUBLIC_ROUTES: RouteDef[] = [
   { path: '/search/aggregate', name: 'aggregate-search', needAuth: false },
   { path: '/public/search', name: 'public-search', needAuth: false },
   // SPA 兜底路由 (4 段 SEO URL), 组件会尝试加载产品, 失败则显示空/错误但页面框架仍渲染
-  { path: '/products/oil-filter/spin-on/bosch/11427622448', name: 'product-detail', needAuth: false },
+  { path: '/seo/SH56212', name: 'product-detail', needAuth: false },
   { path: '/compare', name: 'compare', needAuth: false },
   { path: '/about', name: 'about', needAuth: false },
   { path: '/news', name: 'news', needAuth: false },
@@ -463,7 +463,7 @@ test.describe('5. 移动端 375px 响应式', () => {
   })
 
   test('5.2 详情页: 内容不溢出', async ({ page }) => {
-    await page.goto(`${BASE}/products/oil-filter/spin-on/bosch/11427622448`, {
+    await page.goto(`${BASE}/seo/SH56212`, {
       waitUntil: 'domcontentloaded',
       timeout: 20000,
     })
