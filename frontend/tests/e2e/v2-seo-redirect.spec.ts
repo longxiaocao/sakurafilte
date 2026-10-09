@@ -25,45 +25,35 @@ test.describe('V2 Task 5.3.4: SEO URL 重定向 + Razor SSR + Vue mount', () => 
 
   // ========== 1. LegacyRedirect: 旧 URL → 301 → 新 SEO URL ==========
 
-  test('1. 旧 URL /product/{oem} 触发 301 重定向到新 SEO URL', async ({ page }) => {
+  test('1. 旧 URL /product/{oem} 触发 301 重定向到当前 SPA 详情 URL', async ({ page }) => {
     // WHY LegacyRedirect: V2 引入 SEO URL 后, 旧 /product/{oem} 路由保留 24h+ 兼容期
-    //   后端 PublicProductController.cs 301 重定向到 /products/{pn1}/{pn2}/{brand}/{oem3}
-    //   测试策略: 访问旧 URL, 期望最终 URL 以 /products/ 开头 (经 301 跳转)
-    const oem = 'P0505921' // spike-test 库已知产品
+    //   当前线上有效产品为 SH56212；旧测试 OEM P0505921 已不在当前生产数据中。
+    //   后端将旧地址重定向到 /seo/{oem}，保持 SPA 样式与交互完整。
+    const oem = 'SH56212'
     const response = await page.goto(`${BASE}/product/${oem}`, { waitUntil: 'domcontentloaded', timeout: 40000 })
 
     // 验证不白屏
     const bodyText = await page.locator('body').innerText()
     expect(bodyText.length).toBeGreaterThan(10)
 
-    // 验证最终 URL (经 301 后应跳转到 /products/... 或保持 /product/... 若后端未启用)
-    //   容错: 若后端未运行 V2 路由, 仍可能在 /product/{oem} (旧 Razor 页面)
+    // 验证永久重定向落到已知有效的 SPA 详情页，而不是接受旧链接或 404。
     const finalUrl = page.url()
-    const isV2SeoUrl = finalUrl.includes('/products/')
-    const isLegacyUrl = finalUrl.includes('/product/')
-    expect(isV2SeoUrl || isLegacyUrl).toBeTruthy()
-
-    // 若是 V2 SEO URL, 验证格式: /products/{pn1}/{pn2}/{brand}/{oem3}
-    if (isV2SeoUrl) {
-      const urlPath = new URL(finalUrl).pathname
-      const segments = urlPath.split('/').filter(Boolean)
-      // 期望: ['products', '{pn1}', '{pn2}', '{brand}', '{oem3}']
-      expect(segments[0]).toBe('products')
-      expect(segments.length).toBeGreaterThanOrEqual(4)
-    }
+    expect(new URL(finalUrl).pathname).toBe('/seo/SH56212')
+    expect(response?.status()).toBe(200)
   })
 
   test('2. 旧 URL 含特殊字符时 301 仍正常 (URL 编码)', async ({ page }) => {
     // WHY URL 编码: oem 含斜杠/空格时 encodeURIComponent 编码, 301 不应破坏编码
-    const oem = encodeURIComponent('F/000 001')
+    // 使用当前生产库内存在的 OEM，覆盖空格编码，不依赖已过期的 spike 测试数据。
+    const oem = encodeURIComponent('SH 56212')
     const response = await page.goto(`${BASE}/product/${oem}`, { waitUntil: 'domcontentloaded', timeout: 40000 })
 
-    // 验证不白屏 + 不报 500
+    // 应正常解析 OEM 空格并重定向到同一详情页。
     const bodyText = await page.locator('body').innerText()
     expect(bodyText.length).toBeGreaterThan(10)
-    // 容错: 即使产品不存在, 也应是 404 页面而非 500 红屏
-    const has500Error = bodyText.includes('500') && bodyText.toLowerCase().includes('error')
-    expect(has500Error).toBeFalsy()
+    // URL.pathname 按浏览器规范保留百分号编码；路径仍须指向该 OEM 的详情页。
+    expect(new URL(page.url()).pathname).toBe('/seo/SH%2056212')
+    expect(response?.status()).toBe(200)
   })
 
   // ========== 2. SEO URL 直接访问 (Razor SSR + Vue mount) ==========

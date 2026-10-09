@@ -47,16 +47,15 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
   })
 
   test('2. 公开产品详情页加载 (已知 OEM)', async ({ page }) => {
-    // P0505921 是 spike-test 库中的公开产品 (Air filter)
-    await page.goto(`${BASE}/product/P0505921`, { waitUntil: 'domcontentloaded', timeout: 40000 })
+    // SH56212 是当前生产库内有效的公开产品；旧 P0505921 仅存在于过期 spike 测试库。
+    const response = await page.goto(`${BASE}/product/SH56212`, { waitUntil: 'domcontentloaded', timeout: 40000 })
     // 等待详情页内容加载
     await page.waitForSelector('body', { timeout: 5000 })
     // 验证不白屏
     const bodyText = await page.locator('body').innerText()
     expect(bodyText.length).toBeGreaterThan(10)
-    // 如果产品存在, 应有 el-collapse 或产品信息; 如果 404, 应有错误提示
-    const hasContent = await page.locator('.el-collapse, .el-empty, .text-red').count()
-    expect(hasContent).toBeGreaterThanOrEqual(0)  // 容错: 0 也算 PASS (页面不白屏即可)
+    expect(new URL(page.url()).pathname).toBe('/seo/SH56212')
+    expect(response?.status()).toBe(200)
   })
 
   test('3. 公开搜索页 8 字段多框 (PublicSearch)', async ({ page }) => {
