@@ -91,9 +91,15 @@ async function getColumnOrder(page: Page): Promise<string[]> {
 
 // 当前公开搜索页默认只显示对比浮动条，点击“查看对比”后才挂载对比表格。
 async function openComparePanel(page: Page): Promise<void> {
-  const viewBtn = page.getByRole('button', { name: '查看对比', exact: true }).first()
-  if (await viewBtn.count()) await viewBtn.click()
-  await page.locator('.compare-grid').waitFor({ timeout: 15000 })
+  // 页面同时可能有摘要条和结果区两个“查看对比”按钮；明确使用摘要条入口，
+  // 避免 WebKit 下按 DOM 顺序点击到结果区按钮后未打开全局抽屉。
+  const summary = page.getByTestId('compare-summary-bar')
+  const viewBtn = summary.getByRole('button', { name: '查看对比', exact: true })
+  await viewBtn.waitFor({ state: 'visible', timeout: 10000 })
+  await viewBtn.click()
+  const compareDrawer = page.locator('[role="dialog"][aria-label^="产品对比"]')
+  await compareDrawer.waitFor({ state: 'visible', timeout: 15000 })
+  await compareDrawer.locator('.compare-grid').waitFor({ state: 'visible', timeout: 15000 })
 }
 
 // 🔧 fix(2026-09-13 生产测试): 点击第一个结果卡片并等待跳转 /seo/。

@@ -1,11 +1,14 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import path from 'node:path'
+import process from 'node:process'
 // V24-F44 (spec F3-13 修复方案 4): 读取 package.json 版本号作为 API 版本标识
 //   WHY import json: tsconfig.json 已开启 resolveJsonModule, Vite 默认支持 json import
 //   用途: define __API_VERSION__ 全局常量, http.ts 请求拦截器读取后写入 X-Client-Version 头
 //   后端可根据 X-Client-Version 路由到对应 API (灰度发布兼容, 旧前端走旧 API)
 import pkg from './package.json' with { type: 'json' }
+
+const apiProxyTarget = process.env.SAKURA_API_PROXY_TARGET || 'http://localhost:5148'
 
 // Vite 配置
 //   - @ 别名: @/ -> src/
@@ -35,16 +38,16 @@ export default defineConfig({
     host: '0.0.0.0',
     proxy: {
       '/api': {
-        target: 'http://localhost:5148',
+        target: apiProxyTarget,
         changeOrigin: true
       },
       '/health': {
-        target: 'http://localhost:5148',
+        target: apiProxyTarget,
         changeOrigin: true
       },
       // 🔧 fix: 代理 /swagger 到后端, AdminApiDocsView.vue fetch('/swagger/v1/swagger.json') 需要
       '/swagger': {
-        target: 'http://localhost:5148',
+        target: apiProxyTarget,
         changeOrigin: true
       }
     }
