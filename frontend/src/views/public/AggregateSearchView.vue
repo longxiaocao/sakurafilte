@@ -14,12 +14,13 @@ import { ElMessage } from 'element-plus'
 // V24-F38: 改用 searchWithFallback (封装聚合 API 404 降级逻辑)
 //   保留 publicSearchApi 导入: clearSearch 等其他函数可能用到 (此处仅类型兼容)
 // V24-F40: shouldShowLegacyFallbackWarn 5 秒去重, 避免连续搜索刷屏
-import { publicSearchApi, searchApi, searchWithFallback, wasLastSearchLegacyFallback, shouldShowLegacyFallbackWarn, adminProductApi } from '@/api'
+import { publicSearchApi, searchApi, searchWithFallback, wasLastSearchLegacyFallback, shouldShowLegacyFallbackWarn } from '@/api'
 import type { AggregateSearchHit, AggregateSearchResponse, MachineCatalogResponse, BatchOemResult } from '@/api/types'
 import { sanitizeFormatted } from '@/utils/html-sanitizer'
 import { buildProductUrl } from '@/utils/build-product-url'
 // W7 (2026-10-01 走查): 快捷添加复用后台 Operator 接口 → 需判断登录态 (未登录先跳登录, 不新增公开写接口)
 import { useAdminAuth } from '@/composables/useAdminAuth'
+import AdminProductFormView from '@/views/admin/AdminProductFormView.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -210,6 +211,7 @@ async function doBatchSearch() {
     batchHits.value = resp.hits
     batchMiss.value = resp.miss
     batchElapsedMs.value = Math.round(performance.now() - t0)
+    batchDialogOpen.value = false
   } catch (e: any) {
     batchError.value = e?.message || '批量查询失败'
     batchResults.value = []
@@ -242,22 +244,7 @@ const batchMissRows = computed(() => batchResults.value.filter((r) => !r.hit))
 
 // ===== W7: 未匹配行快捷添加 (页内弹窗直接新建产品, 复用 POST /api/admin/products, 策略 Operator) =====
 const quickAddVisible = ref(false)
-const quickAddSubmitting = ref(false)
 const quickAddSourceOem = ref('')
-const quickAddForm = reactive({
-  mr1: '',
-  oem2: '',
-  productName1: '',
-  type: 'others',
-  oemBrand: '',
-  oemNo3: ''
-})
-
-// MR.1 规则 (见后端 Mr1Validator): 1-10 位字母数字; 未命中 OEM 常含 '/' '-' 等字符 → 预填时净化
-const Mr1MaxLength = 10
-function sanitizeToMr1(oem: string): string {
-  return oem.replace(/[^A-Za-z0-9]/g, '').slice(0, Mr1MaxLength)
-}
 
 function openQuickAdd(row: BatchOemResult) {
   // 复用后台写接口 → 未登录先引导登录 (回跳当前页), 不新增公开写接口
@@ -267,57 +254,12 @@ function openQuickAdd(row: BatchOemResult) {
     return
   }
   quickAddSourceOem.value = row.oem
-  quickAddForm.mr1 = sanitizeToMr1(row.oem)
-  quickAddForm.oem2 = row.oem
-  quickAddForm.productName1 = ''
-  quickAddForm.type = 'others'
-  quickAddForm.oemBrand = ''
-  quickAddForm.oemNo3 = row.oem
   quickAddVisible.value = true
 }
-
-async function submitQuickAdd() {
-  if (!quickAddForm.mr1.trim() || !quickAddForm.oem2.trim()) {
-    ElMessage.warning('MR.1 与 OEM 2 为必填项')
-    return
-  }
-  quickAddSubmitting.value = true
-  try {
-    // 交叉引用与主号同源: OEM 3 记录用户查询的那个未命中号, 便于下次批量查询直接命中
-    await adminProductApi.create(
-      {
-        mr1: quickAddForm.mr1.trim(),
-        oem2: quickAddForm.oem2.trim(),
-        productName1: quickAddForm.productName1.trim() || null,
-        productName2: null,
-        type: quickAddForm.type || 'others',
-        isPublished: true,
-        crossReferences: [
-          {
-            productName1: quickAddForm.productName1.trim() || null,
-            oemBrand: quickAddForm.oemBrand.trim() || null,
-            oemNo3: quickAddForm.oemNo3.trim() || null,
-            oem2: quickAddForm.oem2.trim(),
-            sortOrder: 0,
-            machineType: null,
-            isPublished: true
-          }
-        ],
-        machineApplications: []
-      },
-      'admin'
-    )
-    ElMessage.success(`已新建产品: ${quickAddForm.oem2.trim()}`)
-    quickAddVisible.value = false
-    // 刷新批量查询结果 (新建后原未命中行应变为已匹配), 并同步刷新聚合搜索结果
-    await doBatchSearch()
-    doSearch()
-  } catch (e: any) {
-    const detail = e?.response?.data?.detail || e?.response?.data?.error || e?.message || '新建产品失败'
-    ElMessage.error(detail)
-  } finally {
-    quickAddSubmitting.value = false
-  }
+async function onFullProductSaved() {
+  quickAddVisible.value = false
+  await doBatchSearch()
+  await doSearch()
 }
 
 // 🔧 fix(2026-08-23 走查): 加载更多 — page++ 后调 doSearch, 因 _loadMoreInFlight 累积结果
@@ -981,7 +923,7 @@ onBeforeUnmount(() => {
     </div>
   </div>
 
-  <!-- 🔧 fix(2026-08-23 走查): 批量粘贴对话框 — 完整 UI (textarea + 解析预览 + 进度条 + 命中表) -->
+  <!-- 批量输入弹窗只负责录入和发起查询；结果固定展示在高级搜索主体下方 -->
   <el-dialog
     v-model="batchDialogOpen"
     title="批量粘贴 OEM 查询 (Excel 多行)"
@@ -1013,6 +955,17 @@ onBeforeUnmount(() => {
       <span v-if="batchTotal > 0" class="text-xs text-muted">
         共 {{ batchTotal }} 个 OEM, 命中 {{ batchHits }} / 未命中 {{ batchMiss }}, 耗时 {{ batchElapsedMs }} ms
       </span>
+    </div>
+
+  </el-dialog>
+
+  <section v-if="batchTotal > 0 || batchLoading || batchError" class="mt-6 hairline p-4" data-testid="batch-results-section">
+    <div class="flex items-center justify-between mb-3">
+      <div>
+        <h2 class="text-base font-medium">批量查询结果</h2>
+        <span v-if="batchTotal > 0" class="text-xs text-muted">共 {{ batchTotal }} 个 OEM，命中 {{ batchHits }} / 未命中 {{ batchMiss }}，耗时 {{ batchElapsedMs }} ms</span>
+      </div>
+      <el-button size="small" @click="openBatchSearch">重新批量查询</el-button>
     </div>
 
     <div v-if="batchError" class="text-red-600 text-sm mb-2">{{ batchError }}</div>
@@ -1124,58 +1077,23 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="batchResults.length === 0 && !batchLoading && batchTotal === 0" class="py-12 text-center text-muted">
-      <div class="text-4xl mb-2">📋</div>
-      <div>粘贴 OEM 编号后点击"查询"</div>
-      <div class="text-xs mt-2">支持每行一个 / tab 分列 / 逗号 / 分号, 自动 trim + 去重</div>
-    </div>
-  </el-dialog>
+  </section>
 
-  <!-- W7: 快捷添加产品弹窗 (未匹配 OEM 补录, 提交后自动重跑批量查询) -->
+  <!-- W7: 未匹配 OEM 使用后台完整七分区产品表单，保存后回到批量结果 -->
   <el-dialog
     v-model="quickAddVisible"
-    title="快捷添加产品"
-    width="560px"
+    title="新建产品"
+    width="min(1100px, 96vw)"
     :close-on-click-modal="false"
     destroy-on-close
+    top="3vh"
   >
-    <div class="text-xs text-gray-500 mb-3 dark:text-[var(--color-text-muted)]">
-      未匹配 OEM: <span class="font-mono">{{ quickAddSourceOem }}</span>
-    </div>
-    <el-form label-width="110px" size="small">
-      <el-form-item label="MR.1" required>
-        <el-input v-model="quickAddForm.mr1" maxlength="10" placeholder="1-10 位字母数字" data-testid="quick-add-mr1" />
-      </el-form-item>
-      <el-form-item label="OEM 2" required>
-        <el-input v-model="quickAddForm.oem2" maxlength="50" data-testid="quick-add-oem2" />
-      </el-form-item>
-      <el-form-item label="Product Name 1">
-        <el-input v-model="quickAddForm.productName1" maxlength="100" placeholder="可选" />
-      </el-form-item>
-      <el-form-item label="Type">
-        <el-select v-model="quickAddForm.type" style="width: 160px">
-          <el-option v-for="type in quickProductTypes" :key="type.value" :label="type.label" :value="type.value" />
-          <el-option label="其他" value="others" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="OEM Brand">
-        <el-input v-model="quickAddForm.oemBrand" maxlength="100" placeholder="可选" />
-      </el-form-item>
-      <el-form-item label="OEM 3">
-        <el-input v-model="quickAddForm.oemNo3" maxlength="100" />
-      </el-form-item>
-    </el-form>
-    <template #footer>
-      <el-button :disabled="quickAddSubmitting" @click="quickAddVisible = false">取消</el-button>
-      <el-button
-        type="primary"
-        :loading="quickAddSubmitting"
-        data-testid="quick-add-submit"
-        @click="submitQuickAdd"
-      >
-        保存
-      </el-button>
-    </template>
+    <AdminProductFormView
+      embedded
+      :initial-oem="quickAddSourceOem"
+      @cancel="quickAddVisible = false"
+      @saved="onFullProductSaved"
+    />
   </el-dialog>
 </template>
 

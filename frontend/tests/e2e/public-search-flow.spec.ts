@@ -124,6 +124,29 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await expect(page.locator('[data-nav-key="products"]')).toBeVisible()
   })
 
+  test('5b. 批量查询未匹配项打开完整产品新建表单', async ({ page }) => {
+    await injectZhLocale(page)
+    await injectAdminNavigationState(page)
+    await page.route('**/api/public/search/batch-oem', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ total: 1, hits: 0, miss: 1, results: [{ oem: 'UNMATCHED-001', hit: false }] })
+      })
+    })
+    await page.goto(`${BASE}/search/aggregate`, { waitUntil: 'domcontentloaded', timeout: 40000 })
+    await page.getByRole('button', { name: '批量粘贴', exact: true }).click()
+    await page.locator('.el-dialog textarea').fill('UNMATCHED-001')
+    await page.getByRole('button', { name: '查询', exact: true }).click()
+    await page.getByTestId('batch-miss-section').waitFor({ timeout: 10000 })
+    await expect(page.getByTestId('batch-results-section')).toBeVisible()
+    await page.getByTestId('quick-add-btn').click()
+    await expect(page.getByText('完整产品信息')).toBeVisible()
+    await expect(page.getByRole('tab', { name: /交叉引用/ })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /性能/ })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /包装/ })).toBeVisible()
+  })
+
   test('6. 移动端公开搜索、详情与对比页无页面级横向溢出', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 })
     // WHY 60s timeout: 3 个页面顺序导航 + 每个最多 15s 等待, 30s 不足; 移动端视口加载慢

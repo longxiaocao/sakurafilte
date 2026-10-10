@@ -15,6 +15,19 @@ import FieldHelpPopover from '@/components/FieldHelpPopover.vue'  // P5.2
 // V24-F48 (spec Task 5.1.25): 表单数据 localStorage 持久化, 409 冲突时恢复草稿
 import { useFormDraft } from '@/composables/useFormDraft'
 
+const props = withDefaults(defineProps<{
+  /** 嵌入高级搜索的模态框时复用完整表单，不触发路由跳转。 */
+  embedded?: boolean
+  initialOem?: string
+}>(), {
+  embedded: false,
+  initialOem: ''
+})
+const emit = defineEmits<{
+  (e: 'cancel'): void
+  (e: 'saved'): void
+}>()
+
 const { t } = useI18n()
 
 const route = useRoute()
@@ -214,6 +227,10 @@ watch(cartonVolume, (v) => {
 
 async function load() {
   if (!isEdit.value) {
+    if (props.initialOem) {
+      form.oem2 = props.initialOem
+      form.crossReferences = [withUid({ oemBrand: '', oemNo3: props.initialOem, productName1: '' })]
+    }
     // 🔧 fix(审查): 新增模式无 GET 数据, 直接启动自动保存
     //   WHY 之前 return 提前退出, load 尾部的 draft.startAutoSave() 永远执行不到 → 新增草稿失效
     //   startAutoSave 幂等 (内部 stopWatch 判重), 重复调用安全
@@ -295,7 +312,7 @@ async function load() {
   } finally {
     loading.value = false
   }
-  // V24-F48: load 完成后启动自动保存 (避免 GET 期间 Object.assign 触发 watch 写脏数据)
+    // V24-F48: load 完成后启动自动保存 (避免 GET 期间 Object.assign 触发 watch 写脏数据)
   //   WHY 在 finally 之后: 无论 GET 成功或失败, 都启动 watch (新增模式 GET 不触发, 直接启动)
   draft.startAutoSave()
 }
@@ -332,7 +349,8 @@ async function save() {
     }
     // V24-F48: 保存成功后清理草稿 (避免下次进入表单时提示恢复旧数据)
     draft.clear()
-    router.push('/admin/products')
+    if (props.embedded) emit('saved')
+    else router.push('/admin/products')
   } catch (e: any) {
     // P0-1.3: 识别 409 (产品已存在), 给出用户友好提示
     //   后端并发场景下 AnyAsync 检查与 SaveChangesAsync 之间有 TOCTOU 窗口,
@@ -617,10 +635,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="p-3 w-full" v-loading="loading">
+  <div class="p-3 w-full" v-loading="loading" data-testid="full-product-form">
     <div class="flex items-center gap-2 mb-3">
-      <el-button @click="router.back()" size="small">{{ t('common.back') }}</el-button>
-      <h1 class="text-lg font-medium">{{ isEdit ? (productId == null ? t('admin.productformview.string.product_not_found') : t('admin.productformview.string.edit_product_id', { id: productId })) : t('admin.productformview.templatetext.add_product') }}</h1>
+      <el-button v-if="!props.embedded" @click="router.back()" size="small">{{ t('common.back') }}</el-button>
+      <el-button v-else @click="emit('cancel')" size="small">取消</el-button>
+      <h1 class="text-lg font-medium">{{ props.embedded ? '完整产品信息' : (isEdit ? (productId == null ? t('admin.productformview.string.product_not_found') : t('admin.productformview.string.edit_product_id', { id: productId })) : t('admin.productformview.templatetext.add_product')) }}</h1>
       <div class="flex-1" />
       <el-button type="primary" @click="save" :loading="saving">{{ t('common.save') }}</el-button>
     </div>
