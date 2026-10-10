@@ -858,8 +858,9 @@ onBeforeUnmount(() => {
           <el-button @click="addApp" size="small">{{ t('admin.productformview.string.add_machine_app') }}</el-button>
         </el-tab-pane>
 
-        <!-- V2 Task 3.3.1: 分区 8 图片 (主图区 + 详情图区分层, 仅编辑) -->
-        <el-tab-pane v-if="isEdit" :label="t('admin.productformview.title.image')" name="8">
+        <!-- V2 Task 3.3.1: 分区 8 图片 (新建时也展示，保存 MR.1 后才能上传) -->
+        <el-tab-pane :label="t('admin.productformview.title.image')" name="8">
+          <template v-if="isEdit">
           <!-- 主图区: 按 OEM 3 命名, slot=1, 同 OEM 3 仅 1 张 -->
           <div class="mb-4 hairline p-3">
             <div class="text-sm font-medium mb-2">主图 (按 OEM 3 命名, slot=1)</div>
@@ -940,6 +941,10 @@ onBeforeUnmount(() => {
                 </div>
               </div>
             </div>
+          </div>
+          </template>
+          <div v-else class="hairline p-4 text-sm text-muted" data-testid="image-section-save-hint">
+            图片资源需要先保存产品并生成 MR.1 后才能上传。保存完成后，可在产品编辑页进入“图片”分区上传主图和详情图。
           </div>
         </el-tab-pane>
       </el-tabs>

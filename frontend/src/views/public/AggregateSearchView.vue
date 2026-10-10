@@ -233,23 +233,34 @@ function clearBatch() {
   batchError.value = ''
   batchTotal.value = 0; batchHits.value = 0; batchMiss.value = 0; batchElapsedMs.value = 0
 }
-function viewBatchProduct(row: BatchOemResult) {
-  // 🔧 fix(2026-08-23 走查): 必须用 row.oem (用户查询的 OEM) 作 oemNo3/oemNoDisplay,
-  //   之前从旧 SearchView 复制用 row.oem2 是错的 — row.oem2 是 xrefs 表另一条记录的 oem_2 字段
-  //   (不是用户查询的), 跳详情会落到错误 OEM (实测: U0000014 → /seo/FRA-53205 → 404)。
-  const url = buildProductUrl({
-    productName1: row.productName1,
-    oemBrand: row.oemBrand,
-    oemNo3: row.oem,
-    oemNoDisplay: row.oem
-  })
-  router.push(url)
-}
-
 // ===== W6 (2026-10-01 走查): 批量结果分区 (已匹配 / 未匹配) =====
 //   WHY: 用户需求 5 — 未命中的 OEM 需要单独成区, 才能对其做"快捷添加"(补录缺失数据)。
 const batchHitRows = computed(() => batchResults.value.filter((r) => r.hit))
 const batchMissRows = computed(() => batchResults.value.filter((r) => !r.hit))
+// 批量命中结果复用高级搜索的产品卡片，避免另起一套表格展示，且不改写普通搜索 results。
+const batchHitCards = computed<AggregateSearchHit[]>(() => batchHitRows.value.map((row) => ({
+  key: `batch-${row.productId ?? row.oem}`,
+  productName1: row.productName1,
+  productName2: null,
+  oem2: row.oem2,
+  type: 'product',
+  remark: null,
+  media: null,
+  primaryImageKey: null,
+  primaryImageUrl: null,
+  oemList: [{
+    oemBrand: row.oemBrand,
+    oemNo3: row.oem,
+    oem2: row.oem2,
+    sortOrder: 0,
+    machineType: null,
+    isPublished: true,
+    brandSortOrder: null
+  }],
+  machineList: [],
+  formatted: null,
+  rankingScore: null
+})))
 
 // ===== W7: 未匹配行快捷添加 (页内弹窗直接新建产品, 复用 POST /api/admin/products, 策略 Operator) =====
 const quickAddVisible = ref(false)
@@ -792,16 +803,22 @@ onBeforeUnmount(() => {
       <p class="mt-2">搜索中...</p>
     </div>
 
+    <!-- 批量查询无命中时，命中区不显示空的产品卡片网格；未命中区在下方提供添加入口。 -->
+    <div v-else-if="batchTotal > 0 && batchHitCards.length === 0" class="py-12 text-center text-gray-500 dark:text-[var(--color-text-muted)]">
+      <p>本次批量查询没有已匹配产品</p>
+      <p class="text-xs mt-1">请在下方“未匹配”区域添加产品</p>
+    </div>
+
     <!-- 空结果 -->
-    <div v-else-if="!loading && results.length === 0 && q.trim()" class="py-12 text-center text-gray-500 dark:text-[var(--color-text-muted)]">
+    <div v-else-if="batchTotal === 0 && !loading && results.length === 0 && q.trim()" class="py-12 text-center text-gray-500 dark:text-[var(--color-text-muted)]">
       <p>未找到匹配结果</p>
       <p class="text-xs mt-1">尝试更换关键词或调整筛选条件</p>
     </div>
 
     <!-- 搜索结果列表 (内部按 MR.1 聚合，对外展示 OEM 3) -->
-    <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+    <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" :data-testid="batchTotal > 0 ? 'batch-hit-cards' : 'aggregate-result-cards'">
       <div
-        v-for="hit in results"
+        v-for="hit in (batchTotal > 0 ? batchHitCards : results)"
         :key="hit.key"
         class="border border-gray-200 rounded p-3 hover:border-gray-400 transition-colors cursor-pointer dark:border-[var(--color-border)] dark:hover:border-[var(--color-border-strong)]"
         role="link"
@@ -915,7 +932,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 分页 -->
-    <div v-if="totalPages > 1" class="mt-6 flex justify-center">
+    <div v-if="batchTotal === 0 && totalPages > 1" class="mt-6 flex justify-center">
       <el-pagination
         v-model:current-page="page"
         :page-size="pageSize"
@@ -925,7 +942,7 @@ onBeforeUnmount(() => {
       />
     </div>
     <!-- 🔧 fix(2026-08-23 走查): 加载更多按钮 — 累积结果不替换 (避免再次全量重置图片加载) -->
-    <div v-if="hasMore" class="mt-3 flex justify-center">
+    <div v-if="batchTotal === 0 && hasMore" class="mt-3 flex justify-center">
       <el-button :loading="loading" @click="loadMore">加载更多 (已显示 {{ results.length }} / {{ total }})</el-button>
     </div>
       </div>
@@ -992,55 +1009,6 @@ onBeforeUnmount(() => {
     <div v-if="batchLoading && batchResults.length === 0" class="py-8 text-center text-gray-500 dark:text-[var(--color-text-muted)]">
       <el-icon class="is-loading text-2xl"><Loading /></el-icon>
       <p class="mt-2">查询中...</p>
-    </div>
-
-    <!-- W6: 已匹配区 (用户需求 5/8 — 上方展示已搜索到的内容) -->
-    <div v-if="batchHitRows.length > 0" class="mb-3" data-testid="batch-hit-section">
-      <div class="text-sm font-medium mb-2">
-        已匹配 ({{ batchHitRows.length }})
-      </div>
-      <el-table
-        :data="batchHitRows"
-        stripe
-        size="small"
-        border
-        :row-style="{ cursor: 'pointer' }"
-        @row-click="viewBatchProduct"
-        v-loading="batchLoading"
-        max-height="calc(100vh - 420px)"
-      >
-        <el-table-column type="index" label="#" width="50" />
-        <el-table-column prop="oem" label="OEM 编号" min-width="180" show-overflow-tooltip />
-        <el-table-column label="状态" width="80">
-          <template #default>
-            <span class="text-green-600 font-semibold">✓</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="productId" label="产品 ID" width="100">
-          <template #default="{ row }">
-            <span v-if="row.productId" class="text-blue-600">{{ row.productId }}</span>
-            <span v-else class="text-muted">-</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="oemBrand" label="OEM Brand" min-width="160" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span v-if="row.oemBrand">{{ row.oemBrand }}</span>
-            <span v-else class="text-muted">-</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="productName1" label="Product Name 1" min-width="200" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span v-if="row.productName1">{{ row.productName1 }}</span>
-            <span v-else class="text-muted">-</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="oem2" label="备用 OEM 2" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span v-if="row.oem2">{{ row.oem2 }}</span>
-            <span v-else class="text-muted">-</span>
-          </template>
-        </el-table-column>
-      </el-table>
     </div>
 
     <!-- W6/W7: 未匹配区 (下部单独区域 + 悬停快捷添加) -->

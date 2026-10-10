@@ -131,7 +131,15 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ total: 1, hits: 0, miss: 1, results: [{ oem: 'UNMATCHED-001', hit: false }] })
+        body: JSON.stringify({
+          total: 2,
+          hits: 1,
+          miss: 1,
+          results: [
+            { oem: 'MATCHED-001', hit: true, productId: 42, oemBrand: 'TEST', productName1: 'Air Filter', oem2: 'ALT-001' },
+            { oem: 'UNMATCHED-001', hit: false }
+          ]
+        })
       })
     })
     await page.goto(`${BASE}/search/aggregate`, { waitUntil: 'domcontentloaded', timeout: 40000 })
@@ -140,6 +148,8 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await page.getByRole('button', { name: '查询', exact: true }).click()
     await page.getByTestId('batch-miss-section').waitFor({ timeout: 10000 })
     await expect(page.getByTestId('batch-results-section')).toBeVisible()
+    await expect(page.getByTestId('batch-hit-cards')).toBeVisible()
+    await expect(page.getByText('Air Filter')).toBeVisible()
     await expect.poll(() => page.evaluate(() => {
       const rect = document.querySelector('[data-testid="batch-results-section"]')?.getBoundingClientRect()
       return rect ? rect.bottom : Number.POSITIVE_INFINITY
@@ -149,6 +159,7 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await expect(page.getByRole('tab', { name: /交叉引用/ })).toBeVisible()
     await expect(page.getByRole('tab', { name: /性能/ })).toBeVisible()
     await expect(page.getByRole('tab', { name: /包装/ })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /图片/ })).toBeVisible()
   })
 
   test('6. 移动端公开搜索、详情与对比页无页面级横向溢出', async ({ page }) => {
