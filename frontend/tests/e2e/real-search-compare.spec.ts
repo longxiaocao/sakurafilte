@@ -53,11 +53,21 @@ async function pickDistinctProductId(request: APIRequestContext, excludeId: stri
       }
     }
   }
-  // 2. 🔧 fix(审查): fallback — 演示数据 products.type 常为空 → by-type 无分组;
-  //   改走 admin 产品列表 (X-Admin-Token), 与 CI 的 e2e seed 数据兼容
-  const adminToken = process.env.ADMIN_TOKEN || 'dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C'
+  // 2. fallback — 演示数据 products.type 常为空 → by-type 无分组。
+  //   使用测试 admin JWT 读取产品列表；X-Admin-Token 仅适用于旧开发模式，
+  //   临时/生产 API 的鉴权链路要求 Bearer JWT。
+  const login = await request.post(`${BACKEND}/api/auth/login`, {
+    data: {
+      username: process.env.ADMIN_USER || 'admin',
+      password: process.env.ADMIN_PWD || 'Admin@2026'
+    },
+    headers: { 'Content-Type': 'application/json' },
+    timeout: 15000
+  })
+  if (!login.ok()) return null
+  const loginBody = await login.json()
   const a = await request.get(`${BACKEND}/api/admin/products?pageSize=10`, {
-    headers: { 'X-Admin-Token': adminToken },
+    headers: { Authorization: `Bearer ${loginBody.accessToken}` },
     timeout: 15000
   })
   if (a.ok()) {
