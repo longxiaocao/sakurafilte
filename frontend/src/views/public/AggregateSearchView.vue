@@ -7,7 +7,7 @@
 //   - _formatted 高亮渲染 (sanitizeFormatted 双保险, 只允许 <mark> 标签)
 //   - 500ms 防抖 + AbortController 取消前序请求 (复用 PublicSearchView 模式)
 //   - Musk 风格极简: 纯黑白 + 1px 细线 + 8px 网格 + 无阴影
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
@@ -212,6 +212,15 @@ async function doBatchSearch() {
     batchMiss.value = resp.miss
     batchElapsedMs.value = Math.round(performance.now() - t0)
     batchDialogOpen.value = false
+    // 查询结果固定展示在页面主体下方；关闭输入弹窗后主动定位，避免结果已返回但用户误以为页面没有内容。
+    await nextTick()
+    // el-dialog 关闭动画期间主滚动容器仍会锁定，等待过渡结束后再定位才可靠。
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 320))
+    document.querySelector<HTMLElement>('[data-testid="batch-results-section"]')?.scrollIntoView({
+      // 使用 auto 保证结果立即可见，避免用户在滚动动画期间再次点击或误判无结果。
+      behavior: 'auto',
+      block: 'start'
+    })
   } catch (e: any) {
     batchError.value = e?.message || '批量查询失败'
     batchResults.value = []

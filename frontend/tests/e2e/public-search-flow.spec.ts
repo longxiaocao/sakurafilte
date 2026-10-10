@@ -140,6 +140,10 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await page.getByRole('button', { name: '查询', exact: true }).click()
     await page.getByTestId('batch-miss-section').waitFor({ timeout: 10000 })
     await expect(page.getByTestId('batch-results-section')).toBeVisible()
+    await expect.poll(() => page.evaluate(() => {
+      const rect = document.querySelector('[data-testid="batch-results-section"]')?.getBoundingClientRect()
+      return rect ? rect.bottom : Number.POSITIVE_INFINITY
+    })).toBeLessThan(900)
     await page.getByTestId('quick-add-btn').click()
     await expect(page.getByText('完整产品信息')).toBeVisible()
     await expect(page.getByRole('tab', { name: /交叉引用/ })).toBeVisible()
