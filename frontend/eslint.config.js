@@ -75,6 +75,10 @@ export default tseslint.config(
       'vue/html-self-closing': 'off',  // 风格问题不强求
       'vue/max-attributes-per-line': 'off',
       'vue/singleline-html-element-content-newline': 'off',
+      // 项目采用紧凑的按钮/标签模板写法，跨行内容换行仅属格式偏好。
+      'vue/multiline-html-element-content-newline': 'off',
+      // 将 script setup 中仅在模板引用的图标/变量标记为已使用。
+      'vue/script-setup-uses-vars': 'error',
       'vue/html-indent': 'off',
       'vue/html-closing-bracket-newline': 'off',
       'vue/first-attribute-linebreak': 'off',

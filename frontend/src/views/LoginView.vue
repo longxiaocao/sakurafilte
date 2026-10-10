@@ -7,6 +7,7 @@
 import { reactive, ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Lock 仅在模板的 :prefix-icon 中引用。
 import { User, Lock } from '@element-plus/icons-vue'
 import { useAdminAuthStore } from '@/composables/useAdminAuth'
 import { authApi } from '@/api'

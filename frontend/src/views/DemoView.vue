@@ -8,6 +8,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useThemeStore } from '@/stores/theme'
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Lock 仅在模板的 :prefix-icon 中引用。
 import { Search, ArrowLeft, Moon, Sunny, Lock, User } from '@element-plus/icons-vue'
 
 const router = useRouter()

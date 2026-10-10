@@ -139,28 +139,28 @@ const indeterminate = computed(() =>
     </div>
 
     <div class="pipeline-stages">
-      <template v-for="(stage, i) in STAGE_ORDER" :key="stage">
+      <template v-for="(pipelineStage, i) in STAGE_ORDER" :key="pipelineStage">
         <div
           class="pipeline-node"
-          :class="['state-' + nodeState(stage)]"
-          :aria-current="nodeState(stage) === 'active' ? 'step' : undefined"
+          :class="['state-' + nodeState(pipelineStage)]"
+          :aria-current="nodeState(pipelineStage) === 'active' ? 'step' : undefined"
         >
           <div class="node-icon">
-            <el-icon v-if="nodeState(stage) === 'done'"><CircleCheckFilled /></el-icon>
-            <el-icon v-else-if="nodeState(stage) === 'failed'"><CircleCloseFilled /></el-icon>
-            <el-icon v-else-if="nodeState(stage) === 'active'"><Loading /></el-icon>
+            <el-icon v-if="nodeState(pipelineStage) === 'done'"><CircleCheckFilled /></el-icon>
+            <el-icon v-else-if="nodeState(pipelineStage) === 'failed'"><CircleCloseFilled /></el-icon>
+            <el-icon v-else-if="nodeState(pipelineStage) === 'active'"><Loading /></el-icon>
             <el-icon v-else><Minus /></el-icon>
           </div>
-          <div class="node-label">{{ t(STAGE_LABEL_KEY[stage]) }}</div>
-          <div class="node-value">{{ nodeValue(stage) }}</div>
+          <div class="node-label">{{ t(STAGE_LABEL_KEY[pipelineStage]) }}</div>
+          <div class="node-value">{{ nodeValue(pipelineStage) }}</div>
         </div>
         <div
           v-if="i < STAGE_ORDER.length - 1"
           class="pipeline-arrow"
           :class="{
-            'arrow-done': STAGE_ORDER.indexOf(stage) < currentIndex,
-            'arrow-active': STAGE_ORDER.indexOf(stage) === currentIndex,
-            'arrow-pending': STAGE_ORDER.indexOf(stage) > currentIndex
+            'arrow-done': STAGE_ORDER.indexOf(pipelineStage) < currentIndex,
+            'arrow-active': STAGE_ORDER.indexOf(pipelineStage) === currentIndex,
+            'arrow-pending': STAGE_ORDER.indexOf(pipelineStage) > currentIndex
           }"
         >
           →

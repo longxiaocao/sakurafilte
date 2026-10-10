@@ -239,7 +239,7 @@ onMounted(fetchSchema)
         :aria-label="t('admin.apidocs.filter_module_aria')"
       >
         <option value="">{{ t('admin.apidocs.filter_all_modules') }}</option>
-        <option v-for="t in allTags" :key="t" :value="t">{{ t }}</option>
+        <option v-for="tag in allTags" :key="tag" :value="tag">{{ tag }}</option>
       </select>
       <input
         v-model="search"
