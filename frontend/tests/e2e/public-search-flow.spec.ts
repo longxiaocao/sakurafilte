@@ -13,6 +13,17 @@ async function injectZhLocale(page: Page) {
   })
 }
 
+async function injectAdminNavigationState(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem('sakura_admin_auth', JSON.stringify({
+      token: 'e2e-admin-navigation-token',
+      refreshToken: 'e2e-admin-navigation-refresh-token',
+      user: { username: 'admin', role: 'admin' },
+      expiresAt: Date.now() + 30 * 60 * 1000
+    }))
+  })
+}
+
 test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
   test('1. 搜索页加载 + 输入关键词 + 触发搜索', async ({ page }) => {
     await injectZhLocale(page)
@@ -102,6 +113,15 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
       await page.waitForTimeout(1000)
       expect(page.url()).toContain('/search')
     }
+  })
+
+  test('5a. 管理员访问高级搜索仍显示后台菜单', async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 })
+    await injectZhLocale(page)
+    await injectAdminNavigationState(page)
+    await page.goto(`${BASE}/search/aggregate`, { waitUntil: 'domcontentloaded', timeout: 40000 })
+    await page.locator('[data-nav-key="products"]').waitFor({ timeout: 10000 })
+    await expect(page.locator('[data-nav-key="products"]')).toBeVisible()
   })
 
   test('6. 移动端公开搜索、详情与对比页无页面级横向溢出', async ({ page }) => {

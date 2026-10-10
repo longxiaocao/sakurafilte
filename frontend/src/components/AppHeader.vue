@@ -61,11 +61,9 @@ const allNavItems = computed(() => {
     // W9 (2026-10-01): 8 字段搜索页已并入聚合搜索页的「高级搜索与筛选」面板 → 导航直指合并页
     { key: 'adv-search', labelKey: 'nav.advSearch', path: '/search/aggregate', icon: 'Filter', priority: 4.5 },
   ]
-  // V3(2026-08-25) 用户反馈 (bug): admin 登录后访问公开页显示完整 admin 布局 —
-  //   admin 菜单仅"有效登录 + /admin/* 路径"显示; 公开页不显示 admin 菜单
-  //   (原实现 isAuthenticated() 任意路径都显示 admin 菜单 → 公开页被污染)
-  //   admin 回后台入口在右侧用户下拉菜单 (goAdmin), 见 toggleAdmin/onUserCommand
-  if (isAuthenticated() && isAdminPath.value) {
+  // 管理员/操作员登录后在公开页也保留后台入口, 便于从高级搜索等页面继续管理数据。
+  // 未登录用户仍只看到公共菜单; 用户管理由下方 isAdmin() 单独限制。
+  if (isAuthenticated()) {
     // admin 高优 (必显示, 不可收纳)
     items.push(
       { key: 'products', labelKey: 'nav.productManage', path: '/admin/products', icon: 'Goods', priority: 4 },
