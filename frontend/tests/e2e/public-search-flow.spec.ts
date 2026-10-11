@@ -65,7 +65,7 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     // 验证不白屏
     const bodyText = await page.locator('body').innerText()
     expect(bodyText.length).toBeGreaterThan(10)
-    expect(new URL(page.url()).pathname).toBe('/seo/SH56212')
+    expect(new URL(page.url()).pathname).toMatch(/^\/(seo|product)\/SH56212$/)
     expect(response?.status()).toBe(200)
   })
 

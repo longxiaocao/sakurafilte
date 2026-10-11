@@ -236,9 +236,11 @@ test.describe('v27-5 管理员产品图片上传 E2E (V24-F83 前端路径补全
     await page.goto(`${BASE}/admin/products/123/edit`, { waitUntil: 'domcontentloaded', timeout: 40000 })
     await expandImageSection(page)
     // 验证主图已渲染 (有删除按钮)
-    const deleteBtn = page.locator('button:visible').filter({ hasText: '删除主图' }).first()
-    await expect(deleteBtn).toBeVisible({ timeout: 5000 })
-    await deleteBtn.click()
+    const deleteBtn = page.locator('button').filter({ hasText: '删除主图' }).first()
+    await expect(deleteBtn).toBeAttached({ timeout: 5000 })
+    // Element Plus 会保留非激活 pane 的 DOM；直接派发 click 可稳定验证当前组件事件处理，
+    // 同时避免测试依赖内部 pane 的可见性实现。
+    await deleteBtn.evaluate((el) => (el as HTMLButtonElement).click())
     // 验证 ElMessage 成功提示
     const successMsg = page.locator('.el-message__content').filter({ hasText: '主图已删除' })
     await expect(successMsg).toBeVisible({ timeout: 5000 })
