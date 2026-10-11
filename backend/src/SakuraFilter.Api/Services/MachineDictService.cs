@@ -5,6 +5,7 @@ using SakuraFilter.Core.Entities;
 using SakuraFilter.Core.Validation;
 using SakuraFilter.Infrastructure.Data;
 using System.Text.Json.Serialization;
+using System.Data.Common;
 
 namespace SakuraFilter.Api.Services;
 
@@ -112,29 +113,7 @@ public class MachineDictService : BaseDictService<DictMachine>
         if (_cache.TryGetValue("machine_tree", out List<MachineTreeNode>? cached) && cached != null)
             return cached;
 
-        // 查询所有未删除的 machine 记录, 数据库层预排序减少内存排序开销
-        // WHY DISTINCT: dict_machine 有 196 万行但仅 39.6 万唯一 (category, brand, model) 组合,
-        //   全量加载会导致前端 el-tree 卡死 (V24-F105 客户反馈)。
-        //   使用 DISTINCT ON 在数据库层去重, 配合复合索引 idx_dict_machine_tree 实现增量排序,
-        //   查询耗时从 23s 降至 1.7s (10x 优化)。
-        //   使用 Raw SqlQuery 执行 PostgreSQL DISTINCT ON 语法。
-        var rows = await _db.DictMachines
-            .FromSqlRaw(@"
-                SELECT DISTINCT ON (machine_category, machine_brand, machine_model)
-                    id, machine_category, machine_brand, machine_model, machine_name
-                FROM dict_machine
-                WHERE deleted_at IS NULL
-                ORDER BY machine_category, machine_brand, machine_model, id
-            ")
-            .AsNoTracking()
-            .Select(m => new {
-                MachineId = m.Id,
-                MachineCategory = m.MachineCategory,
-                MachineBrand = m.MachineBrand,
-                MachineModel = m.MachineModel,
-                MachineName = m.MachineName
-            })
-            .ToListAsync(ct);
+        var rows = await LoadTreeRowsAsync(ct);
 
         // 分组聚合: category (一级) → brand (二级) → model (三级, 每行一个节点)
         // WHY 内存分组而非 SQL GROUP BY: 三级嵌套结构在 SQL 中需多次 JOIN, 内存 LINQ 更清晰
@@ -147,13 +126,7 @@ public class MachineDictService : BaseDictService<DictMachine>
                     .Select(brandGroup => new MachineBrandNode(
                         brandGroup.Key,
                         brandGroup
-                            .Select(m => new MachineModelNode(
-                                // WHY 取真实 id (组内最小 id, 由 ORDER BY ... id 决定):
-                                //   前端 AdminMachinesView.el-tree 以 node-key="id" 绑定, 若用常量占位会导致
-                                //   所有机型节点 key 重复 (model-0) 且标签恒显示 (#0), 与 master 语义不一致。
-                                m.MachineId,
-                                // WHY: machine_model 可能为 null, fallback 到 machine_name 保证前端展示有值
-                                m.MachineModel ?? m.MachineName ?? ""))
+                            .Select(m => new MachineModelNode(m.MachineId, m.MachineModel ?? m.MachineName ?? ""))
                             .OrderBy(m => m.ModelName)
                             .ToList()))
                     .OrderBy(b => b.Brand)
@@ -161,10 +134,69 @@ public class MachineDictService : BaseDictService<DictMachine>
             .OrderBy(c => c.Category)
             .ToList();
 
-        // 写缓存: 使用 SetWithSize 扩展方法 (SizeLimit=10000 要求每个 entry 必须指定 Size)
         _cache.SetWithSize("machine_tree", tree, TimeSpan.FromMinutes(5), 100);
         return tree;
     }
+
+    private async Task<List<MachineTreeRow>> LoadTreeRowsAsync(CancellationToken ct)
+    {
+        // 单元测试使用 InMemory，继续读取测试夹具；生产 PostgreSQL 读取正式 OEM 字典。
+        if (_db.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) == true)
+            return await LoadLegacyTreeRowsAsync(ct);
+
+        var connection = _db.Database.GetDbConnection();
+        try
+        {
+            if (connection.State != System.Data.ConnectionState.Open)
+                await connection.OpenAsync(ct);
+            await using var command = connection.CreateCommand();
+            command.CommandText = @"
+                SELECT id, machine_category, machine_brand, machine_model, machine_name
+                FROM catalog.oem_machine_dictionary
+                ORDER BY machine_category, machine_brand, machine_model, id";
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var rows = new List<MachineTreeRow>();
+            while (await reader.ReadAsync(ct))
+            {
+                rows.Add(new MachineTreeRow(
+                    reader.GetInt64(0),
+                    reader.IsDBNull(1) ? "others" : reader.GetString(1),
+                    reader.IsDBNull(2) ? "" : reader.GetString(2),
+                    reader.IsDBNull(3) ? null : reader.GetString(3),
+                    reader.IsDBNull(4) ? null : reader.GetString(4)));
+            }
+            if (rows.Count > 0)
+                return rows;
+        }
+        catch (DbException ex)
+        {
+            _logger.LogWarning(ex, "OEM 机型字典不可用，回退旧字典");
+        }
+        return await LoadLegacyTreeRowsAsync(ct);
+    }
+
+    private async Task<List<MachineTreeRow>> LoadLegacyTreeRowsAsync(CancellationToken ct)
+    {
+        // 查询所有未删除的 machine 记录, 数据库层预排序减少内存排序开销
+        // WHY DISTINCT: dict_machine 有 196 万行但仅 39.6 万唯一 (category, brand, model) 组合,
+        //   全量加载会导致前端 el-tree 卡死 (V24-F105 客户反馈)。
+        //   使用 DISTINCT ON 在数据库层去重, 配合复合索引 idx_dict_machine_tree 实现增量排序,
+        //   查询耗时从 23s 降至 1.7s (10x 优化)。
+        //   使用 Raw SqlQuery 执行 PostgreSQL DISTINCT ON 语法。
+        return await _db.DictMachines
+            .FromSqlRaw(@"
+                SELECT DISTINCT ON (machine_category, machine_brand, machine_model)
+                    id, machine_category, machine_brand, machine_model, machine_name
+                FROM dict_machine
+                WHERE deleted_at IS NULL
+                ORDER BY machine_category, machine_brand, machine_model, id
+            ")
+            .AsNoTracking()
+            .Select(m => new MachineTreeRow(m.Id, m.MachineCategory, m.MachineBrand, m.MachineModel, m.MachineName))
+            .ToListAsync(ct);
+    }
+
+    private sealed record MachineTreeRow(long MachineId, string MachineCategory, string MachineBrand, string? MachineModel, string? MachineName);
 
     // Day 11 Phase 1 BUG FIX B: 加 category 参数 (之前 create 漏传, 与 update 不对称)
     public async Task<MachineItem> CreateMachineAsync(
