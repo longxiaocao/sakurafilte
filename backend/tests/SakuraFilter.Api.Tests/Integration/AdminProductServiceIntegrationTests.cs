@@ -49,6 +49,24 @@ public class AdminProductServiceIntegrationTests : PgIntegrationTestBase
         };
     }
 
+    [Fact]
+    public async Task CreateAsync_WithoutMr1_UsesOemNo1AsAnchor_Integration()
+    {
+        if (!IsEnabled) { _output.WriteLine("Skip: PG_TEST_CONNECTION_STRING 未配置"); return; }
+
+        await using var db = CreateDbContext();
+        var sut = CreateAdminProductService(db);
+        var form = CreateForm(null!, "SH 56212 V") with { Mr1 = null };
+
+        var result = await sut.CreateAsync(form, "test-user", default);
+
+        result.Mr1.Should().BeNull();
+        await using var verifyDb = CreateDbContext();
+        var product = await verifyDb.Products.SingleAsync(p => p.Id == result.Id);
+        product.OemNoDisplay.Should().Be("SH 56212 V");
+        product.OemNoNormalized.Should().Be("SH 56212 V");
+    }
+
     private static XrefInput CreateXref(string brand, string oem3, int sortOrder = 0, string? oem2 = null, string? machineType = null)
         => new("测试PN1", brand, oem3, oem2 ?? "OEM001", sortOrder, machineType ?? "commercial", true);
 

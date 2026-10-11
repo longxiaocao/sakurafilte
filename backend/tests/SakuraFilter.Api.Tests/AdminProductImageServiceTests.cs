@@ -285,6 +285,31 @@ public class AdminProductImageServiceTests
     }
 
     [Fact]
+    public async Task UploadAsync_WithoutMr1_ResolvesByOemNo1Anchor()
+    {
+        await using var db = CreateInMemoryDb();
+        var product = CreateProduct();
+        product.Mr1 = null;
+        product.OemNoDisplay = "SH 56212 V";
+        product.OemNoNormalized = "SH 56212 V";
+        db.Products.Add(product);
+        db.CrossReferences.Add(CreateXref(1, "OEM3"));
+        await db.SaveChangesAsync();
+        var storageMock = new Mock<IObjectStorage>();
+        storageMock.Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string key, Stream _, string _, CancellationToken _) => key);
+        storageMock.Setup(s => s.GetPresignedUrlAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("https://test.example.com/signed");
+        var sut = CreateSut(db, storageMock);
+
+        await using var stream = new MemoryStream(new byte[] { 1, 2, 3 });
+        var result = await sut.UploadAsync("SH 56212 V", "detail", null, 2, stream, "image/png", "admin");
+
+        result.Slot.Should().Be(2);
+        storageMock.Verify(s => s.UploadAsync(It.Is<string>(k => k.Contains("SH_56212_V")), It.IsAny<Stream>(), "image/png", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task UploadAsync_PrimaryWithoutOemNo3_Throws()
     {
         await using var db = CreateInMemoryDb();

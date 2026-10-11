@@ -66,33 +66,30 @@ public class V2ValidatorTests
         MachineApplications = new List<MachineAppInput>(),
     };
 
-    // ===== MR1_REQUIRED =====
+    // ===== MR.1 可选（OEM NO 1 为当前锚点） =====
 
     [Fact]
-    public void Validate_Mr1_Null_Throws_MR1_REQUIRED()
+    public void Validate_Mr1_Null_Passes_WhenOemNo1Present()
     {
         var form = BuildValidForm() with { Mr1 = null };
         var (ok, err) = InvokeValidate(form);
-        ok.Should().BeFalse();
-        err.Should().Contain("MR1_REQUIRED");
+        ok.Should().BeTrue();
     }
 
     [Fact]
-    public void Validate_Mr1_Empty_Throws_MR1_REQUIRED()
+    public void Validate_Mr1_Empty_Passes_WhenOemNo1Present()
     {
         var form = BuildValidForm() with { Mr1 = "" };
         var (ok, err) = InvokeValidate(form);
-        ok.Should().BeFalse();
-        err.Should().Contain("MR1_REQUIRED");
+        ok.Should().BeTrue();
     }
 
     [Fact]
-    public void Validate_Mr1_Whitespace_Throws_MR1_REQUIRED()
+    public void Validate_Mr1_Whitespace_Passes_WhenOemNo1Present()
     {
         var form = BuildValidForm() with { Mr1 = "   " };
         var (ok, err) = InvokeValidate(form);
-        ok.Should().BeFalse();
-        err.Should().Contain("MR1_REQUIRED");
+        ok.Should().BeTrue();
     }
 
     // ===== MR1_FORMAT_INVALID =====

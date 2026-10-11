@@ -125,9 +125,10 @@ const draft = useFormDraft('product_form', () => ({ ...form, crossReferences: fo
 //   - pattern: 后端正则 ^[A-Za-z0-9]{1,10}$, 前端同口径
 //   - max 10: maxlength 属性已限制, rules 兜底防止粘贴超长
 const mr1Rules = [
-  { required: true, message: 'MR.1 必填', trigger: 'blur' },
   { pattern: /^[A-Za-z0-9]{1,10}$/, message: 'MR.1 必须为 1-10 位字母+数字', trigger: 'blur' }
 ]
+// 当前客户尚未确定 MR.1，图片和后续关联统一使用 OEM NO 1 作为锚点。
+const productAnchor = computed(() => form.mr1?.trim() || form.oem2?.trim() || '')
 
 // V2 Task 1.1: el-form ref, save 前调 validate() 触发 rules 校验
 const formRef = ref()
@@ -318,13 +319,13 @@ async function load() {
 }
 
 async function save() {
-  // V2 Task 1.1: 提交前触发 el-form validate, 同步拦截 MR.1 必填/格式错误
+  // 提交前触发 el-form validate；MR.1 可为空，填写时校验格式
   //   WHY: rules trigger='blur' 在用户未离开输入框直接点保存时不触发, 需显式 validate
   if (formRef.value) {
     try {
       await formRef.value.validate()
     } catch {
-      ElMessage.error('表单校验未通过, 请检查 MR.1 等必填字段')
+      ElMessage.error('表单校验未通过，请检查 OEM NO 1 和 MR.1 格式')
       return
     }
   }
@@ -503,8 +504,8 @@ async function uploadPrimaryImage(e: Event) {
     ElMessage.warning('请先保存产品后再上传图片')
     return
   }
-  if (!form.mr1) {
-    ElMessage.error('MR.1 缺失, 无法上传图片')
+  if (!productAnchor.value) {
+    ElMessage.error('OEM NO 1 缺失，无法上传图片')
     return
   }
   if (!selectedOemNo3ForPrimary.value) {
@@ -517,7 +518,7 @@ async function uploadPrimaryImage(e: Event) {
   uploadingSlot.value = 'primary'
   uploadProgress.value = 0
   try {
-    const r = await imageApi.uploadPrimary(form.mr1, selectedOemNo3ForPrimary.value, file, (p) => {
+    const r = await imageApi.uploadPrimary(productAnchor.value, selectedOemNo3ForPrimary.value, file, (p) => {
       uploadProgress.value = p
     })
     ElMessage.success('主图上传成功')
@@ -546,8 +547,8 @@ async function uploadDetailImage(slot: number, e: Event) {
     ElMessage.warning('请先保存产品后再上传图片')
     return
   }
-  if (!form.mr1) {
-    ElMessage.error('MR.1 缺失, 无法上传图片')
+  if (!productAnchor.value) {
+    ElMessage.error('OEM NO 1 缺失，无法上传图片')
     return
   }
   if (uploading.value) return
@@ -556,7 +557,7 @@ async function uploadDetailImage(slot: number, e: Event) {
   uploadingSlot.value = `detail-${slot}`
   uploadProgress.value = 0
   try {
-    const r = await imageApi.uploadDetail(form.mr1, slot, file, (p) => {
+    const r = await imageApi.uploadDetail(productAnchor.value, slot, file, (p) => {
       uploadProgress.value = p
     })
     ElMessage.success(`详情图 slot ${slot} 上传成功`)
@@ -574,10 +575,10 @@ async function uploadDetailImage(slot: number, e: Event) {
 // V2: 删除主图
 async function removePrimaryImage() {
   if (removing.value) return
-  if (!form.mr1) return
+  if (!productAnchor.value) return
   removing.value = true
   try {
-    await imageApi.remove(form.mr1, 'primary', 1)
+    await imageApi.remove(productAnchor.value, 'primary', 1)
     delete images.value[1]
     ElMessage.success('主图已删除')
   } catch {
@@ -591,10 +592,10 @@ async function removePrimaryImage() {
 async function removeDetailImage(slot: number) {
   if (slot < 2 || slot > 6) return
   if (removing.value) return
-  if (!form.mr1) return
+  if (!productAnchor.value) return
   removing.value = true
   try {
-    await imageApi.remove(form.mr1, 'detail', slot)
+    await imageApi.remove(productAnchor.value, 'detail', slot)
     delete images.value[slot]
     ElMessage.success(`详情图 slot ${slot} 已删除`)
   } catch {
@@ -606,9 +607,9 @@ async function removeDetailImage(slot: number) {
 
 // V2(2026-08-24): 切换图片尺寸标注开关 (不重传文件, 详情页据此渲染尺寸线)
 async function toggleDimension(slot: number, imageRole: 'primary' | 'detail', show: boolean) {
-  if (!form.mr1) return
+  if (!productAnchor.value) return
   try {
-    const r = await imageApi.setDimension(form.mr1, imageRole, slot, !!show)
+    const r = await imageApi.setDimension(productAnchor.value, imageRole, slot, !!show)
     if (images.value[slot]) images.value[slot].showDimension = !!r.showDimension
     ElMessage.success(show ? '已开启尺寸标注线' : '已关闭尺寸标注线')
   } catch {
@@ -678,13 +679,13 @@ onBeforeUnmount(() => {
             <!-- V2 Task 1.1: MR.1 输入校验 (与后端 AdminProductService.ValidateForm 对齐)
                  - maxlength=10: 防止超长 (后端 PG 22001 + ArgumentException 双兜底)
                  - pattern=[A-Za-z0-9]{1,10}: 前端拦截非法字符, 与后端正则 ^[A-Za-z0-9]{1,10}$ 一致
-                 - 必填: 后端 MR1_REQUIRED 校验, 前端 rules 同步拦截, 避免无谓 400 往返 -->
+                 - MR.1 暂为可选；填写时按 1-10 位字母+数字校验 -->
             <el-form-item label="MR.1" prop="mr1" :rules="mr1Rules">
               <el-input
                 v-model="form.mr1"
                 maxlength="10"
                 pattern="[A-Za-z0-9]{1,10}"
-                placeholder="1-10 位字母+数字 (必填)"
+                placeholder="可选，1-10 位字母+数字"
                 show-word-limit
               />
             </el-form-item>
@@ -858,7 +859,7 @@ onBeforeUnmount(() => {
           <el-button @click="addApp" size="small">{{ t('admin.productformview.string.add_machine_app') }}</el-button>
         </el-tab-pane>
 
-        <!-- V2 Task 3.3.1: 分区 8 图片 (新建时也展示，保存 MR.1 后才能上传) -->
+        <!-- 图片分区：新建时展示，保存产品后即可使用 OEM NO 1 上传 -->
         <el-tab-pane :label="t('admin.productformview.title.image')" name="8">
           <template v-if="isEdit">
           <!-- 主图区: 按 OEM 3 命名, slot=1, 同 OEM 3 仅 1 张 -->
@@ -910,7 +911,7 @@ onBeforeUnmount(() => {
 
           <!-- 详情图区: 按 MR.1 共享, slot 2-6 -->
           <div class="hairline p-3">
-            <div class="text-sm font-medium mb-2">详情图 (按 MR.1 共享, slot 2-6)</div>
+          <div class="text-sm font-medium mb-2">详情图 (按产品锚点共享, slot 2-6)</div>
             <div class="grid grid-cols-3 gap-3">
               <!-- 🔧 fix(审查): 动态槽位 (detailSlots = 已占用 + 1 个可添加) -->
               <div v-for="slot in detailSlots" :key="slot" class="hairline p-2">
@@ -944,7 +945,7 @@ onBeforeUnmount(() => {
           </div>
           </template>
           <div v-else class="hairline p-4 text-sm text-muted" data-testid="image-section-save-hint">
-            图片资源需要先保存产品并生成 MR.1 后才能上传。保存完成后，可在产品编辑页进入“图片”分区上传主图和详情图。
+            图片资源需要先保存产品；当前使用 OEM NO 1 作为关联锚点，MR.1 可稍后补录。
           </div>
         </el-tab-pane>
       </el-tabs>

@@ -49,10 +49,9 @@ public class AdminProductService
     {
         ValidateForm(form);
 
-        // V24-F16: 删除 NormalizeOem (spec Task 0.3.10), 派生规则改为 mr_1 原值 (spec D3-1)
-        //   WHY: 之前按 Oem2 派生 oem_no_normalized, 与 ETL 的 mr_1 派生形成双轨写入数据不一致
-        //   修复后: oem_no_normalized = mr_1?.Trim() ?? "", 不做大小写转换, 不去特殊字符
-        var oemNormalized = form.Mr1?.Trim() ?? "";
+        // 当前业务锚点是 OEM NO 1（表单中的 Oem2），MR.1 暂时可为空。
+        // WHY: 客户尚未确定 MR.1 规则时，产品仍必须可创建、可上传图片、可被 OEM NO 1 找回。
+        var oemNormalized = NormalizeOemAnchor(form.Oem2);
         var oemDisplay = form.Oem2.Trim();
 
         // P0-1.3: 开启事务, 保证 Product + xref + machine_application + history 四表原子写入
@@ -78,7 +77,8 @@ public class AdminProductService
                 throw new InvalidOperationException($"产品已存在 (oem_no_normalized={oemNormalized})");
 
             // V2: MR.1 唯一性检查(部分唯一索引,WHERE mr_1 IS NOT NULL)
-            var mr1Exists = await _db.Products.AnyAsync(p => p.Mr1 == form.Mr1!.Trim(), ct);
+            var mr1Exists = !string.IsNullOrWhiteSpace(form.Mr1) &&
+                await _db.Products.AnyAsync(p => p.Mr1 == form.Mr1.Trim(), ct);
             if (mr1Exists)
                 throw new InvalidOperationException($"MR1_ALREADY_EXISTS: MR.1 已存在 (mr1={form.Mr1})");
 
@@ -274,10 +274,10 @@ public class AdminProductService
             }
             Track(nameof(product.Mr1), product.Mr1, form.Mr1?.Trim());
             product.Mr1 = form.Mr1?.Trim();
-            // V24-F16: UpdateAsync 同步更新 OemNoNormalized = Mr1 (spec Task 0.3.13, 修复 D3-4)
-            //   WHY: 之前 Mr1 修改后 OemNoNormalized 仍是旧值, 公共搜索查询 p.OemNoNormalized == normalized 漏掉此产品
-            Track(nameof(product.OemNoNormalized), product.OemNoNormalized, form.Mr1?.Trim() ?? "");
-            product.OemNoNormalized = form.Mr1?.Trim() ?? "";
+            // OEM NO 1 是当前锚点；MR.1 仅作为可选客户编码，不覆盖 OEM NO 1 索引。
+            var oemAnchor = NormalizeOemAnchor(form.Oem2);
+            Track(nameof(product.OemNoNormalized), product.OemNoNormalized, oemAnchor);
+            product.OemNoNormalized = oemAnchor;
             if (!string.IsNullOrWhiteSpace(form.Oem2))
             {
                 Track(nameof(product.Oem2), product.Oem2, form.Oem2.Trim());
@@ -1392,13 +1392,14 @@ public class AdminProductService
             ValidateNoControlChars(x.MachineType, "CrossReferences.MachineType");
         }
 
-        // V2 Task V17-1.3: MR.1 校验抽取到 Mr1Validator (复用 ETL/Admin 双路径)
+        // V2 Task V17-1.3: MR.1 有值时才校验；当前 OEM NO 1 是主锚点，MR.1 暂为可选。
         //   WHY 抽取: 之前内联 regex 在 AdminProductService 和 ETL 重复,规则变更易漏改
         //   Mr1Validator.Normalize 内部完成: 必填校验 + 格式校验 + Trim
         //   校验失败抛 ArgumentException (与原语义一致,Endpoint 转 400)
         //   注意: ProductFormDto.Mr1 是 init-only,无法重新赋值 Trim 后的值;
         //         调用方 (CreateAsync/UpdateAsync) 取 form.Mr1?.Trim() 时已做 Trim,这里仅校验
-        Mr1Validator.Normalize(form.Mr1);
+        if (!string.IsNullOrWhiteSpace(form.Mr1))
+            Mr1Validator.Normalize(form.Mr1);
 
         if (string.IsNullOrWhiteSpace(form.Oem2))
             throw new ArgumentException("Oem2 (主号) 必填");
@@ -1441,6 +1442,12 @@ public class AdminProductService
             if (!string.IsNullOrEmpty(x.MachineType) && !validMachineTypes.Contains(x.MachineType))
                 throw new ArgumentException($"MACHINE_TYPE_INVALID: machine_type 必须为 {string.Join("/", validMachineTypes)} 之一");
         }
+    }
+
+    private static string NormalizeOemAnchor(string value)
+    {
+        var trimmed = value.Trim();
+        return Regex.Replace(trimmed, @"\s+", " ").ToUpperInvariant();
     }
 
     // V24-F16: NormalizeOem 方法已删除 (spec Task 0.3.10)

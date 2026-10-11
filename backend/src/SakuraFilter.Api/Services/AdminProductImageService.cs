@@ -48,6 +48,14 @@ public class AdminProductImageService
         _logger = logger;
     }
 
+    private async Task<Product?> ResolveProductByAnchorAsync(string anchor, CancellationToken ct)
+    {
+        var value = anchor.Trim();
+        var normalized = value.ToUpperInvariant();
+        return await _db.Products.FirstOrDefaultAsync(p =>
+            p.Mr1 == value || p.OemNoDisplay == value || p.OemNoNormalized == normalized || p.OemNoNormalized == value, ct);
+    }
+
     // ========== V2 Task 3.1: BuildKeyAsync (读 system_settings + 分层) ==========
     /// <summary>
     /// V2: 根据 image_role + system_settings 配置生成 S3 key
@@ -120,7 +128,7 @@ public class AdminProductImageService
     ///   - 路径按 image_role 分层 (products/primary/... vs products/detail/...)
     /// </summary>
     public async Task<ProductImageInfo> UploadAsync(
-        string mr1, string imageRole, string? oemNo3, short slot,
+        string anchor, string imageRole, string? oemNo3, short slot,
         Stream stream, string contentType,
         string? uploadedBy, CancellationToken ct = default,
         bool showDimension = false)
@@ -133,9 +141,9 @@ public class AdminProductImageService
         if (imageRole != "primary" && imageRole != "detail")
             throw new InvalidOperationException($"IMAGE_ROLE_SLOT_MISMATCH: imageRole 必须为 primary 或 detail (当前 {imageRole})");
 
-        // V2 Task 3.2.3: 校验 mr_1 存在性
-        var product = await _db.Products.FirstOrDefaultAsync(p => p.Mr1 == mr1, ct)
-            ?? throw new KeyNotFoundException($"MR1_NOT_FOUND: MR.1 '{mr1}' 不存在");
+        // 当前允许用 MR.1 或 OEM NO 1 定位产品；无 MR.1 时 OEM NO 1 是唯一锚点。
+        var product = await ResolveProductByAnchorAsync(anchor, ct)
+            ?? throw new KeyNotFoundException($"MR1_NOT_FOUND: 产品锚点 '{anchor}' 不存在");
 
         // V2 Task 3.2.4: 主图校验 oemNo3 存在性
         if (imageRole == "primary")
@@ -145,7 +153,7 @@ public class AdminProductImageService
             var oem3Exists = await _db.CrossReferences
                 .AnyAsync(x => x.OemNo3 == oemNo3 && x.ProductId == product.Id && !x.IsDiscontinued, ct);
             if (!oem3Exists)
-                throw new KeyNotFoundException($"OEM3_NOT_FOUND: OEM 3 '{oemNo3}' 不属于 MR.1 '{mr1}' 或已下架");
+                throw new KeyNotFoundException($"OEM3_NOT_FOUND: OEM 3 '{oemNo3}' 不属于产品锚点 '{anchor}' 或已下架");
         }
 
         // 校验大小
@@ -165,7 +173,8 @@ public class AdminProductImageService
             "image/webp" => "webp",
             _ => "bin"
         };
-        var key = await BuildKeyAsync(imageRole, oemNo3, mr1, slot, ext, ct);
+        var keyAnchor = product.Mr1 ?? product.OemNoDisplay;
+        var key = await BuildKeyAsync(imageRole, oemNo3, keyAnchor, slot, ext, ct);
         var sizeBytes = stream.Length;
 
         // ===== 1. DB 事务开始 =====
@@ -245,7 +254,7 @@ public class AdminProductImageService
         catch (Exception ex)
         {
             await tx.RollbackAsync(ct);
-            _logger.LogError(ex, "S3 上传失败, DB 事务已回滚 mr1={Mr1} role={Role} slot={Slot} key={Key}", mr1, imageRole, slot, key);
+            _logger.LogError(ex, "S3 上传失败, DB 事务已回滚 anchor={Anchor} role={Role} slot={Slot} key={Key}", anchor, imageRole, slot, key);
             throw;
         }
 
@@ -259,32 +268,32 @@ public class AdminProductImageService
         //   重试: 3 次 (1s/2s/4s 指数退避); 失败时 LogError 含 context 便于人工排查
         if (!string.IsNullOrEmpty(oldKeyToDelete) && oldKeyToDelete != key)
         {
-            _ = SafeDeleteOldImageAsync(oldKeyToDelete, $"覆盖上传 mr1={mr1} role={imageRole} slot={slot}");
+            _ = SafeDeleteOldImageAsync(oldKeyToDelete, $"覆盖上传 anchor={anchor} role={imageRole} slot={slot}");
         }
 
-        _logger.LogInformation("V2 产品图上传成功 mr1={Mr1} role={Role} oemNo3={OemNo3} slot={Slot} key={Key}",
-            mr1, imageRole, oemNo3, slot, key);
+        _logger.LogInformation("产品图上传成功 anchor={Anchor} role={Role} oemNo3={OemNo3} slot={Slot} key={Key}",
+            anchor, imageRole, oemNo3, slot, key);
         return ToInfo(saved, await GetUrlAsync(key));
     }
 
     // ========== 删除单张图 (V2: 按 mr1 + imageRole + slot) ==========
-    public async Task DeleteAsync(string mr1, string imageRole, short slot, CancellationToken ct = default)
+    public async Task DeleteAsync(string anchor, string imageRole, short slot, CancellationToken ct = default)
     {
         if (imageRole == "primary" && slot != 1)
             throw new InvalidOperationException("IMAGE_ROLE_SLOT_MISMATCH: 主图 slot 必须为 1");
         if (imageRole == "detail" && (slot < 2 || slot > 6))
             throw new InvalidOperationException("IMAGE_DETAIL_SLOT_INVALID: 详情图 slot 必须在 2-6 之间");
 
-        var product = await _db.Products.FirstOrDefaultAsync(p => p.Mr1 == mr1, ct)
-            ?? throw new KeyNotFoundException($"MR1_NOT_FOUND: MR.1 '{mr1}' 不存在");
+        var product = await ResolveProductByAnchorAsync(anchor, ct)
+            ?? throw new KeyNotFoundException($"MR1_NOT_FOUND: 产品锚点 '{anchor}' 不存在");
 
         ProductImage? img;
         if (imageRole == "primary")
             img = await _db.ProductImages.FirstOrDefaultAsync(i => i.ImageRole == "primary" && i.ProductId == product.Id, ct)
-                ?? throw new KeyNotFoundException($"MR.1 '{mr1}' 无主图");
+                ?? throw new KeyNotFoundException($"产品锚点 '{anchor}' 无主图");
         else
             img = await _db.ProductImages.FirstOrDefaultAsync(i => i.ProductId == product.Id && i.Slot == slot && i.ImageRole == "detail", ct)
-                ?? throw new KeyNotFoundException($"MR.1 '{mr1}' slot {slot} 无详情图");
+                ?? throw new KeyNotFoundException($"产品锚点 '{anchor}' slot {slot} 无详情图");
 
         _db.ProductImages.Remove(img);
         await _db.SaveChangesAsync(ct);
@@ -301,8 +310,8 @@ public class AdminProductImageService
         // 异步删文件
         // V24-F84 (spec 26.17.2 P1-5 MVP): 同 UploadAsync, 改用 SafeDeleteOldImageAsync 增强容错
         var key = img.ImageKey;
-        _ = SafeDeleteOldImageAsync(key, $"DeleteAsync mr1={mr1} role={imageRole} slot={slot}");
-        _logger.LogInformation("V2 产品图删除 mr1={Mr1} role={Role} slot={Slot} key={Key}", mr1, imageRole, slot, key);
+        _ = SafeDeleteOldImageAsync(key, $"DeleteAsync anchor={anchor} role={imageRole} slot={slot}");
+        _logger.LogInformation("产品图删除 anchor={Anchor} role={Role} slot={Slot} key={Key}", anchor, imageRole, slot, key);
     }
 
     // ========== 切换尺寸标注开关 (V2 功能 2026-08-24: 详情页主图叠加尺寸线) ==========
@@ -311,15 +320,15 @@ public class AdminProductImageService
     /// 仅 primary 主图参与详情页标注展示; detail 图也可配置(预留)。
     /// </summary>
     public async Task<ProductImageInfo> SetShowDimensionAsync(
-        string mr1, string imageRole, short slot, bool showDimension, CancellationToken ct = default)
+        string anchor, string imageRole, short slot, bool showDimension, CancellationToken ct = default)
     {
         if (imageRole == "primary" && slot != 1)
             throw new InvalidOperationException("IMAGE_ROLE_SLOT_MISMATCH: 主图 slot 必须为 1");
         if (imageRole == "detail" && (slot < 2 || slot > 6))
             throw new InvalidOperationException("IMAGE_DETAIL_SLOT_INVALID: 详情图 slot 必须在 2-6 之间");
 
-        var product = await _db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.Mr1 == mr1, ct)
-            ?? throw new KeyNotFoundException($"MR1_NOT_FOUND: MR.1 '{mr1}' 不存在");
+        var product = await ResolveProductByAnchorAsync(anchor, ct)
+            ?? throw new KeyNotFoundException($"MR1_NOT_FOUND: 产品锚点 '{anchor}' 不存在");
 
         ProductImage? img;
         if (imageRole == "primary")
@@ -328,20 +337,20 @@ public class AdminProductImageService
             img = await _db.ProductImages.FirstOrDefaultAsync(i => i.ProductId == product.Id && i.Slot == slot && i.ImageRole == "detail", ct);
 
         if (img == null)
-            throw new KeyNotFoundException($"MR.1 '{mr1}' {imageRole} slot {slot} 无图片");
+            throw new KeyNotFoundException($"产品锚点 '{anchor}' {imageRole} slot {slot} 无图片");
 
         img.ShowDimension = showDimension;
         await _db.SaveChangesAsync(ct);
-        _logger.LogInformation("V2 图片尺寸标注开关 mr1={Mr1} role={Role} slot={Slot} showDimension={Flag}",
-            mr1, imageRole, slot, showDimension);
+        _logger.LogInformation("图片尺寸标注开关 anchor={Anchor} role={Role} slot={Slot} showDimension={Flag}",
+            anchor, imageRole, slot, showDimension);
         return ToInfo(img, await GetUrlAsync(img.ImageKey));
     }
 
     // ========== 列出产品图片 (V2: 按 mr1, 区分 primary/detail) ==========
-    public async Task<List<ProductImageInfo>> ListAsync(string mr1, CancellationToken ct = default)
+    public async Task<List<ProductImageInfo>> ListAsync(string anchor, CancellationToken ct = default)
     {
-        var product = await _db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.Mr1 == mr1, ct)
-            ?? throw new KeyNotFoundException($"MR1_NOT_FOUND: MR.1 '{mr1}' 不存在");
+        var product = await ResolveProductByAnchorAsync(anchor, ct)
+            ?? throw new KeyNotFoundException($"MR1_NOT_FOUND: 产品锚点 '{anchor}' 不存在");
 
         var imgs = await _db.ProductImages.AsNoTracking()
             .Where(i => i.ProductId == product.Id)
@@ -386,27 +395,27 @@ public class AdminProductImageService
             try
             {
                 var code = stem[..separator];
-                string mr1;
+                string anchor;
                 string? oemNo3 = null;
                 string role;
                 if (slot == 1)
                 {
                     var target = await _db.CrossReferences.AsNoTracking()
-                        .Where(x => x.OemNo3 == code && !x.IsDiscontinued && x.Product!.Mr1 != null)
-                        .Select(x => new { x.Product!.Mr1, x.OemNo3 })
+                        .Where(x => x.OemNo3 == code && !x.IsDiscontinued)
+                        .Select(x => new { x.Product!.Mr1, x.Product!.OemNoDisplay, x.OemNo3 })
                         .FirstOrDefaultAsync(ct) ?? throw new KeyNotFoundException($"未找到 OEM3 主图归属: {code}");
-                    mr1 = target.Mr1!;
+                    anchor = target.Mr1 ?? target.OemNoDisplay;
                     oemNo3 = target.OemNo3;
                     role = "primary";
                 }
                 else
                 {
-                    mr1 = code;
+                    anchor = code;
                     role = "detail";
                 }
 
                 await using var stream = File.OpenRead(file);
-                await UploadAsync(mr1, role, oemNo3, slot, stream, contentType, uploadedBy, ct);
+                await UploadAsync(anchor, role, oemNo3, slot, stream, contentType, uploadedBy, ct);
                 imported++;
             }
             catch (Exception ex)
