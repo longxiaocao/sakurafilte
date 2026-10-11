@@ -119,7 +119,7 @@ async function expandImageSection(page: Page) {
   const imgTab = page.locator('.el-tabs__item').filter({ hasText: '图片' }).first()
   await imgTab.click()
   // 等待图片区的 file input 可见 (tab-pane 渲染需要下一个 tick)
-  await page.waitForSelector('input[type="file"]', { timeout: 5000 })
+  await page.locator('input[type="file"]').first().waitFor({ state: 'attached', timeout: 5000 })
 }
 
 test.describe('v27-5 管理员产品图片上传 E2E (V24-F83 前端路径补全)', () => {
@@ -244,13 +244,16 @@ test.describe('v27-5 管理员产品图片上传 E2E (V24-F83 前端路径补全
     await page.screenshot({ path: 'test-results/e2e-v27-5-delete-primary-success.png' })
   })
 
-  test('6. 新建模式 (/admin/products/new) 图片 tab 不显示 (isEdit=false)', async ({ page }) => {
+  test('6. 新建模式显示图片暂存区 (isEdit=false)', async ({ page }) => {
     await injectAdminToken(page)
     await page.goto(`${BASE}/admin/products/new`, { waitUntil: 'domcontentloaded', timeout: 40000 })
     await page.waitForSelector('h1', { timeout: 10000 })
-    // 验证图片 tab 不存在 (v-if="isEdit" 为 false)
+    // 新建模式也显示图片区，文件会先暂存，保存时随产品一起上传。
     const imgHeader = page.locator('.el-tabs__item').filter({ hasText: '图片' })
-    await expect(imgHeader).toHaveCount(0)
+    await expect(imgHeader).toBeVisible()
+    await imgHeader.click()
+    await expect(page.locator('[data-testid="image-section-save-hint"]')).toHaveCount(0)
+    await expect(page.locator('input[type="file"]').first()).toBeAttached()
     await page.screenshot({ path: 'test-results/e2e-v27-5-product-form-new.png' })
   })
 })

@@ -140,6 +140,10 @@ const loadError = ref<string | null>(null)
 const saving = ref(false)
 const uploading = ref(false)
 const removing = ref(false)
+const pendingPrimaryFile = ref<File | null>(null)
+const pendingDetailFiles = ref<Record<number, File>>({})
+const pendingPrimaryPreview = ref('')
+const pendingDetailPreviews = ref<Record<number, string>>({})
 
 // 改进 3.1: 图片上传进度条 state
 //   uploadingSlot 标识当前上传位置 ('primary' | `detail-${slot}`), 用于 UI 定位进度条
@@ -345,7 +349,12 @@ async function save() {
       await adminProductApi.update(productId.value!, { ...payload, rowVersion: rowVersion.value }, 'admin')
       ElMessage.success(t('admin.productformview.success.saved'))
     } else {
-      await adminProductApi.create(payload, 'admin')
+      const created = await adminProductApi.create(payload, 'admin')
+      const anchor = created.mr1?.trim() || created.oemNoDisplay?.trim() || form.oem2?.trim() || ''
+      if (anchor && pendingPrimaryFile.value && selectedOemNo3ForPrimary.value)
+        await imageApi.uploadPrimary(anchor, selectedOemNo3ForPrimary.value, pendingPrimaryFile.value)
+      for (const [slot, file] of Object.entries(pendingDetailFiles.value))
+        if (anchor) await imageApi.uploadDetail(anchor, Number(slot), file)
       ElMessage.success(t('admin.productformview.success.created'))
     }
     // V24-F48: 保存成功后清理草稿 (避免下次进入表单时提示恢复旧数据)
@@ -501,7 +510,9 @@ async function uploadPrimaryImage(e: Event) {
   const file = input.files?.[0]
   if (!file) return
   if (!isEdit.value) {
-    ElMessage.warning('请先保存产品后再上传图片')
+    pendingPrimaryFile.value = file
+    pendingPrimaryPreview.value = URL.createObjectURL(file)
+    ElMessage.success('主图已暂存，将随产品一起保存')
     return
   }
   if (!productAnchor.value) {
@@ -544,7 +555,9 @@ async function uploadDetailImage(slot: number, e: Event) {
   const file = input.files?.[0]
   if (!file) return
   if (!isEdit.value) {
-    ElMessage.warning('请先保存产品后再上传图片')
+    pendingDetailFiles.value[slot] = file
+    pendingDetailPreviews.value[slot] = URL.createObjectURL(file)
+    ElMessage.success(`详情图 slot ${slot} 已暂存，将随产品一起保存`)
     return
   }
   if (!productAnchor.value) {
@@ -861,7 +874,7 @@ onBeforeUnmount(() => {
 
         <!-- 图片分区：新建时展示，保存产品后即可使用 OEM NO 1 上传 -->
         <el-tab-pane :label="t('admin.productformview.title.image')" name="8">
-          <template v-if="isEdit">
+          <template>
           <!-- 主图区: 按 OEM 3 命名, slot=1, 同 OEM 3 仅 1 张 -->
           <div class="mb-4 hairline p-3">
             <div class="text-sm font-medium mb-2">主图 (按 OEM 3 命名, slot=1)</div>
@@ -882,9 +895,9 @@ onBeforeUnmount(() => {
                 />
               </el-select>
             </div>
-            <div v-if="images[1]" class="mb-2">
-              <img :src="images[1].imageUrl" class="w-full h-32 object-contain bg-[var(--color-bg-hover)]" />
-              <div class="text-xs text-muted mt-1">OEM 3: {{ images[1].oemNo3 || '-' }}</div>
+            <div v-if="images[1] || pendingPrimaryPreview" class="mb-2">
+              <img :src="images[1]?.imageUrl || pendingPrimaryPreview" class="w-full h-32 object-contain bg-[var(--color-bg-hover)]" />
+              <div class="text-xs text-muted mt-1">OEM 3: {{ images[1]?.oemNo3 || selectedOemNo3ForPrimary || '-' }}</div>
               <!-- V2(2026-08-24): 主图尺寸标注开关 — 开启后详情页在该图上叠加 D1 x H1 标注线 -->
               <div class="flex items-center justify-between mt-1">
                 <span class="text-xs text-muted">叠加尺寸标注线 (D1 × H1)</span>
@@ -916,8 +929,8 @@ onBeforeUnmount(() => {
               <!-- 🔧 fix(审查): 动态槽位 (detailSlots = 已占用 + 1 个可添加) -->
               <div v-for="slot in detailSlots" :key="slot" class="hairline p-2">
                 <div class="text-xs text-muted mb-1">Slot {{ slot }}</div>
-                <div v-if="images[slot]" class="mb-2">
-                  <img :src="images[slot].imageUrl" class="w-full h-24 object-contain bg-[var(--color-bg-hover)]" />
+                <div v-if="images[slot] || pendingDetailPreviews[slot]" class="mb-2">
+                  <img :src="images[slot]?.imageUrl || pendingDetailPreviews[slot]" class="w-full h-24 object-contain bg-[var(--color-bg-hover)]" />
                   <!-- V2(2026-08-24): 详情图尺寸标注开关 (预留, 主图生效) -->
                   <div class="flex items-center justify-between mt-1">
                     <span class="text-xs text-muted">标注线</span>
@@ -929,7 +942,7 @@ onBeforeUnmount(() => {
                   </div>
                   <el-button text type="danger" size="small" @click="removeDetailImage(slot)" class="mt-1 w-full">删除</el-button>
                 </div>
-                <div v-else>
+            <div v-else>
                   <input type="file" accept="image/*" @change="uploadDetailImage(slot, $event)" class="text-xs" />
                   <!-- 改进 3.1: 详情图上传进度条 -->
                   <el-progress
@@ -944,9 +957,6 @@ onBeforeUnmount(() => {
             </div>
           </div>
           </template>
-          <div v-else class="hairline p-4 text-sm text-muted" data-testid="image-section-save-hint">
-            图片资源需要先保存产品；当前使用 OEM NO 1 作为关联锚点，MR.1 可稍后补录。
-          </div>
         </el-tab-pane>
       </el-tabs>
     </el-form>

@@ -184,6 +184,7 @@ const batchTotal = ref(0)
 const batchHits = ref(0)
 const batchMiss = ref(0)
 const batchElapsedMs = ref(0)
+const batchStateKey = 'sakurafilter:aggregate-batch-state'
 const batchParsedPreview = computed(() => {
   const oems = batchInput.value
     .split(/[\t\n,;]+/)
@@ -232,6 +233,34 @@ function clearBatch() {
   batchResults.value = []
   batchError.value = ''
   batchTotal.value = 0; batchHits.value = 0; batchMiss.value = 0; batchElapsedMs.value = 0
+  sessionStorage.removeItem(batchStateKey)
+}
+
+function persistBatchState() {
+  if (batchTotal.value === 0 && batchResults.value.length === 0) return
+  sessionStorage.setItem(batchStateKey, JSON.stringify({
+    input: batchInput.value, results: batchResults.value, total: batchTotal.value,
+    hits: batchHits.value, miss: batchMiss.value, elapsedMs: batchElapsedMs.value,
+    scrollY: window.scrollY
+  }))
+}
+
+function restoreBatchState() {
+  try {
+    const raw = sessionStorage.getItem(batchStateKey)
+    if (!raw) return
+    const saved = JSON.parse(raw)
+    if (!Array.isArray(saved.results) || !saved.results.length) return
+    batchInput.value = saved.input || ''
+    batchResults.value = saved.results
+    batchTotal.value = Number(saved.total) || saved.results.length
+    batchHits.value = Number(saved.hits) || saved.results.filter((r: BatchOemResult) => r.hit).length
+    batchMiss.value = Number(saved.miss) || saved.results.filter((r: BatchOemResult) => !r.hit).length
+    batchElapsedMs.value = Number(saved.elapsedMs) || 0
+    nextTick(() => window.scrollTo({ top: Number(saved.scrollY) || 0, behavior: 'auto' }))
+  } catch {
+    sessionStorage.removeItem(batchStateKey)
+  }
 }
 // ===== W6 (2026-10-01 走查): 批量结果分区 (已匹配 / 未匹配) =====
 //   WHY: 用户需求 5 — 未命中的 OEM 需要单独成区, 才能对其做"快捷添加"(补录缺失数据)。
@@ -507,6 +536,7 @@ function usePlaceholder(event: Event): void {
 //   /seo/{oem} 是 SPA 路由 (ProductDetailView), 整页刷新会白屏重载 (用户感知"半秒多");
 //   router.push 同一 URL 无刷新, 详情进入感知瞬间 (URL 不变, SEO/分享不受影响)。
 function viewDetail(hit: AggregateSearchHit) {
+  persistBatchState()
   const firstOem = getPrimaryOem(hit)
   const url = buildProductUrl({
     productName1: stripSearchHighlight(hit.productName1),
@@ -583,10 +613,13 @@ function getHighlighted(hit: AggregateSearchHit, field: string): string {
 }
 
 onMounted(() => {
+  restoreBatchState()
   loadMachineCatalog()
   // W5: 首屏条件判断改用 hasCondition — 合并面板后 URL 可能只带 oemBrand/尺寸等条件 (原判断会漏掉不搜索)
   if (hasCondition.value) doSearch()
 })
+
+onBeforeUnmount(persistBatchState)
 
 onBeforeUnmount(() => {
   if (debounceTimer) window.clearTimeout(debounceTimer)
@@ -816,6 +849,10 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 搜索结果列表 (内部按 MR.1 聚合，对外展示 OEM 3) -->
+    <div v-if="batchTotal > 0" class="mb-2 flex items-center gap-2" data-testid="batch-hit-section">
+      <h2 class="text-sm font-medium">已匹配 ({{ batchHitCards.length }})</h2>
+      <span class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">可点击查看产品详情</span>
+    </div>
     <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" :data-testid="batchTotal > 0 ? 'batch-hit-cards' : 'aggregate-result-cards'">
       <div
         v-for="hit in (batchTotal > 0 ? batchHitCards : results)"
