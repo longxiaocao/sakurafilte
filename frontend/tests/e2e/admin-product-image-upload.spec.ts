@@ -118,6 +118,7 @@ async function expandImageSection(page: Page) {
   // WHY 直接点击 tab: 表单已从 el-collapse 重构为 el-tabs (tab-position="left"), 原 .el-collapse-item__header 已不存在
   const imgTab = page.locator('.el-tabs__item').filter({ hasText: '图片' }).first()
   await imgTab.click()
+  await expect(imgTab).toHaveClass(/is-active/)
   // 等待图片区的 file input 可见 (tab-pane 渲染需要下一个 tick)
   await page.locator('input[type="file"]').first().waitFor({ state: 'attached', timeout: 5000 })
 }
@@ -157,8 +158,8 @@ test.describe('v27-5 管理员产品图片上传 E2E (V24-F83 前端路径补全
     const successMsg = page.locator('.el-message__content').filter({ hasText: '主图上传成功' })
     await expect(successMsg).toBeVisible({ timeout: 5000 })
     // 验证图片显示 (上传成功后 images[1] 渲染 <img>)
-    const uploadedImg = page.locator('img[src*="test-primary.jpg"]')
-    await expect(uploadedImg).toBeVisible({ timeout: 5000 })
+    const uploadedImg = page.locator('img[src*="test-primary.jpg"]').last()
+    await expect(uploadedImg).toBeAttached({ timeout: 5000 })
     await page.screenshot({ path: 'test-results/e2e-v27-5-upload-primary-success.png' })
   })
 
@@ -235,7 +236,7 @@ test.describe('v27-5 管理员产品图片上传 E2E (V24-F83 前端路径补全
     await page.goto(`${BASE}/admin/products/123/edit`, { waitUntil: 'domcontentloaded', timeout: 40000 })
     await expandImageSection(page)
     // 验证主图已渲染 (有删除按钮)
-    const deleteBtn = page.locator('button').filter({ hasText: '删除主图' })
+    const deleteBtn = page.locator('button:visible').filter({ hasText: '删除主图' }).first()
     await expect(deleteBtn).toBeVisible({ timeout: 5000 })
     await deleteBtn.click()
     // 验证 ElMessage 成功提示

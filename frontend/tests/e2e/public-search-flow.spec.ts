@@ -144,11 +144,11 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     })
     await page.goto(`${BASE}/search/aggregate`, { waitUntil: 'domcontentloaded', timeout: 40000 })
     await page.getByRole('button', { name: '批量粘贴', exact: true }).click()
-    await page.locator('.el-dialog textarea').fill('UNMATCHED-001')
+    await page.locator('.el-dialog textarea').fill('MATCHED-001\nUNMATCHED-001')
     await page.getByRole('button', { name: '查询', exact: true }).click()
     await page.getByTestId('batch-miss-section').waitFor({ timeout: 10000 })
     await expect(page.getByTestId('batch-results-section')).toBeVisible()
-    await expect(page.getByTestId('batch-hit-cards')).toBeVisible()
+    await expect(page.getByTestId('batch-hit-section')).toBeVisible()
     await expect(page.getByText('Air Filter')).toBeVisible()
     await expect.poll(() => page.evaluate(() => {
       const rect = document.querySelector('[data-testid="batch-results-section"]')?.getBoundingClientRect()
