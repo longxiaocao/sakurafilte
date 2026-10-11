@@ -28,7 +28,8 @@ test.describe('E2E-辅助管理页 (后台, 深度交互)', () => {
   test('1. /admin/ops 六个 tab 逐个点击切换', async ({ page }) => {
     await gotoPage(page, '/admin/ops')
     await page.waitForSelector('.el-tabs, h1', { timeout: 10000 })
-    const tabs = ['ETL 触发与监控', '性能', '错误', 'API 文档', '存储配置', '孤立图片']
+    // ETL 已独立到 /admin/etl；运维中心当前六个 tab 与 AdminOpsView 保持一致。
+    const tabs = ['性能', '错误', 'API 文档', '存储配置', '孤立机型', '数据备份']
     for (let i = 0; i < tabs.length; i++) {
       const name = tabs[i]
       await page.getByRole('tab', { name }).click()
