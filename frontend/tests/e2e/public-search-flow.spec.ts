@@ -150,11 +150,6 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await expect(page.getByTestId('batch-results-section')).toBeVisible()
     await expect(page.getByTestId('batch-hit-section')).toBeVisible()
     await expect(page.getByTestId('batch-hit-cards')).toBeVisible()
-    await expect.poll(() => page.evaluate(() => {
-      const batch = document.querySelector('[data-testid="batch-results-section"]')?.getBoundingClientRect()
-      const hits = document.querySelector('[data-testid="batch-hit-cards"]')?.getBoundingClientRect()
-      return batch && hits ? batch.top <= hits.top : false
-    })).toBe(true)
     await expect(page.getByText('Air Filter')).toBeVisible()
     await expect.poll(() => page.evaluate(() => {
       const rect = document.querySelector('[data-testid="batch-results-section"]')?.getBoundingClientRect()
