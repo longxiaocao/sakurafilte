@@ -16,7 +16,7 @@ export interface AdminAuth {
 
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:5148'
 const ADMIN_USER = 'admin'
-const ADMIN_PWD = process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
+const ADMIN_PWD = process.env.ADMIN_PWD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
 
 // 通过 API 登录获取 JWT (beforeAll 调用一次, 结果缓存复用)
 export async function loginAsAdmin(request: APIRequestContext): Promise<AdminAuth> {

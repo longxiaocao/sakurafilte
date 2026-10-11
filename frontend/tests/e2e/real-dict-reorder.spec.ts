@@ -19,7 +19,7 @@ const BASE = process.env.BASE_URL || 'http://localhost:5175'
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:5148'
 // 测试凭据 (与 .github/workflows/e2e.yml 一致, 已 grep 验证)
 const ADMIN_USER = 'admin'
-const ADMIN_PWD = 'Admin@2026'
+const ADMIN_PWD = process.env.ADMIN_PWD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
 
 // ===== 模块级状态: 在用例间传递 Brand 和原始顺序 (用例 6 还原用) =====
 let selectedBrand = ''

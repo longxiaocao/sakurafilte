@@ -49,6 +49,9 @@ public class MachineDictService : BaseDictService<DictMachine>
     public async Task<List<MachineItem>> ListMachinesAsync(
         string? q, bool includeDeleted, int? limit, CancellationToken ct = default)
     {
+        var oemRows = await LoadOemItemsAsync(q, limit ?? 100, null, ct);
+        if (oemRows != null)
+            return oemRows;
         var rows = await ListAsync(q, includeDeleted, limit, ct);
         return rows.Select(b => new MachineItem(
             b.Id, b.MachineBrand, b.MachineModel, b.MachineName, b.MachineCategory, b.SortOrder,
@@ -61,6 +64,9 @@ public class MachineDictService : BaseDictService<DictMachine>
     {
         if (string.IsNullOrWhiteSpace(category))
             return new List<MachineItem>();
+        var oemRows = await LoadOemItemsAsync(null, 100000, category, ct);
+        if (oemRows != null)
+            return oemRows;
         var rows = await _db.DictMachines.AsNoTracking()
             .Where(m => m.DeletedAt == null && m.MachineCategory == category)
             .OrderBy(m => m.SortOrder)
@@ -94,6 +100,9 @@ public class MachineDictService : BaseDictService<DictMachine>
     public async Task<List<MachineTypeaheadItem>> TypeaheadMachinesAsync(
         string? q, int? limit, CancellationToken ct = default)
     {
+        var oemRows = await LoadOemItemsAsync(q, limit ?? 20, null, ct);
+        if (oemRows != null)
+            return oemRows.Select(b => new MachineTypeaheadItem(b.Id, b.MachineBrand, b.MachineModel, b.MachineName)).ToList();
         var rows = await TypeaheadAsync(q, limit ?? 20, ct);
         return rows.Select(b => new MachineTypeaheadItem(b.Id, b.MachineBrand, b.MachineModel, b.MachineName)).ToList();
     }
@@ -197,6 +206,46 @@ public class MachineDictService : BaseDictService<DictMachine>
     }
 
     private sealed record MachineTreeRow(long MachineId, string MachineCategory, string MachineBrand, string? MachineModel, string? MachineName);
+
+    private async Task<List<MachineItem>?> LoadOemItemsAsync(string? q, int limit, string? category, CancellationToken ct)
+    {
+        if (_db.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) == true)
+            return null;
+        try
+        {
+            var connection = _db.Database.GetDbConnection();
+            if (connection.State != System.Data.ConnectionState.Open)
+                await connection.OpenAsync(ct);
+            await using var command = connection.CreateCommand();
+            command.CommandText = @"
+                SELECT id, machine_brand, machine_model, machine_name, machine_category,
+                       first_seen_at, last_seen_at
+                FROM catalog.oem_machine_dictionary
+                WHERE (@category IS NULL OR machine_category = @category)
+                  AND (@q = '' OR machine_brand ILIKE '%' || @q || '%'
+                    OR machine_model ILIKE '%' || @q || '%'
+                    OR COALESCE(machine_name, '') ILIKE '%' || @q || '%')
+                ORDER BY machine_brand, machine_model, id
+                LIMIT @limit";
+            var qParam = command.CreateParameter(); qParam.ParameterName = "q"; qParam.Value = q?.Trim() ?? ""; command.Parameters.Add(qParam);
+            var categoryParam = command.CreateParameter(); categoryParam.ParameterName = "category"; categoryParam.Value = (object?)category ?? DBNull.Value; command.Parameters.Add(categoryParam);
+            var limitParam = command.CreateParameter(); limitParam.ParameterName = "limit"; limitParam.Value = Math.Clamp(limit, 1, 100000); command.Parameters.Add(limitParam);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var result = new List<MachineItem>();
+            while (await reader.ReadAsync(ct))
+            {
+                result.Add(new MachineItem(reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
+                    reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetString(4), 0,
+                    reader.GetDateTime(5), reader.GetDateTime(6), null, 0));
+            }
+            return result;
+        }
+        catch (DbException ex)
+        {
+            _logger.LogWarning(ex, "正式 OEM 机型字典不可用，回退旧字典查询");
+            return null;
+        }
+    }
 
     // Day 11 Phase 1 BUG FIX B: 加 category 参数 (之前 create 漏传, 与 update 不对称)
     public async Task<MachineItem> CreateMachineAsync(

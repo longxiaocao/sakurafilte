@@ -49,6 +49,15 @@ export default defineConfig({
       '/swagger': {
         target: apiProxyTarget,
         changeOrigin: true
+      },
+      // SEO 旧地址必须交给后端处理 301，不能被 SPA fallback 吞掉。
+      '/product': {
+        target: apiProxyTarget,
+        changeOrigin: true
+      },
+      '/products': {
+        target: apiProxyTarget,
+        changeOrigin: true
       }
     }
   },

@@ -59,7 +59,7 @@ async function pickDistinctProductId(request: APIRequestContext, excludeId: stri
   const login = await request.post(`${BACKEND}/api/auth/login`, {
     data: {
       username: process.env.ADMIN_USER || 'admin',
-      password: process.env.ADMIN_PWD || 'Admin@2026'
+      password: process.env.ADMIN_PWD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
     },
     headers: { 'Content-Type': 'application/json' },
     timeout: 15000

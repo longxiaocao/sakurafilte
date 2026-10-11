@@ -18,7 +18,7 @@ import { loginAsAdmin, injectAdminAuth, type AdminAuth } from './helpers/auth'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
 const ADMIN_USER = 'admin'
-const ADMIN_PWD = 'Admin@2026'
+const ADMIN_PWD = process.env.ADMIN_PWD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
 
 // 模块级共享 JWT (beforeAll 登录一次, 供所有 describe 页面注入复用)
 let adminAuth: AdminAuth | null = null

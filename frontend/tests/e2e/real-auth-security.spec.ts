@@ -18,7 +18,7 @@ const BACKEND = process.env.BACKEND_URL || 'http://localhost:5148'
 
 // 测试凭据 (与 .github/workflows/e2e.yml 一致, 已 grep 验证)
 const ADMIN_USER = 'admin'
-const ADMIN_PWD = 'Admin@2026'
+const ADMIN_PWD = process.env.ADMIN_PWD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
 // viewer 用户无默认 seed (UserService.SeedDefaultUsersAsync 仅创建 admin/operator),
 //   动态创建, 用户名加时间戳后缀避免软删除后用户名占用冲突
 const VIEWER_PWD = 'E2eViewer@2026'

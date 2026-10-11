@@ -20,7 +20,7 @@ export default defineConfig({
   timeout: 60000,
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
   use: {
-    baseURL: process.env.BASE_URL || 'http://localhost:5173',
+    baseURL: process.env.BASE_URL || 'http://localhost:5175',
     headless: true,
     viewport: { width: 1440, height: 900 },
     actionTimeout: 10000,

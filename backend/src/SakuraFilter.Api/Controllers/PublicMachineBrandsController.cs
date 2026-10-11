@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using SakuraFilter.Infrastructure.Data;
+using System.Data.Common;
 
 namespace SakuraFilter.Api.Controllers;
 
@@ -43,14 +44,18 @@ public class PublicMachineBrandsController : ControllerBase
     [HttpGet("aggregated")]
     public async Task<IActionResult> Aggregated(CancellationToken ct)
     {
-        // 单次 SQL 拉所有 active brand + category
-        //   用 SortOrder + Brand 排序, EF Core 翻译为 ORDER BY sort_order, machine_brand
-        var rows = await _db.DictMachines.AsNoTracking()
-            .Where(m => m.DeletedAt == null)
-            .OrderBy(m => m.SortOrder)
-            .ThenBy(m => m.MachineBrand)
-            .Select(m => new { m.MachineBrand, m.MachineCategory })
-            .ToListAsync(ct);
+        // 生产正式目录优先；旧 dict_machine 仅作为迁移/测试回退。
+        var rows = await LoadOemDictionaryBrandsAsync(ct);
+        if (rows.Count == 0)
+        {
+            // 单次 SQL 拉所有 active brand + category
+            rows = (await _db.DictMachines.AsNoTracking()
+                .Where(m => m.DeletedAt == null)
+                .OrderBy(m => m.SortOrder)
+                .ThenBy(m => m.MachineBrand)
+                .Select(m => new MachineBrandRow(m.MachineBrand, m.MachineCategory))
+                .ToListAsync(ct));
+        }
         if (rows.Count == 0)
         {
             // 🔧 fix(审查): 字典未就绪 (演示数据/真实导入前) 时从 machine_applications 聚合机型目录,
@@ -58,7 +63,7 @@ public class PublicMachineBrandsController : ControllerBase
             rows = await _db.MachineApplications.AsNoTracking()
                 .Where(a => a.MachineBrand != null && a.MachineBrand != "")
                 .OrderBy(a => a.MachineBrand)
-                .Select(a => new { MachineBrand = a.MachineBrand ?? "", MachineCategory = a.MachineCategory ?? "others" })
+                .Select(a => new MachineBrandRow(a.MachineBrand ?? "", a.MachineCategory ?? "others"))
                 .Distinct()
                 .ToListAsync(ct);
         }
@@ -102,13 +107,17 @@ public class PublicMachineBrandsController : ControllerBase
         if (_cache.TryGetValue(cacheKey, out MachineCatalogDto? cached))
             return Ok(cached);
 
-        var rows = await _db.DictMachines.AsNoTracking()
-            .Where(m => m.DeletedAt == null && m.MachineBrand != "")
-            .OrderBy(m => m.SortOrder)
-            .ThenBy(m => m.MachineBrand)
-            .ThenBy(m => m.MachineModel)
-            .Select(m => new { m.MachineCategory, m.MachineBrand, m.MachineModel })
-            .ToListAsync(ct);
+        var rows = await LoadOemDictionaryCatalogAsync(ct);
+        if (rows.Count == 0)
+        {
+            rows = (await _db.DictMachines.AsNoTracking()
+                .Where(m => m.DeletedAt == null && m.MachineBrand != "")
+                .OrderBy(m => m.SortOrder)
+                .ThenBy(m => m.MachineBrand)
+                .ThenBy(m => m.MachineModel)
+                .Select(m => new MachineCatalogRow(m.MachineCategory, m.MachineBrand, m.MachineModel ?? ""))
+                .ToListAsync(ct));
+        }
         if (rows.Count == 0)
         {
             // 🔧 fix(审查): 同 Aggregated — 字典未就绪时从 machine_applications 聚合 (演示数据机型目录可用)
@@ -116,7 +125,7 @@ public class PublicMachineBrandsController : ControllerBase
                 .Where(a => a.MachineBrand != null && a.MachineBrand != "")
                 .OrderBy(a => a.MachineBrand)
                 .ThenBy(a => a.MachineModel)
-                .Select(a => new { MachineCategory = a.MachineCategory ?? "others", MachineBrand = a.MachineBrand ?? "", MachineModel = a.MachineModel })
+                .Select(a => new MachineCatalogRow(a.MachineCategory ?? "others", a.MachineBrand ?? "", a.MachineModel ?? ""))
                 .Distinct()
                 .ToListAsync(ct);
         }
@@ -162,6 +171,55 @@ public class PublicMachineBrandsController : ControllerBase
         "industrial" => "Industrial",
         _ => "others"
     };
+
+    private async Task<List<MachineBrandRow>> LoadOemDictionaryBrandsAsync(CancellationToken ct)
+    {
+        if (_db.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) == true)
+            return new List<MachineBrandRow>();
+        try
+        {
+            await using var command = _db.Database.GetDbConnection().CreateCommand();
+            command.CommandText = "SELECT machine_brand, machine_category FROM catalog.oem_machine_dictionary ORDER BY machine_brand";
+            if (command.Connection!.State != System.Data.ConnectionState.Open)
+                await command.Connection.OpenAsync(ct);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var result = new List<MachineBrandRow>();
+            while (await reader.ReadAsync(ct))
+                result.Add(new MachineBrandRow(reader.GetString(0), reader.GetString(1)));
+            return result;
+        }
+        catch (DbException ex)
+        {
+            _logger.LogWarning(ex, "正式 OEM 机型字典不可用，回退旧字典");
+            return new List<MachineBrandRow>();
+        }
+    }
+
+    private async Task<List<MachineCatalogRow>> LoadOemDictionaryCatalogAsync(CancellationToken ct)
+    {
+        if (_db.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) == true)
+            return new List<MachineCatalogRow>();
+        try
+        {
+            await using var command = _db.Database.GetDbConnection().CreateCommand();
+            command.CommandText = "SELECT machine_category, machine_brand, machine_model FROM catalog.oem_machine_dictionary ORDER BY machine_category, machine_brand, machine_model";
+            if (command.Connection!.State != System.Data.ConnectionState.Open)
+                await command.Connection.OpenAsync(ct);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var result = new List<MachineCatalogRow>();
+            while (await reader.ReadAsync(ct))
+                result.Add(new MachineCatalogRow(reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+            return result;
+        }
+        catch (DbException ex)
+        {
+            _logger.LogWarning(ex, "正式 OEM 机型字典不可用，回退旧字典");
+            return new List<MachineCatalogRow>();
+        }
+    }
+
+    private sealed record MachineBrandRow(string MachineBrand, string MachineCategory);
+    private sealed record MachineCatalogRow(string MachineCategory, string MachineBrand, string? MachineModel);
 }
 
 /// <summary>P2.3: 按 category 聚合的 brand 响应</summary>
