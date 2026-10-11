@@ -560,6 +560,8 @@ function clearSearch() {
   page.value = 1
   results.value = []
   total.value = 0
+  // 清空高级搜索时同步退出批量结果模式，避免批量结果遮挡后续筛选。
+  clearBatch()
   syncUrl()
 }
 
@@ -837,61 +839,11 @@ onBeforeUnmount(() => {
 
       <div v-if="batchError" class="text-red-600 text-sm mb-2">{{ batchError }}</div>
 
-      <div v-if="batchTotal > 0" class="mb-2">
-        <el-progress
-          :percentage="batchTotal > 0 ? Math.round((batchHits / batchTotal) * 100) : 0"
-          :status="batchHits === batchTotal ? 'success' : (batchHits === 0 ? 'exception' : '')"
-          :stroke-width="14"
-          :text-inside="true"
-        />
-      </div>
-
       <div v-if="batchLoading && batchResults.length === 0" class="py-8 text-center text-gray-500 dark:text-[var(--color-text-muted)]">
         <el-icon class="is-loading text-2xl"><Loading /></el-icon>
         <p class="mt-2">查询中...</p>
       </div>
 
-      <div v-if="batchTotal > 0" class="mb-3" data-testid="batch-miss-section">
-        <div class="text-sm font-medium mb-2 flex items-center gap-2">
-          <span>未匹配 ({{ batchMissRows.length }})</span>
-          <span v-if="batchMissRows.length > 0" class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">
-            未找到匹配结果 — 悬停行可快捷添加
-          </span>
-        </div>
-        <el-table
-          v-if="batchMissRows.length > 0"
-          :data="batchMissRows"
-          size="small"
-          border
-          :row-class-name="() => 'batch-miss-row'"
-          v-loading="batchLoading"
-          max-height="calc(100vh - 420px)"
-        >
-          <el-table-column type="index" label="#" width="50" />
-          <el-table-column prop="oem" label="OEM 编号" min-width="220" show-overflow-tooltip />
-          <el-table-column label="状态" width="110">
-            <template #default>
-              <span class="text-red-500 font-semibold">✗ 未找到匹配结果</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="140">
-            <template #default="{ row }">
-              <el-button
-                class="quick-add-btn"
-                type="primary"
-                size="small"
-                data-testid="quick-add-btn"
-                @click.stop="openQuickAdd(row)"
-              >
-                + 快捷添加
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-        <div v-else class="text-xs text-gray-500 py-2 dark:text-[var(--color-text-muted)]">
-          全部命中, 无未匹配项
-        </div>
-      </div>
     </section>
 
     <!-- 元信息 -->
@@ -1035,6 +987,25 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </div>
+    </div>
+
+    <!-- 批量未匹配区紧跟命中卡片，清晰保持“上命中、下未命中”的结果顺序。 -->
+    <div v-if="batchTotal > 0" class="mt-4 mb-3" data-testid="batch-miss-section">
+      <div class="text-sm font-medium mb-2 flex items-center gap-2">
+        <span>未匹配 ({{ batchMissRows.length }})</span>
+        <span v-if="batchMissRows.length > 0" class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">
+          未找到匹配结果 — 悬停行可快捷添加
+        </span>
+      </div>
+      <el-table v-if="batchMissRows.length > 0" :data="batchMissRows" size="small" border :row-class-name="() => 'batch-miss-row'" v-loading="batchLoading" max-height="calc(100vh - 420px)">
+        <el-table-column type="index" label="#" width="50" />
+        <el-table-column prop="oem" label="OEM 编号" min-width="220" show-overflow-tooltip />
+        <el-table-column label="状态" width="110"><template #default><span class="text-red-500 font-semibold">✗ 未找到匹配结果</span></template></el-table-column>
+        <el-table-column label="操作" width="140">
+          <template #default="{ row }"><el-button class="quick-add-btn" type="primary" size="small" data-testid="quick-add-btn" @click.stop="openQuickAdd(row)">+ 快捷添加</el-button></template>
+        </el-table-column>
+      </el-table>
+      <div v-else class="text-xs text-gray-500 py-2 dark:text-[var(--color-text-muted)]">全部命中, 无未匹配项</div>
     </div>
 
     <!-- 分页 -->

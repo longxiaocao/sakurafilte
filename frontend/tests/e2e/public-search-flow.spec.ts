@@ -150,6 +150,7 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await expect(page.getByTestId('batch-results-section')).toBeVisible()
     await expect(page.getByTestId('batch-hit-section')).toBeVisible()
     await expect(page.getByTestId('batch-hit-cards')).toBeVisible()
+    await expect(page.getByTestId('batch-results-section').locator('.el-progress')).toHaveCount(0)
     await expect.poll(() => page.evaluate(() => {
       const batch = document.querySelector('[data-testid="batch-results-section"]')?.getBoundingClientRect()
       const hits = document.querySelector('[data-testid="batch-hit-cards"]')?.getBoundingClientRect()
