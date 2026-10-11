@@ -157,7 +157,9 @@ public record ProductListItem(
     bool IsDiscontinued,
     string? ImageKey,
     string? ImageUrl,   // 主图预签名 URL
-    DateTime UpdatedAt
+    DateTime UpdatedAt,
+    decimal? D1Mm, decimal? D2Mm, decimal? D3Mm, decimal? D4Mm,
+    decimal? H1Mm, decimal? H2Mm, decimal? H3Mm, decimal? H4Mm
 );
 
 /// <summary>产品详情响应 (Day 8.1: 后台编辑表单用, 含 xref + apps + images)</summary>

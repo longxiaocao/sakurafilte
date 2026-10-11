@@ -349,7 +349,6 @@ onUnmounted(() => {
         v-if="treeNodes.length > 0"
         :data="treeNodes"
         :props="treeProps"
-        default-expand-all
         :expand-on-click-node="true"
         node-key="id"
       />

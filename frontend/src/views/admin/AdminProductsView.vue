@@ -8,7 +8,7 @@ import { ref, reactive, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminProductApi } from '@/api'
+import { adminProductApi, publicSearchApi } from '@/api'
 import type { AdminSearchRequest, ProductListItem, ProductHistoryItem } from '@/api/types'
 
 const { t } = useI18n()
@@ -146,9 +146,27 @@ function openAdv() {
 function applyAdv() {
   Object.assign(filter, advFilter)
   page.value = 1
-  drawerOpen.value = false
+  // 应用筛选后保留面板展开，便于连续调整条件并观察结果。
   load()
 }
+
+const ADV_TYPEAHEAD_FIELDS: Record<string, string> = {
+  productName1: 'product-name-1', productName2: 'product-name-2',
+  mr1: 'mr1', oem2: 'oem-no2', oemBrand: 'oem-brand',
+  mediaName: 'media', mediaModel: 'media-model', sealingMaterial: 'sealing-material',
+  machineBrand: 'machine-brand', machineModel: 'machine-model',
+  modelName: 'model-name', engineBrand: 'engine-brand'
+}
+async function fetchAdvSuggestions(field: string, query: string, cb: (items: { value: string }[]) => void) {
+  const q = query.trim()
+  if (q.length < 2) { cb([]); return }
+  try {
+    const resp = await publicSearchApi.typeahead(ADV_TYPEAHEAD_FIELDS[field] || field, q, 20)
+    cb((resp.items || []).map((value) => ({ value })))
+  } catch { cb([]) }
+}
+const advSuggest = (field: string) => (query: string, cb: (items: { value: string }[]) => void) =>
+  fetchAdvSuggestions(field, query, cb)
 
 function newProduct() {
   router.push('/admin/products/new')
@@ -348,15 +366,15 @@ onBeforeUnmount(() => {
       <div class="space-y-2">
         <div class="text-sm font-medium">文本字段</div>
         <div class="grid grid-cols-2 gap-1">
-          <el-input v-model="advFilter.productName1" :placeholder="t('common.action.product_name_1')" size="small" />
-          <el-input v-model="advFilter.productName2" :placeholder="t('common.action.product_name_2')" size="small" />
-          <el-input v-model="advFilter.mr1" placeholder="MR.1" size="small" />
-          <el-input v-model="advFilter.oem2" placeholder="OEM 2" size="small" />
-          <el-input v-model="advFilter.oemBrand" :placeholder="t('common.field.oem_brand')" size="small" />
-          <el-input v-model="advFilter.mediaName" placeholder="Media" size="small" />
-          <el-input v-model="advFilter.mediaModel" placeholder="MediaModel" size="small" />
-          <el-input v-model="advFilter.sealingMaterial" :placeholder="t('common.action.seal_material')" size="small" />
-          <el-input v-model="advFilter.efficiency1" :placeholder="t('admin.productsview.placeholder.efficiency')" size="small" />
+          <el-autocomplete v-model="advFilter.productName1" :fetch-suggestions="advSuggest('productName1')" :placeholder="t('common.action.product_name_1')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.productName2" :fetch-suggestions="advSuggest('productName2')" :placeholder="t('common.action.product_name_2')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.mr1" :fetch-suggestions="advSuggest('mr1')" placeholder="MR.1" size="small" clearable />
+          <el-autocomplete v-model="advFilter.oem2" :fetch-suggestions="advSuggest('oem2')" placeholder="OEM 2" size="small" clearable />
+          <el-autocomplete v-model="advFilter.oemBrand" :fetch-suggestions="advSuggest('oemBrand')" :placeholder="t('common.field.oem_brand')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.mediaName" :fetch-suggestions="advSuggest('mediaName')" placeholder="Media" size="small" clearable />
+          <el-autocomplete v-model="advFilter.mediaModel" :fetch-suggestions="advSuggest('mediaModel')" placeholder="MediaModel" size="small" clearable />
+          <el-autocomplete v-model="advFilter.sealingMaterial" :fetch-suggestions="advSuggest('sealingMaterial')" :placeholder="t('common.action.seal_material')" size="small" clearable />
+          <el-input v-model="advFilter.efficiency1" :placeholder="t('admin.productsview.placeholder.efficiency')" size="small" clearable />
         </div>
 
         <div class="text-sm font-medium">尺寸范围 (mm)</div>
@@ -379,10 +397,10 @@ onBeforeUnmount(() => {
 
         <div class="text-sm font-medium">车型适配</div>
         <div class="grid grid-cols-2 gap-1">
-          <el-input v-model="advFilter.machineBrand" :placeholder="t('common.action.brand')" size="small" />
-          <el-input v-model="advFilter.machineModel" :placeholder="t('common.action.model')" size="small" />
-          <el-input v-model="advFilter.modelName" :placeholder="t('common.action.name')" size="small" />
-          <el-input v-model="advFilter.engineBrand" :placeholder="t('common.field.engine_brand')" size="small" />
+          <el-autocomplete v-model="advFilter.machineBrand" :fetch-suggestions="advSuggest('machineBrand')" :placeholder="t('common.action.brand')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.machineModel" :fetch-suggestions="advSuggest('machineModel')" :placeholder="t('common.action.model')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.modelName" :fetch-suggestions="advSuggest('modelName')" :placeholder="t('common.action.name')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.engineBrand" :fetch-suggestions="advSuggest('engineBrand')" :placeholder="t('common.field.engine_brand')" size="small" clearable />
         </div>
 
         <div class="flex justify-end gap-1 pt-2">
@@ -423,18 +441,20 @@ onBeforeUnmount(() => {
       >
         <el-table-column type="selection" width="36" />
         <el-table-column prop="id" label="ID" width="60" />
-        <el-table-column prop="oemNoDisplay" label="OEM" width="160" fixed />
-        <el-table-column prop="mr1" label="MR.1" width="100" show-overflow-tooltip />
+        <el-table-column prop="oemNoDisplay" label="OEM NO 1" width="160" fixed />
+        <el-table-column prop="mr1" label="MR.1" width="100" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.mr1 || '—' }}</template>
+        </el-table-column>
         <el-table-column prop="oem2" label="OEM 2" width="120" show-overflow-tooltip />
         <el-table-column prop="type" :label="t('common.action.type')" width="60" />
         <el-table-column prop="d1Mm" label="D1" width="50" align="right" />
         <el-table-column prop="d2Mm" label="D2" width="50" align="right" />
-        <el-table-column v-if="showAllColumns" prop="d3Mm" label="D3" width="50" align="right" />
-        <el-table-column v-if="showAllColumns" prop="d4Mm" label="D4" width="50" align="right" />
+        <el-table-column prop="d3Mm" label="D3" width="50" align="right" />
+        <el-table-column prop="d4Mm" label="D4" width="50" align="right" />
         <el-table-column prop="h1Mm" label="H1" width="50" align="right" />
         <el-table-column prop="h2Mm" label="H2" width="50" align="right" />
-        <el-table-column v-if="showAllColumns" prop="h3Mm" label="H3" width="50" align="right" />
-        <el-table-column v-if="showAllColumns" prop="h4Mm" label="H4" width="50" align="right" />
+        <el-table-column prop="h3Mm" label="H3" width="50" align="right" />
+        <el-table-column prop="h4Mm" label="H4" width="50" align="right" />
         <el-table-column v-if="showAllColumns" prop="d7Thread" label="D7" width="70" />
         <el-table-column v-if="showAllColumns" prop="d8Thread" label="D8" width="70" />
         <el-table-column v-if="showAllColumns" prop="media" label="Media" width="100" show-overflow-tooltip />

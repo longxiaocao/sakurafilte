@@ -1167,7 +1167,9 @@ public class AdminProductService
             .Select(p => new ProductListItem(
                 p.Id, p.OemNoDisplay, p.Oem2, p.Mr1,
                 p.ProductName1, p.ProductName2, p.Type, p.IsPublished, p.IsDiscontinued,
-                p.ImageKey, null, p.UpdatedAt))
+                p.ImageKey, null, p.UpdatedAt,
+                p.D1Mm, p.D2Mm, p.D3Mm, p.D4Mm,
+                p.H1Mm, p.H2Mm, p.H3Mm, p.H4Mm))
             .ToListAsync(ct);
 
         // Day 8.2.2: 探测下一页 + 构造 nextCursor
