@@ -257,6 +257,7 @@ test.describe('v27-5 管理员产品图片上传 E2E (V24-F83 前端路径补全
     await imgHeader.click()
     await expect(page.locator('[data-testid="image-section-save-hint"]')).toHaveCount(0)
     await expect(page.locator('input[type="file"]').first()).toBeAttached()
+    await expect(page.locator('.el-tab-pane[aria-hidden="false"] input[type="file"]').first()).toBeVisible()
     await page.screenshot({ path: 'test-results/e2e-v27-5-product-form-new.png' })
   })
 })

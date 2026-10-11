@@ -828,11 +828,11 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 批量结果作为高级搜索主体的结果视图，命中卡片与未匹配表格保持同一屏上下分区。 -->
-    <section v-if="batchTotal > 0 || batchLoading || batchError" class="mt-6 hairline p-4" data-testid="batch-results-section">
-      <div class="flex items-center justify-between mb-3">
+    <section v-if="batchTotal > 0 || batchLoading || batchError" class="mt-3 hairline p-3" data-testid="batch-results-section">
+      <div class="flex items-center justify-between mb-1">
         <div>
-          <h2 class="text-base font-medium">批量查询结果</h2>
-          <span v-if="batchTotal > 0" class="text-xs text-muted">共 {{ batchTotal }} 个 OEM，命中 {{ batchHits }} / 未命中 {{ batchMiss }}，耗时 {{ batchElapsedMs }} ms</span>
+          <h2 class="text-sm font-medium leading-tight">批量查询结果</h2>
+          <span v-if="batchTotal > 0" class="text-xs leading-tight text-muted">共 {{ batchTotal }} 个 OEM，命中 {{ batchHits }} / 未命中 {{ batchMiss }}，耗时 {{ batchElapsedMs }} ms</span>
         </div>
         <el-button size="small" @click="openBatchSearch">重新批量查询</el-button>
       </div>

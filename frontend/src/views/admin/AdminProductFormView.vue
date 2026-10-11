@@ -874,7 +874,6 @@ onBeforeUnmount(() => {
 
         <!-- 图片分区：新建时展示，保存产品后即可使用 OEM NO 1 上传 -->
         <el-tab-pane :label="t('admin.productformview.title.image')" name="8">
-          <template>
           <!-- 主图区: 按 OEM 3 命名, slot=1, 同 OEM 3 仅 1 张 -->
           <div class="mb-4 hairline p-3">
             <div class="text-sm font-medium mb-2">主图 (按 OEM 3 命名, slot=1)</div>
@@ -956,7 +955,6 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
-          </template>
         </el-tab-pane>
       </el-tabs>
     </el-form>
