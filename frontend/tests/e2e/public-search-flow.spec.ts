@@ -149,6 +149,7 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await page.getByTestId('batch-miss-section').waitFor({ timeout: 10000 })
     await expect(page.getByTestId('batch-results-section')).toBeVisible()
     await expect(page.getByTestId('batch-hit-section')).toBeVisible()
+    await expect(page.getByTestId('batch-hit-cards')).toBeVisible()
     await expect(page.getByText('Air Filter')).toBeVisible()
     await expect.poll(() => page.evaluate(() => {
       const rect = document.querySelector('[data-testid="batch-results-section"]')?.getBoundingClientRect()

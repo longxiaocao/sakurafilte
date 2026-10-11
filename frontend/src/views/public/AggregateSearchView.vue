@@ -853,7 +853,7 @@ onBeforeUnmount(() => {
       <h2 class="text-sm font-medium">已匹配 ({{ batchHitCards.length }})</h2>
       <span class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">可点击查看产品详情</span>
     </div>
-    <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" :data-testid="batchTotal > 0 ? 'batch-hit-cards' : 'aggregate-result-cards'">
+    <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" :data-testid="batchTotal > 0 ? 'batch-hit-cards' : 'aggregate-result-cards'">
       <div
         v-for="hit in (batchTotal > 0 ? batchHitCards : results)"
         :key="hit.key"
