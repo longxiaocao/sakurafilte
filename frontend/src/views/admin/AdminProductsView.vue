@@ -151,17 +151,17 @@ function applyAdv() {
 }
 
 const ADV_TYPEAHEAD_FIELDS: Record<string, string> = {
-  productName1: 'product-name-1', productName2: 'product-name-2',
-  mr1: 'mr1', oem2: 'oem-no2', oemBrand: 'oem-brand',
-  mediaName: 'media', mediaModel: 'media-model', sealingMaterial: 'sealing-material',
+  oem2: 'oem-no2', oemBrand: 'oem-brand',
   machineBrand: 'machine-brand', machineModel: 'machine-model',
   modelName: 'model-name', engineBrand: 'engine-brand'
 }
 async function fetchAdvSuggestions(field: string, query: string, cb: (items: { value: string }[]) => void) {
   const q = query.trim()
   if (q.length < 2) { cb([]); return }
+  const typeaheadField = ADV_TYPEAHEAD_FIELDS[field]
+  if (!typeaheadField) { cb([]); return }
   try {
-    const resp = await publicSearchApi.typeahead(ADV_TYPEAHEAD_FIELDS[field] || field, q, 20)
+    const resp = await publicSearchApi.typeahead(typeaheadField, q, 20)
     cb((resp.items || []).map((value) => ({ value })))
   } catch { cb([]) }
 }
