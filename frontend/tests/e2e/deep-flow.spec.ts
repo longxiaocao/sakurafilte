@@ -394,8 +394,7 @@ test.describe('v30-22 深度 E2E: 后端 API 契约', () => {
   })
 
   test('9.1 /health/ready 返回完整 checks', async ({ request }) => {
-    const ctx = await request.newContext({ ignoreHTTPSErrors: BACKEND.startsWith('https://') })
-    const resp = await ctx.get(`${BACKEND}/health/ready`, { timeout: 10000 })
+    const resp = await request.get(`${BACKEND}/health/ready`, { timeout: 10000 })
     expect(resp.status()).toBe(200)
     const body = await resp.json()
     expect(body.status).toMatch(/^(healthy|degraded)$/)
@@ -405,7 +404,6 @@ test.describe('v30-22 深度 E2E: 后端 API 契约', () => {
     expect(checkNames).toContain('meili')
     expect(checkNames).toContain('fallback')
     expect(checkNames).toContain('backgroundServices')
-    await ctx.dispose()
   })
 
   test('9.2 /api/perf (v30-19 需 Admin token) 鉴权', async ({ request }) => {
