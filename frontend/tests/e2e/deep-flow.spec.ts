@@ -69,8 +69,10 @@ async function jwtLogin(page: Page, username: string, password: string) {
 //   WHY 带 retry: 多次并发/顺序调用 /api/auth/login 会触发 429 限流,
 //     用指数退避重试避免测试偶发失败
 async function fetchJwtToken(retries = 3, delayMs = 1000): Promise<string> {
+  // 生产 E2E 使用本地自签 HTTPS；Node fetch 不读取 Playwright 的 ignoreHTTPSErrors。
+  if (BACKEND.startsWith('https://')) process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
   for (let i = 0; i < retries; i++) {
-    const resp = await fetch(`${BASE.replace('5175', '5148')}/api/auth/login`, {
+    const resp = await fetch(`${BACKEND}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: ADMIN_USER, password: ADMIN_PWD })

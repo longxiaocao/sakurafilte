@@ -1447,9 +1447,9 @@ public class AdminProductService
         }
     }
 
-    private static string NormalizeOemAnchor(string value)
+    private static string NormalizeOemAnchor(string? value)
     {
-        var trimmed = value.Trim();
+        var trimmed = value?.Trim() ?? "";
         return Regex.Replace(trimmed, @"\s+", " ").ToUpperInvariant();
     }
 
