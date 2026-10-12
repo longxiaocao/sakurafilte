@@ -17,6 +17,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { loginAsAdmin, injectAdminAuth, type AdminAuth } from './helpers/auth'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
+const BACKEND = process.env.BACKEND_URL || 'http://localhost:5148'
 const ADMIN_USER = 'admin'
 const ADMIN_PWD = process.env.ADMIN_PWD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
 
@@ -312,11 +313,8 @@ test.describe('v30-22 深度 E2E: 产品管理', () => {
     await page.waitForSelector('.el-form, form, .el-input', { timeout: 10000 })
     // 等待表单异步渲染完成 (字典数据加载后 MR.1/OEM2 等 el-input 才挂载)
     await page.waitForSelector('.el-input', { timeout: 8000 })
-    // 🔧 fix(2026-09-13): 断言改为等待必填字段可见 (firefox 稳定)
-    //   WHY: 原 count() >= 3 断言依赖 .el-input 渲染数量, firefox 下异步渲染时序不同可能不足,
-    //     改为等待带 required rule 的 el-form-item (Element Plus 自动加 is-required class) 可见更稳定
-    const requiredField = page.locator('.el-form-item.is-required').first()
-    await expect(requiredField).toBeVisible({ timeout: 10000 })
+    // MR.1 目前可选，不能依赖 Element Plus 的 is-required class；用稳定业务标签验证表单已挂载。
+    await expect(page.locator('.el-form-item').filter({ hasText: 'MR.1' }).first()).toBeVisible({ timeout: 10000 })
     const inputCount = await page.locator('.el-input, input').count()
     expect(inputCount).toBeGreaterThanOrEqual(3)
     await page.screenshot({ path: 'test-results/deep-admin-product-form.png' })
@@ -394,7 +392,8 @@ test.describe('v30-22 深度 E2E: 后端 API 契约', () => {
   })
 
   test('9.1 /health/ready 返回完整 checks', async ({ request }) => {
-    const resp = await request.get(`http://localhost:5148/health/ready`, { timeout: 10000 })
+    const ctx = await request.newContext({ ignoreHTTPSErrors: BACKEND.startsWith('https://') })
+    const resp = await ctx.get(`${BACKEND}/health/ready`, { timeout: 10000 })
     expect(resp.status()).toBe(200)
     const body = await resp.json()
     expect(body.status).toMatch(/^(healthy|degraded)$/)
@@ -404,6 +403,7 @@ test.describe('v30-22 深度 E2E: 后端 API 契约', () => {
     expect(checkNames).toContain('meili')
     expect(checkNames).toContain('fallback')
     expect(checkNames).toContain('backgroundServices')
+    await ctx.dispose()
   })
 
   test('9.2 /api/perf (v30-19 需 Admin token) 鉴权', async ({ request }) => {

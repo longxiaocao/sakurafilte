@@ -431,7 +431,8 @@ public class AdminProductService
                     .ThenBy(x => x.OemBrand, StringComparer.Ordinal)
                     .ThenBy(x => x.OemNo3, StringComparer.Ordinal)
                     .FirstOrDefault(x => !string.IsNullOrEmpty(x.Oem2))?.Oem2?.Trim();
-                if (product.Oem2 != representativeOem2)
+                // OEM NO 1 由主表单字段维护；交叉引用未携带 OEM NO 1 时不能把已恢复的主字段清空。
+                if (!string.IsNullOrWhiteSpace(representativeOem2) && product.Oem2 != representativeOem2)
                 {
                     Track(nameof(product.Oem2), product.Oem2, representativeOem2);
                     product.Oem2 = representativeOem2;
