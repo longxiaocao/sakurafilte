@@ -49,10 +49,11 @@ public class AdminProductService
     {
         ValidateForm(form);
 
-        // 当前业务锚点是 OEM NO 1（表单中的 Oem2），MR.1 暂时可为空。
-        // WHY: 客户尚未确定 MR.1 规则时，产品仍必须可创建、可上传图片、可被 OEM NO 1 找回。
-        var oemNormalized = NormalizeOemAnchor(form.Oem2);
-        var oemDisplay = form.Oem2.Trim();
+        // 当前业务锚点是 OEM NO 1；MR.1 暂时可为空。
+        // 兼容旧客户端：未提交 OemNo1 时回退 Oem2，避免历史表单立即失效。
+        var oemAnchor = string.IsNullOrWhiteSpace(form.OemNo1) ? form.Oem2 : form.OemNo1!;
+        var oemNormalized = NormalizeOemAnchor(oemAnchor);
+        var oemDisplay = oemAnchor.Trim();
 
         // P0-1.3: 开启事务, 保证 Product + xref + machine_application + history 四表原子写入
         //   WHY: 之前 3 次 SaveChangesAsync 之间任一失败会留孤儿数据 (e.g. product 已写但 xref 失败)
@@ -275,9 +276,12 @@ public class AdminProductService
             Track(nameof(product.Mr1), product.Mr1, form.Mr1?.Trim());
             product.Mr1 = form.Mr1?.Trim();
             // OEM NO 1 是当前锚点；MR.1 仅作为可选客户编码，不覆盖 OEM NO 1 索引。
-            var oemAnchor = NormalizeOemAnchor(form.Oem2);
+            var oemNo1 = string.IsNullOrWhiteSpace(form.OemNo1) ? form.Oem2 : form.OemNo1;
+            var oemAnchor = NormalizeOemAnchor(oemNo1);
             Track(nameof(product.OemNoNormalized), product.OemNoNormalized, oemAnchor);
             product.OemNoNormalized = oemAnchor;
+            Track(nameof(product.OemNoDisplay), product.OemNoDisplay, oemNo1?.Trim());
+            product.OemNoDisplay = oemNo1?.Trim() ?? product.OemNoDisplay;
             if (!string.IsNullOrWhiteSpace(form.Oem2))
             {
                 Track(nameof(product.Oem2), product.Oem2, form.Oem2.Trim());
@@ -889,7 +893,7 @@ public class AdminProductService
         var pagingMode = req.NormalizePagingMode();
         DateTime? cursorUpdatedAt = null;
         long? cursorId = null;          // keyset 排序仍用 Id (数据库主键, 数值排序稳定)
-        string? cursorMr1 = null;       // V2 Task 4.6: cursor 签名载荷改用 mr1 (不暴露内部 Id)
+        string? cursorAnchor = null;    // OEM NO 1 锚点；MR1 可为空，游标不能依赖 MR1
         if (pagingMode == "cursor")
         {
             // cursor 模式强制 sortBy=updated_at DESC (keyset 要求有序键, 忽略客户端 sortBy)
@@ -912,8 +916,7 @@ public class AdminProductService
             //     PG CST 解释 → 2026-07-01 05:22:17 CST = 2026-06-30 21:22:17 UTC ✓
             if (!string.IsNullOrEmpty(req.Cursor))
             {
-                // Day 8.3: HMAC 验签 + 提取 updatedAt/mr1
-                // V2 Task 4.6: cursor 载荷从 id 改为 mr1, 验签返回 (iso, mr1)
+                // Day 8.3: HMAC 验签 + 提取 updatedAt/OEM NO 1 锚点
                 //   仍需 id 用于 keyset 排序: 通过 mr1 反查 Product.Id (单次查询, O(1) 索引)
                 // V24-F24 (spec S3-13/S3-14): 公开搜索 cursor 升级到 V2 格式
                 //   - VerifyAndExtractV2: 5 段格式 + v2: 前缀 + 24h TTL + Base64Url + pageNum
@@ -934,16 +937,14 @@ public class AdminProductService
                 // 抵消 Npgsql legacy 行为的 8h 偏差
                 cdt = cdt.ToLocalTime();
                 cursorUpdatedAt = cdt;
-                cursorMr1 = cmr1;
-                // V2 Task 4.6: 通过 mr1 反查 Product.Id 用于 keyset 排序
-                //   WHY: keyset 二元组 (UpdatedAt, Id) 数值排序稳定, mr1 字符串字典序在变长 mr1 下不稳定
-                //   O(1) 索引查询: mr1 已有 unique 索引, 1 次单行查找
+                cursorAnchor = cmr1;
+                // 通过 OEM NO 1 锚点反查 Product.Id；MR1 在正式数据中允许为空。
                 var pid = await _db.Products.AsNoTracking()
-                    .Where(p => p.Mr1 == cmr1)
+                    .Where(p => p.OemNoNormalized == cursorAnchor)
                     .Select(p => (long?)p.Id)
                     .FirstOrDefaultAsync(ct);
                 if (pid == null)
-                    throw new ArgumentException($"cursor mr1={cmr1} 对应产品不存在, 可能已被删除");
+                    throw new ArgumentException($"cursor OEM NO 1={cursorAnchor} 对应产品不存在, 可能已被删除");
                 cursorId = pid.Value;
             }
         }
@@ -1170,7 +1171,21 @@ public class AdminProductService
                 p.ProductName1, p.ProductName2, p.Type, p.IsPublished, p.IsDiscontinued,
                 p.ImageKey, null, p.UpdatedAt,
                 p.D1Mm, p.D2Mm, p.D3Mm, p.D4Mm,
-                p.H1Mm, p.H2Mm, p.H3Mm, p.H4Mm))
+                p.H1Mm, p.H2Mm, p.H3Mm, p.H4Mm)
+            {
+                OemBrand = _db.CrossReferences.AsNoTracking()
+                    .Where(x => x.ProductId == p.Id)
+                    .OrderBy(x => x.SortOrder)
+                    .Select(x => x.OemBrand)
+                    .FirstOrDefault(),
+                OemNo3 = _db.CrossReferences.AsNoTracking()
+                    .Where(x => x.ProductId == p.Id)
+                    .OrderBy(x => x.SortOrder)
+                    .Select(x => x.OemNo3)
+                    .FirstOrDefault(),
+                Media = p.Media,
+                MediaModel = p.MediaModel
+            })
             .ToListAsync(ct);
 
         // Day 8.2.2: 探测下一页 + 构造 nextCursor
@@ -1196,16 +1211,14 @@ public class AdminProductService
                 // 同一毫秒内多次写入 (e.g. 5 个产品间隔 0.05s) 会命中同一毫秒, .fff 截断后游标"跳过"这些行
                 // Day 8.3: cursor 末尾追加 HMAC 签名, 防止客户端篡改 updatedAt/id 越权访问
                 var iso = $"{new DateTimeOffset(lastUtc, TimeSpan.Zero):yyyy-MM-ddTHH:mm:ss.ffffffZ}";
-                // V2 Task 4.6: cursor 载荷从 long Id 改为 string Mr1 (不暴露内部自增 Id)
-                //   WHY: mr1 是 V2 对外主键, 客户端可见; Id 是内部自增, 暴露会泄露产品创建顺序/数量
-                //   keyset 排序仍用 Id (查询内通过 mr1 反查), 但 cursor 字符串只含 mr1
-                var lastMr1 = last.Mr1 ?? throw new InvalidOperationException($"产品 id={last.Id} 的 Mr1 为空, 无法生成 cursor (V2 要求 Mr1 必填)");
+                // 游标载荷使用 OEM NO 1 锚点，避免 MR1 为空时翻页失败。
+                var lastAnchor = NormalizeOemAnchor(last.OemNoDisplay);
                 // V24-F24 (spec S3-14): 公开搜索 cursor 升级到 V2 格式
                 //   - SignV2 返回完整 cursor 字符串 (v2:exp|tsB64|mr1B64|pageNum|sig)
                 //   - pageNum = 当前页 + 1 (cursor 用于加载下一页, 携带下一页页码用于防深翻页)
                 //   - 旧 Sign + 手动拼接 3 段格式已废弃
                 var nextPageNum = (req.Page ?? 1) + 1;
-                nextCursor = _cursorHmac.SignV2(iso, lastMr1, nextPageNum);
+                nextCursor = _cursorHmac.SignV2(iso, lastAnchor, nextPageNum);
             }
         }
         return (items, total, nextCursor, countModeUsed);
@@ -1367,6 +1380,7 @@ public class AdminProductService
         //         实际清理在 CreateAsync/UpdateAsync 的 ?.Trim() 之前由调用方决定是否替换
         //   实现策略: 对所有字符串字段做 StripControlChars, 若结果与原值不同则抛异常提示用户输入非法字符
         ValidateNoControlChars(form.Mr1, nameof(form.Mr1));
+        ValidateNoControlChars(form.OemNo1, nameof(form.OemNo1));
         ValidateNoControlChars(form.Oem2, nameof(form.Oem2));
         ValidateNoControlChars(form.ProductName1, nameof(form.ProductName1));
         ValidateNoControlChars(form.ProductName2, nameof(form.ProductName2));
@@ -1404,13 +1418,14 @@ public class AdminProductService
         if (!string.IsNullOrWhiteSpace(form.Mr1))
             Mr1Validator.Normalize(form.Mr1);
 
-        if (string.IsNullOrWhiteSpace(form.Oem2))
-            throw new ArgumentException("Oem2 (主号) 必填");
+        if (string.IsNullOrWhiteSpace(form.OemNo1) && string.IsNullOrWhiteSpace(form.Oem2))
+            throw new ArgumentException("OEM NO 1 必填");
         // P2-2 修复: 补充关键字段长度校验, 防止超长输入触发 PG 22001 而非 400
         //   WHY: 之前仅校验 Oem2, 其他字段超长时 PG 报 string_data_right_truncation 返回 500
         //   校验范围与 ProductDbContext HasMaxLength 对齐
         var checks = new (string Label, string? Value, int Max)[]
         {
+            ("OemNo1", form.OemNo1, 100),
             ("Oem2", form.Oem2, 50),
             ("ProductName1", form.ProductName1, 100),
             ("ProductName2", form.ProductName2, 100),

@@ -135,24 +135,24 @@ public class V2ValidatorTests
         err.Should().Contain("MR1_FORMAT_INVALID");
     }
 
-    // ===== Oem2 必填 =====
+    // ===== OEM NO 1 锚点必填 =====
 
     [Fact]
-    public void Validate_Oem2_Null_Throws()
+    public void Validate_OemAnchor_Null_Throws()
     {
         var form = BuildValidForm() with { Oem2 = null! };
         var (ok, err) = InvokeValidate(form);
         ok.Should().BeFalse();
-        err.Should().Contain("Oem2");
+        err.Should().Contain("OEM NO 1");
     }
 
     [Fact]
-    public void Validate_Oem2_Empty_Throws()
+    public void Validate_OemAnchor_Empty_Throws()
     {
         var form = BuildValidForm() with { Oem2 = "" };
         var (ok, err) = InvokeValidate(form);
         ok.Should().BeFalse();
-        err.Should().Contain("Oem2");
+        err.Should().Contain("OEM NO 1");
     }
 
     // ===== 字段长度校验 =====

@@ -14,7 +14,9 @@ public record SetDimensionRequest(bool ShowDimension);
 public record ProductFormDto
 {
     // ============ 分区 1: 主信息 ============
-    // OEM 2 作为产品主号(规格要求), 必填
+    // OEM NO 1 是当前产品锚点，MR.1 暂不参与身份生成。
+    // Oem2 保留为第二 OEM 号；为兼容旧客户端，未提交 OemNo1 时暂回退使用 Oem2。
+    public string? OemNo1 { get; init; }
     public string Oem2 { get; init; } = "";
     public string? ProductName1 { get; init; }
     public string? ProductName2 { get; init; }
@@ -160,7 +162,14 @@ public record ProductListItem(
     DateTime UpdatedAt,
     decimal? D1Mm, decimal? D2Mm, decimal? D3Mm, decimal? D4Mm,
     decimal? H1Mm, decimal? H2Mm, decimal? H3Mm, decimal? H4Mm
-);
+)
+{
+    /// <summary>产品关联 OEM 摘要；主列表保持一产品一行。</summary>
+    public string? OemBrand { get; init; }
+    public string? OemNo3 { get; init; }
+    public string? Media { get; init; }
+    public string? MediaModel { get; init; }
+}
 
 /// <summary>产品详情响应 (Day 8.1: 后台编辑表单用, 含 xref + apps + images)</summary>
 public record ProductDetailDto(
