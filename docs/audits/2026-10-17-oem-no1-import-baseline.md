@@ -41,3 +41,13 @@ WHERE ended_at IS NULL;
 2. 11,889 条缺少锚点的原始行必须在发布前单独处理或明确排除。
 3. 旧 `EtlImportService` 的 `products/xrefs/apps` 路径仍按 MR1 关联，不能作为本次正式导入路径。
 4. 任何 `public` 清理或 `036_catalog_to_public_cutover.sql` 执行都必须另行备份、审批并提供回滚脚本。
+
+## 隔离演练结果（2026-10-17）
+
+已在独立数据库 `sakurafilter_oem_test_20261017` 完成：
+
+- `stage-import` 成功，批次 1 的三份源行数、重复数和问题数与 dry-run 完全一致。
+- `stage-clean` 首次因客户端连接取消中断，数据库日志显示中断发生在复制 721,539 条 applications 到 clean 层时；随后在 `statement_timeout=0` 下重跑成功。
+- `stage-publish-oem-catalog` 在写入 catalog 时失败，PostgreSQL 返回 `42501: could not write block ... Read-only file system`，随后数据库容器停止。该失败属于 Docker/数据库卷基础设施故障，不能据此判定发布 SQL 或数据内容失败。
+
+因此本次演练已经验证 staging 导入和 clean 合并，但 catalog 发布仍需在 PostgreSQL 卷恢复可写后重跑并完成行数核验；生产库未被写入。
