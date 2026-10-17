@@ -1,0 +1,43 @@
+# OEM NO 1 导入基线审计
+
+## 审计范围
+
+本次只读取生产 PostgreSQL 的统计信息，并对三份 Excel 执行 ETL dry-run；没有写入生产库、没有清理历史数据、没有执行 catalog cutover。
+
+## 三份正式附件 dry-run
+
+| 来源 | 源行数 | 可暂存行数 | 重复行 | OEM NO 1 为空 | 问题行 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `data0827 - 副本.xlsx`（规格） | 22,229 | 22,229 | 0 | 0 | 0 |
+| `OEM NUMBER0827 - 副本.xlsx`（OEM 关系） | 529,630 | 529,630 | 0 | 129 | 129 |
+| `dataa0827 - 副本.xlsx`（机型适配） | 738,086 | 721,539 | 16,547 | 11,760 | 11,760 |
+| **合计** | **1,289,945** | **1,273,398** | **16,547** | **11,889** | **11,889** |
+
+缺少 OEM NO 1 的行被保留为 validation issue 候选，不能自动归并到任意产品。应用表的重复判定使用完整行哈希；相同 OEM NO 1 下不同机型行仍保留。
+
+## 当前生产库只读快照
+
+执行时间：2026-10-17（本地 Asia/Shanghai）。
+
+```sql
+SELECT 'legacy_products', count(*),
+       count(*) FILTER (WHERE mr_1 IS NULL),
+       count(*) FILTER (WHERE oem_no_normalized IS NULL)
+FROM public.products
+UNION ALL
+SELECT 'catalog_oem_products', count(*), NULL, NULL
+FROM catalog.oem_products
+UNION ALL
+SELECT 'catalog_mr1_active', count(*), NULL, NULL
+FROM catalog.oem_mr1_mappings
+WHERE ended_at IS NULL;
+```
+
+结果：`public.products=48,733`，其中 `mr_1` 非空 48,733；`catalog.oem_products=48,733`；活动 MR1 映射为 0。历史 `public.products.mr_1` 与 OEM 锚点高度重合，不能当作本次正式附件已按新规则导入的证据。
+
+## 处理结论
+
+1. 新正式导入应继续使用 `staging -> clean -> catalog` 管线，按 OEM NO 1 合并，MR1 保持空。
+2. 11,889 条缺少锚点的原始行必须在发布前单独处理或明确排除。
+3. 旧 `EtlImportService` 的 `products/xrefs/apps` 路径仍按 MR1 关联，不能作为本次正式导入路径。
+4. 任何 `public` 清理或 `036_catalog_to_public_cutover.sql` 执行都必须另行备份、审批并提供回滚脚本。

@@ -31,7 +31,7 @@
 - [x] 为 Excel 兼容适配器增加测试：OEM NO 1 独立映射、MR1 不由锚点生成。
 - [x] 修正 `EtlSpreadsheetAdapter` 的 OEM NO 1 → `oem_no_1` 映射。
 - [x] 验证 ETL/API 单测与前端类型检查，确认当前变更可编译。
-- [ ] 为完整三工作簿 staging → clean → catalog 发布流程增加端到端集成测试，断言规格字段合并、OEM3/机型关系不丢、MR1 无自动生成。
+- [ ] 为完整三工作簿 staging → clean → catalog 发布流程增加端到端集成测试，断言规格字段合并、OEM3/机型关系不丢、MR1 无自动生成。已完成附件 dry-run 基线审计，见 `docs/audits/2026-10-17-oem-no1-import-baseline.md`。
 - [ ] 在集成测试通过前，禁止将 legacy importer 的局部 OEM/MR1 修改视为可发布导入流程；先审查当前工作区 `EtlImportService.cs` 改动并隔离/撤回不完整路径。
 - [ ] 仅在可连接的测试数据库执行导入验证；生产数据只读审计，不执行更新或 cutover。
 
