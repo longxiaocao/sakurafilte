@@ -73,6 +73,7 @@ public class EtlSpreadsheetAdapterTests
                 sheet.Cell(1, 6).Value = "D7";
                 sheet.Cell(1, 7).Value = "Media";
                 sheet.Cell(1, 8).Value = "Temperature Range";
+                sheet.Cell(1, 9).Value = "OEM 2";
                 sheet.Cell(2, 1).Value = "SH 64999";
                 sheet.Cell(2, 2).Value = "Return Filter";
                 sheet.Cell(2, 3).Value = "202.5 mm";
@@ -81,6 +82,7 @@ public class EtlSpreadsheetAdapterTests
                 sheet.Cell(2, 6).Value = "3/4\"-16UNF";
                 sheet.Cell(2, 7).Value = "Cellulose";
                 sheet.Cell(2, 8).Value = "-30 - +100°C";
+                sheet.Cell(2, 9).Value = "DONALDSON P171274";
                 workbook.SaveAs(sourcePath);
             }
 
@@ -97,6 +99,38 @@ public class EtlSpreadsheetAdapterTests
             doc.RootElement.GetProperty("media").GetString().Should().Be("Cellulose");
             doc.RootElement.GetProperty("temp_range").GetString().Should().Be("-30 - +100°C");
             doc.RootElement.GetProperty("oem_no_display").GetString().Should().Be("SH 64999");
+            doc.RootElement.GetProperty("oem_2").GetString().Should().Be("DONALDSON P171274");
+        }
+        finally
+        {
+            if (File.Exists(sourcePath)) File.Delete(sourcePath);
+            if (!string.IsNullOrWhiteSpace(outputPath) && File.Exists(outputPath)) File.Delete(outputPath);
+        }
+    }
+
+    [Fact]
+    public async Task ConvertAsync_Products_UsesOemNo1AsAnchor_AndLeavesMr1Empty()
+    {
+        var sourcePath = Path.Combine(Path.GetTempPath(), $"sakurafilter-adapter-anchor-{Guid.NewGuid():N}.xlsx");
+        string? outputPath = null;
+        try
+        {
+            using (var workbook = new XLWorkbook())
+            {
+                var sheet = workbook.AddWorksheet("products");
+                sheet.Cell(1, 1).Value = "OEM NO.1";
+                sheet.Cell(1, 2).Value = "OEM 2";
+                sheet.Cell(2, 1).Value = "SH 56212";
+                sheet.Cell(2, 2).Value = "DONALDSON P171274";
+                workbook.SaveAs(sourcePath);
+            }
+
+            outputPath = await EtlSpreadsheetAdapter.ConvertAsync(sourcePath, "products", CancellationToken.None);
+            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(outputPath));
+
+            doc.RootElement.GetProperty("oem_no_normalized").GetString().Should().Be("SH 56212");
+            doc.RootElement.GetProperty("oem_no_display").GetString().Should().Be("SH 56212");
+            doc.RootElement.TryGetProperty("mr_1", out _).Should().BeFalse();
         }
         finally
         {

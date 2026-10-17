@@ -22,8 +22,8 @@ public static class EtlSpreadsheetAdapter
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["mr1"] = "mr_1", ["mr.1"] = "mr_1", ["mr_1"] = "mr_1",
-            // OEM NO.1 = oem_2 (客户 Excel 实际命名，非系统设计)
-            ["oemno1"] = "oem_2", ["oem1"] = "oem_2", ["oem_no_1"] = "oem_2",
+            // OEM NO.1 是当前正式数据锚点；不要再映射成 OEM NO.2。
+            ["oemno1"] = "oem_no_1", ["oem1"] = "oem_no_1", ["oem_no_1"] = "oem_no_1",
             ["oemno2"] = "oem_2", ["oem2"] = "oem_2", ["oem_no_2"] = "oem_2",
             ["oemno3"] = "oem_no_3", ["oem3"] = "oem_no_3", ["oem_no_3"] = "oem_no_3",
             ["oembrand"] = "oem_brand", ["productname1"] = "product_name_1",
@@ -111,8 +111,10 @@ public static class EtlSpreadsheetAdapter
     {
         if (entityType == "products")
         {
-            record.TryAdd("oem_no_normalized", record.GetValueOrDefault("mr_1") ?? record.GetValueOrDefault("oem_2"));
-            record.TryAdd("oem_no_display", record.GetValueOrDefault("oem_2") ?? record.GetValueOrDefault("mr_1"));
+            // MR1 尚未由客户定义，必须保持空；OEM NO.1 单独作为数据锚点保留。
+            var anchor = record.GetValueOrDefault("oem_no_1");
+            record.TryAdd("oem_no_normalized", record.GetValueOrDefault("oem_no_normalized") ?? anchor);
+            record.TryAdd("oem_no_display", record.GetValueOrDefault("oem_no_display") ?? anchor);
             record.TryAdd("type", "others");
             PreserveRawValue(record, "no_check_valves");
             PreserveRawValue(record, "no_bypass_valves");
