@@ -51,3 +51,20 @@ WHERE ended_at IS NULL;
 - `stage-publish-oem-catalog` 在写入 catalog 时失败，PostgreSQL 返回 `42501: could not write block ... Read-only file system`，随后数据库容器停止。该失败属于 Docker/数据库卷基础设施故障，不能据此判定发布 SQL 或数据内容失败。
 
 因此本次演练已经验证 staging 导入和 clean 合并，但 catalog 发布仍需在 PostgreSQL 卷恢复可写后重跑并完成行数核验；生产库未被写入。
+
+## 恢复后的 catalog 发布核验
+
+Docker/PostgreSQL 恢复后，隔离批次 1 已从 clean 层继续发布成功：
+
+| 项目 | 数量 |
+| --- | ---: |
+| catalog OEM 产品 | 48,733 |
+| catalog 交叉引用 | 529,499 |
+| catalog 机型适配 | 709,843 |
+| 活动 MR1 映射 | 0 |
+| 规格字段冲突记录 | 245 |
+| 同一归一化锚点的展示变体 | 626 |
+
+一致性检查使用 `catalog.normalize_oem_no1` 比较归一化键，结果为：全部 48,733 个有效锚点均可映射到 catalog 产品；交叉引用和机型适配均无有效锚点孤儿。应用 clean 层中的 11,696 条 OEM NO 1 为空的行没有发布到 catalog，符合“不得猜测锚点”的规则。
+
+本次演练未触碰生产库，也未执行 `036_catalog_to_public_cutover.sql`。
