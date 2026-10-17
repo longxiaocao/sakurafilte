@@ -5,8 +5,9 @@ using SakuraFilter.Etl;
 namespace SakuraFilter.Api.Endpoints;
 
 /// <summary>
-/// 公开 ETL 端点：/api/etl/import 触发导入、/api/etl/status 进度查询、
+/// 兼容 ETL 端点（Legacy）：/api/etl/import 触发导入、/api/etl/status 进度查询、
 /// 旧入口 /import-xrefs /import-apps 保留（向后兼容）。
+/// 正式 OEM 三表不得使用这些 JSONL 入口，应使用 staging -> clean -> catalog 流程。
 ///
 /// v30-18 P0 安全修复: 4 个端点全部加 RequireAuthorization("Admin").
 ///   WHY: /api/etl/* 在 DevTokenAuthMiddleware AdminPaths 内, 但 Bearer 请求会跳过 DevToken

@@ -11,8 +11,9 @@ using SakuraFilter.Infrastructure.Data;
 namespace SakuraFilter.Api.Endpoints;
 
 /// <summary>
-/// 后台 ETL 管理端点：admin 角色鉴权 + etl 限流。
+/// 后台旧版 JSONL ETL 管理端点（Legacy）：admin 角色鉴权 + etl 限流。
 /// 包含触发、取消、暂停、恢复、进度 SSE、历史、聚合。
+/// 正式 OEM 三表导入不得调用 /trigger；应由 staging -> clean -> catalog 专用流程负责。
 /// </summary>
 public static class AdminEtlEndpoints
 {

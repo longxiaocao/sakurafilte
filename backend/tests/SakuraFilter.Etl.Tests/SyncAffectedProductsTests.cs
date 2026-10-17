@@ -71,7 +71,7 @@ public class SyncAffectedProductsTests
 
     /// <summary>覆盖: ADR #27 自动 reindex — 非空集合进入 meili-sync, 后台任务 finally 复位 idle</summary>
     [Fact]
-    public void SyncAffectedProducts_NonEmptySet_EntersMeiliSyncAndResetsIdle()
+    public async Task SyncAffectedProducts_NonEmptySet_EntersMeiliSyncAndResetsIdle()
     {
         var svc = BuildService();
         var progress = svc.Progress;
@@ -84,9 +84,13 @@ public class SyncAffectedProductsTests
         task.IsCompleted.Should().BeTrue("触发方法本身应同步返回 (后台任务 fire-and-forget)");
         StageField.GetValue(progress).Should().Be("meili-sync", "非空集合应进入 meili-sync 阶段");
 
-        // 等待后台任务完成 (空 SP → CreateScope 抛异常 → catch → finally 复位 idle)
-        //   条件竞态防护: 后台任务 finally 仅在 stage 仍为 meili-sync 时复位
-        Thread.Sleep(500);
+        // 等待后台任务完成 (空 SP → CreateScope 抛异常 → catch → finally 复位 idle)。
+        // WHY 条件等待: 固定 Sleep 在负载较高的 CI/开发机上会偶发早于后台 finally 执行。
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (StageField.GetValue(progress)?.ToString() != "idle" && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(25);
+        }
         StageField.GetValue(progress).Should().Be("idle", "后台任务 finally 应将 stage 复位 idle");
     }
 }
