@@ -8,8 +8,13 @@ import { ref, reactive, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminProductApi, publicSearchApi } from '@/api'
+import { adminProductApi, publicSearchApi, dictApi } from '@/api'
 import type { AdminSearchRequest, ProductListItem, ProductHistoryItem } from '@/api/types'
+import type {
+  MediaTypeaheadItem,
+  ProductName1TypeaheadItem,
+  ProductName2TypeaheadItem
+} from '@/api'
 
 const { t } = useI18n()
 
@@ -151,18 +156,37 @@ function applyAdv() {
 }
 
 const ADV_TYPEAHEAD_FIELDS: Record<string, string> = {
-  oem2: 'oem-no2', oemBrand: 'oem-brand',
+  oem2: 'oem-no2', oem3: 'oem-no3', oemBrand: 'oem-brand',
   machineBrand: 'machine-brand', machineModel: 'machine-model',
-  modelName: 'model-name', engineBrand: 'engine-brand'
+  modelName: 'model-name', engineBrand: 'engine-brand', engineType: 'engine-type'
 }
 async function fetchAdvSuggestions(field: string, query: string, cb: (items: { value: string }[]) => void) {
   const q = query.trim()
   if (q.length < 2) { cb([]); return }
-  const typeaheadField = ADV_TYPEAHEAD_FIELDS[field]
-  if (!typeaheadField) { cb([]); return }
   try {
-    const resp = await publicSearchApi.typeahead(typeaheadField, q, 20)
-    cb((resp.items || []).map((value) => ({ value })))
+    const typeaheadField = ADV_TYPEAHEAD_FIELDS[field]
+    if (typeaheadField) {
+      const resp = await publicSearchApi.typeahead(typeaheadField, q, 20)
+      cb((resp.items || []).map((value) => ({ value })))
+      return
+    }
+    type LookupItem = ProductName1TypeaheadItem | ProductName2TypeaheadItem | MediaTypeaheadItem
+    const adminLookup: Record<string, () => Promise<{ items: LookupItem[] }>> = {
+      productName1: () => dictApi.productName1s.typeahead(q, 20),
+      productName2: () => dictApi.productName2s.typeahead(q, 20),
+      mediaName: () => dictApi.medias.typeahead(q, 20),
+      mediaModel: () => dictApi.medias.typeahead(q, 20)
+    }
+    const lookup = adminLookup[field]
+    if (!lookup) { cb([]); return }
+    const resp = await lookup()
+    const valueOf = (item: LookupItem): string => {
+      if (field === 'productName1') return (item as ProductName1TypeaheadItem).productName1
+      if (field === 'productName2') return (item as ProductName2TypeaheadItem).productName2
+      if (field === 'mediaModel') return (item as MediaTypeaheadItem).mediaModel ?? ''
+      return (item as MediaTypeaheadItem).mediaName
+    }
+    cb(resp.items.map((item) => ({ value: valueOf(item) })).filter((item) => item.value))
   } catch { cb([]) }
 }
 const advSuggest = (field: string) => (query: string, cb: (items: { value: string }[]) => void) =>
@@ -378,13 +402,23 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="text-sm font-medium">尺寸范围 (mm)</div>
-        <div class="grid grid-cols-2 gap-1">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-1">
           <el-input-number v-model="advFilter.d1Min" placeholder="D1 Min" size="small" :min="0" />
           <el-input-number v-model="advFilter.d1Max" placeholder="D1 Max" size="small" :min="0" />
           <el-input-number v-model="advFilter.d2Min" placeholder="D2 Min" size="small" :min="0" />
           <el-input-number v-model="advFilter.d2Max" placeholder="D2 Max" size="small" :min="0" />
+          <el-input-number v-model="advFilter.d3Min" placeholder="D3 Min" size="small" :min="0" />
+          <el-input-number v-model="advFilter.d3Max" placeholder="D3 Max" size="small" :min="0" />
+          <el-input-number v-model="advFilter.d4Min" placeholder="D4 Min" size="small" :min="0" />
+          <el-input-number v-model="advFilter.d4Max" placeholder="D4 Max" size="small" :min="0" />
           <el-input-number v-model="advFilter.h1Min" placeholder="H1 Min" size="small" :min="0" />
           <el-input-number v-model="advFilter.h1Max" placeholder="H1 Max" size="small" :min="0" />
+          <el-input-number v-model="advFilter.h2Min" placeholder="H2 Min" size="small" :min="0" />
+          <el-input-number v-model="advFilter.h2Max" placeholder="H2 Max" size="small" :min="0" />
+          <el-input-number v-model="advFilter.h3Min" placeholder="H3 Min" size="small" :min="0" />
+          <el-input-number v-model="advFilter.h3Max" placeholder="H3 Max" size="small" :min="0" />
+          <el-input-number v-model="advFilter.h4Min" placeholder="H4 Min" size="small" :min="0" />
+          <el-input-number v-model="advFilter.h4Max" placeholder="H4 Max" size="small" :min="0" />
         </div>
         <div class="flex items-center gap-1">
           <span class="text-xs text-muted">容差 (mm):</span>
@@ -441,10 +475,12 @@ onBeforeUnmount(() => {
       >
         <el-table-column type="selection" width="36" />
         <el-table-column prop="id" label="ID" width="60" />
+        <el-table-column prop="oemBrand" label="OEM Brand" width="110" show-overflow-tooltip />
         <el-table-column prop="oemNoDisplay" label="OEM NO 1" width="160" fixed />
         <el-table-column prop="mr1" label="MR.1" width="100" show-overflow-tooltip>
           <template #default="{ row }">{{ row.mr1 || '—' }}</template>
         </el-table-column>
+        <el-table-column prop="oemNo3" label="OEM NO 3" width="120" show-overflow-tooltip />
         <el-table-column prop="oem2" label="OEM 2" width="120" show-overflow-tooltip />
         <el-table-column prop="type" :label="t('common.action.type')" width="60" />
         <el-table-column prop="d1Mm" label="D1" width="50" align="right" />
@@ -461,16 +497,6 @@ onBeforeUnmount(() => {
         <el-table-column v-if="showAllColumns" prop="mediaModel" label="MediaModel" width="100" show-overflow-tooltip />
         <el-table-column v-if="showAllColumns" prop="qtyPerCarton" :label="t('common.action.carton_per_pcs')" width="60" align="right" />
         <el-table-column v-if="showAllColumns" prop="weightKgs" label="kg" width="60" align="right" />
-        <el-table-column prop="isPublished" :label="t('common.field.publish')" width="50">
-          <template #default="{ row }">
-            <el-tag v-if="row.isPublished" type="success" size="small">✓</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="isDiscontinued" :label="t('admin.productsview.label.discontinued')" width="50">
-          <template #default="{ row }">
-            <el-tag v-if="row.isDiscontinued" type="info" size="small">已停</el-tag>
-          </template>
-        </el-table-column>
         <el-table-column :label="t('admin.productsview.label.update')" width="120">
           <template #default="{ row }">{{ fmtDate(row.updatedAt) }}</template>
         </el-table-column>

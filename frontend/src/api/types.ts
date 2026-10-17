@@ -234,6 +234,10 @@ export interface SearchHit {
 export interface ProductListItem {
   id: number
   oemNoDisplay: string
+  oemBrand?: string
+  oemNo3?: string
+  productName1?: string
+  productName2?: string
   mr1?: string
   oem2?: string
   type?: string
