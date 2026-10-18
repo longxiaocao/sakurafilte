@@ -171,6 +171,34 @@ export interface OemCatalogApplicationPage {
   items: OemCatalogApplication[]
 }
 
+export interface OemQualityConflict {
+  id: number
+  batchId: number
+  oemNo1: string
+  fieldName: string
+  candidateValues: string[]
+  sourceRowCount: number
+  classification: 'format_only' | 'value_conflict'
+}
+
+export interface OemQualityMissingOem {
+  id: number
+  batchId: number
+  sourceKind: string
+  sourceRowNo: number | null
+  issueCode: string
+  issueMessage: string
+  rawPayload: Record<string, unknown> | null
+  createdAt: string
+}
+
+export interface OemQualityPage<T> {
+  page: number
+  pageSize: number
+  total: number
+  items: T[]
+}
+
 // ===== 搜索 =====
 // Day 9.2: 字段名改 PascalCase 匹配后端 (C# record 默认 System.Text.Json PascalCase 序列化)
 //   之前用 snake_case,导致 result.hits undefined + 表格列 prop 找不到值

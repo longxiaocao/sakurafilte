@@ -1413,6 +1413,7 @@ export default {
     },
   nav: {
     oemCatalog: 'OEM 目录核验',
+    oemQuality: '数据质量',
     productSearch: '产品搜索',
     oemLookup: 'OEM 查询',
     productManage: '产品管理',

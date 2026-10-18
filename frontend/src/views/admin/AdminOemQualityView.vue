@@ -1,0 +1,73 @@
+<script setup lang="ts">
+import { onMounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
+import { oemCatalogApi } from '@/api'
+import type { OemQualityConflict, OemQualityMissingOem } from '@/api/types'
+
+const activeTab = ref('conflicts')
+const loading = ref(false)
+const error = ref('')
+const filters = reactive({ batchId: 1 as number | undefined, classification: '', sourceKind: '' })
+const conflictRows = ref<OemQualityConflict[]>([])
+const missingRows = ref<OemQualityMissingOem[]>([])
+const conflictTotal = ref(0)
+const missingTotal = ref(0)
+const conflictPage = ref(1)
+const missingPage = ref(1)
+const pageSize = 25
+
+function detailOf(errorValue: unknown): string {
+  if (typeof errorValue === 'object' && errorValue !== null && 'response' in errorValue) {
+    const data = (errorValue as { response?: { data?: { detail?: unknown } } }).response?.data
+    if (typeof data?.detail === 'string') return data.detail
+  }
+  return '数据质量加载失败，请稍后重试'
+}
+
+async function loadConflicts() {
+  loading.value = true; error.value = ''
+  try {
+    const result = await oemCatalogApi.conflicts({ batchId: filters.batchId, classification: filters.classification || undefined, page: conflictPage.value, pageSize })
+    conflictRows.value = result.items; conflictTotal.value = result.total
+  } catch (e) { error.value = detailOf(e); ElMessage.error(error.value) } finally { loading.value = false }
+}
+
+async function loadMissing() {
+  loading.value = true; error.value = ''
+  try {
+    const result = await oemCatalogApi.missingOem({ batchId: filters.batchId, sourceKind: filters.sourceKind || undefined, page: missingPage.value, pageSize })
+    missingRows.value = result.items; missingTotal.value = result.total
+  } catch (e) { error.value = detailOf(e); ElMessage.error(error.value) } finally { loading.value = false }
+}
+
+function loadActive() { activeTab.value === 'conflicts' ? loadConflicts() : loadMissing() }
+function resetAndLoad() { conflictPage.value = 1; missingPage.value = 1; loadActive() }
+function payloadPreview(payload: Record<string, unknown> | null) {
+  if (!payload) return '-'
+  const values = Object.entries(payload).filter(([, value]) => value !== null && value !== '')
+  return values.slice(0, 3).map(([key, value]) => `${key}: ${String(value)}`).join(' | ') || '-'
+}
+
+onMounted(loadConflicts)
+</script>
+
+<template>
+  <main class="p-4 max-w-7xl mx-auto" data-testid="oem-quality-page">
+    <div class="flex items-start justify-between gap-3 mb-4">
+      <div><h1 class="text-lg font-medium">OEM 数据质量</h1><p class="text-sm text-[var(--color-text-muted)]">只读查看导入异常，不自动补全 OEM NO 1。</p></div>
+      <el-button :loading="loading" circle aria-label="刷新" @click="loadActive"><el-icon><Refresh /></el-icon></el-button>
+    </div>
+    <section class="hairline p-3 mb-3 flex flex-wrap gap-2 items-center">
+      <el-input-number v-model="filters.batchId" :min="1" controls-position="right" placeholder="批次" @change="resetAndLoad" />
+      <template v-if="activeTab === 'conflicts'"><el-select v-model="filters.classification" clearable placeholder="冲突分类" @change="resetAndLoad"><el-option label="仅格式差异" value="format_only" /><el-option label="真实值冲突" value="value_conflict" /></el-select></template>
+      <template v-else><el-select v-model="filters.sourceKind" clearable placeholder="来源" @change="resetAndLoad"><el-option label="车型应用" value="applications" /><el-option label="OEM 交叉号" value="oem-numbers" /><el-option label="产品规格" value="specs" /></el-select></template>
+      <el-button @click="resetAndLoad">应用</el-button>
+    </section>
+    <el-alert v-if="error" type="error" :closable="false" show-icon class="mb-3">{{ error }}</el-alert>
+    <el-tabs v-model="activeTab" @tab-change="loadActive">
+      <el-tab-pane label="规格冲突" name="conflicts"><div class="text-xs text-[var(--color-text-muted)] mb-2">共 {{ conflictTotal }} 条，保留全部候选值。</div><el-table v-loading="loading" :data="conflictRows" row-key="id" size="small"><el-table-column prop="oemNo1" label="OEM NO 1" width="150" /><el-table-column prop="fieldName" label="字段" width="150" /><el-table-column label="分类" width="120"><template #default="{ row }"><el-tag :type="row.classification === 'format_only' ? 'info' : 'warning'">{{ row.classification === 'format_only' ? '仅格式差异' : '真实值冲突' }}</el-tag></template></el-table-column><el-table-column label="候选值" min-width="260"><template #default="{ row }">{{ row.candidateValues.join(' / ') }}</template></el-table-column><el-table-column prop="sourceRowCount" label="来源行" width="90" align="right" /></el-table><div class="flex justify-end mt-3"><el-pagination v-model:current-page="conflictPage" :page-size="pageSize" :total="conflictTotal" layout="total, prev, pager, next" @current-change="loadConflicts" /></div></el-tab-pane>
+      <el-tab-pane label="缺失 OEM NO 1" name="missing"><div class="text-xs text-[var(--color-text-muted)] mb-2">共 {{ missingTotal }} 条，需人工确认后才能回填。</div><el-table v-loading="loading" :data="missingRows" row-key="id" size="small"><el-table-column prop="sourceKind" label="来源" width="130" /><el-table-column prop="sourceRowNo" label="来源行" width="90" /><el-table-column prop="issueMessage" label="问题" min-width="250" /><el-table-column label="原始数据" min-width="360"><template #default="{ row }"><span class="text-xs">{{ payloadPreview(row.rawPayload) }}</span></template></el-table-column><el-table-column prop="createdAt" label="时间" width="180" /></el-table><div class="flex justify-end mt-3"><el-pagination v-model:current-page="missingPage" :page-size="pageSize" :total="missingTotal" layout="total, prev, pager, next" @current-change="loadMissing" /></div></el-tab-pane>
+    </el-tabs>
+  </main>
+</template>

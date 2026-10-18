@@ -1406,6 +1406,7 @@ export default {
     },
   nav: {
     oemCatalog: 'OEM Catalog',
+    oemQuality: 'Data Quality',
     productSearch: 'Product Search',
     oemLookup: 'OEM Lookup',
     productManage: 'Products',

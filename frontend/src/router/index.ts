@@ -142,6 +142,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/admin/AdminOemCatalogView.vue'),
     meta: { title: 'OEM 目录核验', requireAuth: true }
   },
+  {
+    path: '/admin/oem-quality',
+    name: 'AdminOemQuality',
+    component: () => import('@/views/admin/AdminOemQualityView.vue'),
+    meta: { title: 'OEM 数据质量', requireAuth: true }
+  },
   // ===== P2-1 告警系统: 历史与配置页 (admin 角色) =====
   {
     path: '/admin/alerts',

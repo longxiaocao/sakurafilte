@@ -88,6 +88,7 @@ const allNavItems = computed(() => {
     items.push(
       // OEM 目录核验入口 (OEM NO 1 → catalog 只读查询)
       { key: 'oem-catalog', labelKey: 'nav.oemCatalog', path: '/admin/oem-catalog', icon: 'Collection', priority: 8.5 },
+      { key: 'oem-quality', labelKey: 'nav.oemQuality', path: '/admin/oem-quality', icon: 'Warning', priority: 8.6 },
       { key: 'ops', labelKey: 'nav.opsCenter', path: '/admin/ops', icon: 'Setting', priority: 9 },
       // 🔧 fix(2026-09-14): 孤儿机型入口并入运维中心 tab, 删除独立顶栏项 (原 labelKey 'nav.orphans' 无 i18n 定义,
       //   界面直接显示键名; 与运维中心「孤立机型」tab 同组件重复)
