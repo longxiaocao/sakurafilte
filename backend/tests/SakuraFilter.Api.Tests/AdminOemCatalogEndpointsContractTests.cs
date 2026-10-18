@@ -15,6 +15,25 @@ public class AdminOemCatalogEndpointsContractTests
         endpoint.Should().Contain("RequireAuthorization(\"Admin\")");
         endpoint.Should().Contain("MapGet(\"/summary\"");
         endpoint.Should().Contain("MapGet(\"/products\"");
+        endpoint.Should().Contain("MapGet(\"/product-management\"");
+        endpoint.Should().Contain("MapGet(\"/product-management/typeahead\"");
+        endpoint.Should().Contain("jsonb_array_elements_text(p.product_name_candidates)");
+        endpoint.Should().Contain("FROM catalog.oem_cross_references");
+        endpoint.Should().Contain("catalog.oem_cross_references");
+        endpoint.Should().Contain("catalog.spec_number(p.spec_payload");
+        endpoint.Should().Contain("mr1 = (string?)null");
+        var managementRoute = endpoint.Substring(endpoint.IndexOf("MapGet(\"/product-management\"", StringComparison.Ordinal));
+        managementRoute = managementRoute[..managementRoute.IndexOf("MapGet(\"/quality/conflicts\"", StringComparison.Ordinal)];
+        managementRoute.Should().NotContain("catalog.oem_mr1_mappings");
+        managementRoute.Should().NotContain("FROM products");
+        managementRoute.Should().Contain("string? productName1");
+        managementRoute.Should().Contain("@product_name IS NULL OR p.product_name_candidates::text ILIKE '%' || @product_name || '%'");
+        foreach (var field in new[] { "d1", "d2", "d3", "d4", "h1", "h2", "h3", "h4" })
+        {
+            managementRoute.Should().Contain($"catalog.spec_number(p.spec_payload, '{field}') >= @{field}_min - @tolerance");
+            managementRoute.Should().Contain($"catalog.spec_number(p.spec_payload, '{field}') <= @{field}_max + @tolerance");
+        }
+        managementRoute.Should().Contain("Math.Clamp(pageSize == 0 ? 50 : pageSize, 1, 200)");
         endpoint.Should().Contain("MapGet(\"/products/{**oemNo1}\"");
         endpoint.Should().Contain("MapGet(\"/products/xrefs/{**oemNo1}\"");
         endpoint.Should().Contain("MapGet(\"/products/applications/{**oemNo1}\"");

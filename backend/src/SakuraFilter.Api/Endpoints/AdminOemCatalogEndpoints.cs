@@ -112,6 +112,169 @@ public static class AdminOemCatalogEndpoints
             return Results.Ok(new { page = normalizedPage, pageSize = normalizedPageSize, total, items });
         }).WithName("AdminOemCatalogProducts").WithOpenApi();
 
+        group.MapGet("/product-management/typeahead", async (
+            string? field,
+            string? q,
+            NpgsqlDataSource dataSource,
+            CancellationToken ct) =>
+        {
+            var query = string.IsNullOrWhiteSpace(q) ? null : q.Trim();
+            if (query is null || query.Length < 2)
+                return Results.Ok(new { items = Array.Empty<string>() });
+
+            var sql = field?.Trim() switch
+            {
+                "productName1" => """
+                    SELECT DISTINCT candidate
+                    FROM catalog.oem_products p
+                    CROSS JOIN LATERAL jsonb_array_elements_text(p.product_name_candidates) AS candidate
+                    WHERE candidate ILIKE '%' || @query || '%'
+                    ORDER BY candidate
+                    LIMIT 20;
+                    """,
+                "oemBrand" => """
+                    SELECT DISTINCT oem_brand
+                    FROM catalog.oem_cross_references
+                    WHERE oem_brand IS NOT NULL AND oem_brand ILIKE '%' || @query || '%'
+                    ORDER BY oem_brand
+                    LIMIT 20;
+                    """,
+                "oemNo3" => """
+                    SELECT DISTINCT oem_no_3
+                    FROM catalog.oem_cross_references
+                    WHERE oem_no_3 IS NOT NULL AND oem_no_3 ILIKE '%' || @query || '%'
+                    ORDER BY oem_no_3
+                    LIMIT 20;
+                    """,
+                _ => null
+            };
+            if (sql is null) return Results.BadRequest(new { code = "INVALID_TYPEAHEAD_FIELD" });
+
+            await using var command = dataSource.CreateCommand(sql);
+            AddSearchParameter(command, query);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var items = new List<string>();
+            while (await reader.ReadAsync(ct)) items.Add(reader.GetString(0));
+            return Results.Ok(new { items });
+        }).WithName("AdminOemCatalogProductManagementTypeahead").WithOpenApi();
+
+        group.MapGet("/product-management", async (
+            string? q,
+            string? productName1,
+            string? oemBrand,
+            string? oemNo3,
+            string? type,
+            int? sizeTolerance,
+            decimal? d1Min, decimal? d1Max,
+            decimal? d2Min, decimal? d2Max,
+            decimal? d3Min, decimal? d3Max,
+            decimal? d4Min, decimal? d4Max,
+            decimal? h1Min, decimal? h1Max,
+            decimal? h2Min, decimal? h2Max,
+            decimal? h3Min, decimal? h3Max,
+            decimal? h4Min, decimal? h4Max,
+            int page, int pageSize,
+            NpgsqlDataSource dataSource,
+            CancellationToken ct) =>
+        {
+            var normalizedPage = Math.Clamp(page, 1, 100_000);
+            var normalizedPageSize = Math.Clamp(pageSize == 0 ? 50 : pageSize, 1, 200);
+            var offset = (normalizedPage - 1) * normalizedPageSize;
+            var query = string.IsNullOrWhiteSpace(q) ? null : q.Trim();
+            var productName = string.IsNullOrWhiteSpace(productName1) ? null : productName1.Trim();
+            var brand = string.IsNullOrWhiteSpace(oemBrand) ? null : oemBrand.Trim();
+            var no3 = string.IsNullOrWhiteSpace(oemNo3) ? null : oemNo3.Trim();
+            var category = string.IsNullOrWhiteSpace(type) ? null : type.Trim().ToLowerInvariant();
+            var tolerance = sizeTolerance is 1 or 5 or 10 ? sizeTolerance.Value : 5;
+            const string whereSql = """
+                WHERE (@query IS NULL OR p.oem_no_1_display ILIKE '%' || @query || '%'
+                    OR p.oem_no_1_normalized ILIKE '%' || @query || '%'
+                    OR p.product_name_candidates::text ILIKE '%' || @query || '%'
+                    OR EXISTS (SELECT 1 FROM catalog.oem_cross_references qx
+                        WHERE qx.oem_product_id = p.id AND qx.oem_no_3 ILIKE '%' || @query || '%'))
+                  AND (@brand IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_cross_references bx
+                      WHERE bx.oem_product_id = p.id AND bx.oem_brand ILIKE '%' || @brand || '%'))
+                  AND (@product_name IS NULL OR p.product_name_candidates::text ILIKE '%' || @product_name || '%')
+                  AND (@no3 IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_cross_references nx
+                      WHERE nx.oem_product_id = p.id AND nx.oem_no_3 ILIKE '%' || @no3 || '%'))
+                  AND (@category IS NULL OR p.product_category = @category)
+                  AND (@d1_min IS NULL OR catalog.spec_number(p.spec_payload, 'd1') >= @d1_min - @tolerance)
+                  AND (@d1_max IS NULL OR catalog.spec_number(p.spec_payload, 'd1') <= @d1_max + @tolerance)
+                  AND (@d2_min IS NULL OR catalog.spec_number(p.spec_payload, 'd2') >= @d2_min - @tolerance)
+                  AND (@d2_max IS NULL OR catalog.spec_number(p.spec_payload, 'd2') <= @d2_max + @tolerance)
+                  AND (@d3_min IS NULL OR catalog.spec_number(p.spec_payload, 'd3') >= @d3_min - @tolerance)
+                  AND (@d3_max IS NULL OR catalog.spec_number(p.spec_payload, 'd3') <= @d3_max + @tolerance)
+                  AND (@d4_min IS NULL OR catalog.spec_number(p.spec_payload, 'd4') >= @d4_min - @tolerance)
+                  AND (@d4_max IS NULL OR catalog.spec_number(p.spec_payload, 'd4') <= @d4_max + @tolerance)
+                  AND (@h1_min IS NULL OR catalog.spec_number(p.spec_payload, 'h1') >= @h1_min - @tolerance)
+                  AND (@h1_max IS NULL OR catalog.spec_number(p.spec_payload, 'h1') <= @h1_max + @tolerance)
+                  AND (@h2_min IS NULL OR catalog.spec_number(p.spec_payload, 'h2') >= @h2_min - @tolerance)
+                  AND (@h2_max IS NULL OR catalog.spec_number(p.spec_payload, 'h2') <= @h2_max + @tolerance)
+                  AND (@h3_min IS NULL OR catalog.spec_number(p.spec_payload, 'h3') >= @h3_min - @tolerance)
+                  AND (@h3_max IS NULL OR catalog.spec_number(p.spec_payload, 'h3') <= @h3_max + @tolerance)
+                  AND (@h4_min IS NULL OR catalog.spec_number(p.spec_payload, 'h4') >= @h4_min - @tolerance)
+                  AND (@h4_max IS NULL OR catalog.spec_number(p.spec_payload, 'h4') <= @h4_max + @tolerance)
+                """;
+            var fromSql = $"""
+                FROM catalog.oem_products p
+                {whereSql}
+                """;
+            var countSql = "SELECT COUNT(*) " + fromSql;
+            await using var countCommand = dataSource.CreateCommand(countSql);
+            AddManagementFilters(countCommand, query, productName, brand, no3, category, tolerance, d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,
+                h1Min, h1Max, h2Min, h2Max, h3Min, h3Max, h4Min, h4Max);
+            var total = (long)(await countCommand.ExecuteScalarAsync(ct) ?? 0L);
+
+            var itemsSql = $"""
+                SELECT p.id, p.oem_no_1_display,
+                       (SELECT string_agg(DISTINCT x.oem_brand, ', ' ORDER BY x.oem_brand)
+                        FROM catalog.oem_cross_references x WHERE x.oem_product_id = p.id AND x.oem_brand IS NOT NULL),
+                       (SELECT string_agg(DISTINCT x.oem_no_3, ', ' ORDER BY x.oem_no_3)
+                        FROM catalog.oem_cross_references x WHERE x.oem_product_id = p.id AND x.oem_no_3 IS NOT NULL),
+                       p.product_name_candidates->>0 AS product_name_1,
+                       p.product_category,
+                       catalog.spec_number(p.spec_payload, 'd1'), catalog.spec_number(p.spec_payload, 'd2'),
+                       catalog.spec_number(p.spec_payload, 'd3'), catalog.spec_number(p.spec_payload, 'd4'),
+                       catalog.spec_number(p.spec_payload, 'h1'), catalog.spec_number(p.spec_payload, 'h2'),
+                       catalog.spec_number(p.spec_payload, 'h3'), catalog.spec_number(p.spec_payload, 'h4'),
+                       p.spec_payload->>'d7_thread', p.spec_payload->>'d8_thread',
+                       p.spec_payload->>'media', p.spec_payload->>'media_model',
+                       p.updated_at
+                {fromSql}
+                ORDER BY p.oem_no_1_normalized
+                LIMIT @limit OFFSET @offset;
+                """;
+            await using var command = dataSource.CreateCommand(itemsSql);
+            AddManagementFilters(command, query, productName, brand, no3, category, tolerance, d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,
+                h1Min, h1Max, h2Min, h2Max, h3Min, h3Max, h4Min, h4Max);
+            command.Parameters.AddWithValue("limit", normalizedPageSize);
+            command.Parameters.AddWithValue("offset", offset);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var items = new List<object>();
+            while (await reader.ReadAsync(ct))
+            {
+                items.Add(new
+                {
+                    id = reader.GetInt64(0), oemNoDisplay = reader.GetString(1),
+                    oemBrand = reader.IsDBNull(2) ? null : reader.GetString(2),
+                    oemNo3 = reader.IsDBNull(3) ? null : reader.GetString(3),
+                    productName1 = reader.IsDBNull(4) ? null : reader.GetString(4),
+                    type = reader.IsDBNull(5) ? null : reader.GetString(5),
+                    // 本批 staging 三张原始表均无 OEM 2 字段，不从旧 products 测试数据反填。
+                    mr1 = (string?)null, oem2 = (string?)null,
+                    d1Mm = ReadDecimal(reader, 6), d2Mm = ReadDecimal(reader, 7), d3Mm = ReadDecimal(reader, 8), d4Mm = ReadDecimal(reader, 9),
+                    h1Mm = ReadDecimal(reader, 10), h2Mm = ReadDecimal(reader, 11), h3Mm = ReadDecimal(reader, 12), h4Mm = ReadDecimal(reader, 13),
+                    d7Thread = reader.IsDBNull(14) ? null : reader.GetString(14),
+                    d8Thread = reader.IsDBNull(15) ? null : reader.GetString(15),
+                    media = reader.IsDBNull(16) ? null : reader.GetString(16),
+                    mediaModel = reader.IsDBNull(17) ? null : reader.GetString(17),
+                    updatedAt = reader.GetDateTime(18), isCatalog = true
+                });
+            }
+
+            return Results.Ok(new { page = normalizedPage, pageSize = normalizedPageSize, total, items });
+        }).WithName("AdminOemCatalogProductManagement").WithOpenApi();
+
         group.MapGet("/quality/conflicts", async (
             long? batchId,
             string? classification,
@@ -351,6 +514,30 @@ public static class AdminOemCatalogEndpoints
 
     private static void AddTextParameter(NpgsqlCommand command, string name, string? value) =>
         command.Parameters.AddWithValue(name, NpgsqlDbType.Text, (object?)value ?? DBNull.Value);
+
+    private static decimal? ReadDecimal(NpgsqlDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal) ? null : reader.GetDecimal(ordinal);
+
+    private static void AddManagementFilters(
+        NpgsqlCommand command, string? query, string? productName, string? brand, string? no3, string? category, int tolerance,
+        decimal? d1Min, decimal? d1Max, decimal? d2Min, decimal? d2Max,
+        decimal? d3Min, decimal? d3Max, decimal? d4Min, decimal? d4Max,
+        decimal? h1Min, decimal? h1Max, decimal? h2Min, decimal? h2Max,
+        decimal? h3Min, decimal? h3Max, decimal? h4Min, decimal? h4Max)
+    {
+        AddTextParameter(command, "query", query);
+        AddTextParameter(command, "product_name", productName);
+        AddTextParameter(command, "brand", brand);
+        AddTextParameter(command, "no3", no3);
+        AddTextParameter(command, "category", category);
+        command.Parameters.AddWithValue("tolerance", tolerance);
+        decimal?[] values = [d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,
+            h1Min, h1Max, h2Min, h2Max, h3Min, h3Max, h4Min, h4Max];
+        string[] names = ["d1_min", "d1_max", "d2_min", "d2_max", "d3_min", "d3_max", "d4_min", "d4_max",
+            "h1_min", "h1_max", "h2_min", "h2_max", "h3_min", "h3_max", "h4_min", "h4_max"];
+        for (var i = 0; i < names.Length; i++)
+            command.Parameters.AddWithValue(names[i], NpgsqlDbType.Numeric, (object?)values[i] ?? DBNull.Value);
+    }
 
     private static void AddNullableBigint(NpgsqlCommand command, string name, long? value) =>
         command.Parameters.AddWithValue(name, NpgsqlDbType.Bigint, (object?)value ?? DBNull.Value);

@@ -138,6 +138,49 @@ export interface OemCatalogProductPage {
   items: OemCatalogProduct[]
 }
 
+export interface OemCatalogManagementRequest {
+  q?: string
+  productName1?: string
+  oemBrand?: string
+  oemNo3?: string
+  type?: string
+  sizeTolerance?: number
+  d1Min?: number; d1Max?: number
+  d2Min?: number; d2Max?: number
+  d3Min?: number; d3Max?: number
+  d4Min?: number; d4Max?: number
+  h1Min?: number; h1Max?: number
+  h2Min?: number; h2Max?: number
+  h3Min?: number; h3Max?: number
+  h4Min?: number; h4Max?: number
+  page: number
+  pageSize: number
+}
+
+export interface OemCatalogManagementItem {
+  id: number
+  oemNoDisplay: string
+  oemBrand: string | null
+  oemNo3: string | null
+  productName1: string | null
+  type: string | null
+  mr1: null
+  oem2: null
+  d1Mm: number | null; d2Mm: number | null; d3Mm: number | null; d4Mm: number | null
+  h1Mm: number | null; h2Mm: number | null; h3Mm: number | null; h4Mm: number | null
+  d7Thread: string | null
+  d8Thread: string | null
+  media: string | null
+  mediaModel: string | null
+  updatedAt: string
+  isCatalog: true
+}
+
+export interface OemCatalogManagementPage extends PageResp<OemCatalogManagementItem> {
+  page: number
+  pageSize: number
+}
+
 export interface OemCatalogCrossReference {
   productName1: string | null
   oemBrand: string | null
@@ -261,6 +304,7 @@ export interface SearchHit {
 // ===== 产品 =====
 export interface ProductListItem {
   id: number
+  isCatalog?: boolean
   oemNoDisplay: string
   oemBrand?: string
   oemNo3?: string

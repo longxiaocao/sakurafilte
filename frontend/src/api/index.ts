@@ -37,7 +37,9 @@ import type {
   OemCatalogProductPage,
   OemCatalogProductDetail,
   OemCatalogCrossReferencePage,
-  OemCatalogApplicationPage
+  OemCatalogApplicationPage,
+  OemCatalogManagementRequest,
+  OemCatalogManagementPage
 } from './types'
 
 // ===== JWT 鉴权 API (commit aff3ac3 后端 JWT 体系) =====
@@ -1143,6 +1145,12 @@ export const oemCatalogApi = {
   },
   list(params: { q?: string; page: number; pageSize: number }): Promise<OemCatalogProductPage> {
     return http.get('/admin/oem-catalog/products', { params }).then((r) => r.data)
+  },
+  productManagement(params: OemCatalogManagementRequest, signal?: AbortSignal): Promise<OemCatalogManagementPage> {
+    return http.get('/admin/oem-catalog/product-management', { params, signal }).then((r) => r.data)
+  },
+  productManagementTypeahead(field: 'productName1' | 'oemBrand' | 'oemNo3', q: string): Promise<{ items: string[] }> {
+    return http.get('/admin/oem-catalog/product-management/typeahead', { params: { field, q } }).then((r) => r.data)
   },
   detail(oemNo1: string): Promise<OemCatalogProductDetail> {
     return http.get(`/admin/oem-catalog/products/${encodeURIComponent(oemNo1)}`).then((r) => r.data)

@@ -6,19 +6,12 @@
 //   - 批量对比
 import { ref, reactive, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminProductApi, publicSearchApi, dictApi } from '@/api'
+import { ElMessage } from 'element-plus'
+import { adminProductApi, oemCatalogApi } from '@/api'
 import type { AdminSearchRequest, ProductListItem, ProductHistoryItem } from '@/api/types'
-import type {
-  MediaTypeaheadItem,
-  ProductName1TypeaheadItem,
-  ProductName2TypeaheadItem
-} from '@/api'
 
 const { t } = useI18n()
 
-const router = useRouter()
 
 const loading = ref(false)
 // V24-F101 (P2-2, 规则 8): 加 loadError, 列表加载失败时显示重试 UI
@@ -50,6 +43,7 @@ const filter = reactive<AdminSearchRequest>({
 // 抽屉筛选 (高级)
 const drawerOpen = ref(false)
 const advFilter = reactive<AdminSearchRequest>({})
+const catalogOemNo3 = ref('')
 
 // 历史抽屉
 const historyOpen = ref(false)
@@ -105,31 +99,46 @@ watch(historyFilter, () => saveHistoryFilter(), { deep: true })
 const selected = ref<ProductListItem[]>([])
 
 // P2.7: 产品状态变更 (停售/恢复) 统一 loading, 防止重复点击
-const productMutating = ref(false)
 
 // P2-8.1: 列表请求取消控制器
 //   快速翻页/筛选切换时取消上一次未完成请求, 避免并发竞争导致旧结果覆盖新结果
 let loadAbort: AbortController | null = null
+let requestSequence = 0
 
 async function load() {
   // P2-8.1: 取消上一次未完成的列表请求
   loadAbort?.abort()
+  const requestId = ++requestSequence
   const myAbort = new AbortController()
   loadAbort = myAbort
   loading.value = true
   // V24-F101 (P2-2, 规则 8): 清除上次的 loadError (重试场景)
   loadError.value = null
   try {
-    const req = { ...filter, page: page.value, pageSize: pageSize.value }
-    const data = await adminProductApi.search(req, { signal: myAbort.signal })
-    items.value = data.items
-    // 🔧 fix(审查): total 兜底 — 后端 countMode=none 时返回 -1 (当前 UI 无入口但存在自然降级路径), el-pagination 负 total 异常
+    const req = {
+      q: filter.oem2 || undefined,
+      productName1: filter.productName1 || undefined,
+      oemBrand: filter.oemBrand,
+      oemNo3: filter.oem3Batch,
+      type: filter.type,
+      sizeTolerance: filter.sizeTolerance,
+      ...Object.fromEntries(['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4'].flatMap((key) => [
+        [`${key}Min`, filter[`${key}Min` as keyof AdminSearchRequest]],
+        [`${key}Max`, filter[`${key}Max` as keyof AdminSearchRequest]]
+      ])),
+      page: page.value,
+      pageSize: pageSize.value
+    }
+    const data = await oemCatalogApi.productManagement(req, myAbort.signal)
+    if (requestId !== requestSequence) return
+    items.value = data.items as unknown as ProductListItem[]
     total.value = Math.max(0, data.total ?? 0)
-    hasMore.value = !!data.hasMore
-    countModeUsed.value = data.countModeUsed || 'exact'
+    hasMore.value = page.value * pageSize.value < total.value
+    countModeUsed.value = 'exact'
   } catch (e: any) {
     // P2-8.1: 请求被取消时静默返回 (用户主动翻页/筛选切换/卸载组件触发)
     if (e?.code === 'ERR_CANCELED' || e?.name === 'CanceledError') return
+    if (requestId !== requestSequence) return
     // V24-F101 (P2-2, 规则 8): 显式记录 loadError, 让表格上方显示重试 UI
     loadError.value = e?.response?.data?.message || e?.message || '产品列表加载失败'
   } finally {
@@ -143,97 +152,51 @@ function quickSearch() {
   load()
 }
 
+async function fetchCatalogSuggestions(field: 'productName1' | 'oemBrand' | 'oemNo3', query: string, callback: (items: { value: string }[]) => void) {
+  const value = query.trim()
+  if (value.length < 2) {
+    callback([])
+    return
+  }
+  try {
+    const result = await oemCatalogApi.productManagementTypeahead(field, value)
+    callback(result.items.map((item) => ({ value: item })))
+  } catch {
+    callback([])
+  }
+}
+
+const suggestProductName1 = (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions('productName1', query, callback)
+const suggestOemBrand = (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions('oemBrand', query, callback)
+const suggestOemNo3 = (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions('oemNo3', query, callback)
+
 function openAdv() {
   Object.assign(advFilter, filter)
+  advFilter.oemBrand = filter.oemBrand
+  catalogOemNo3.value = filter.oem3Batch || ''
   drawerOpen.value = true
 }
 
 function applyAdv() {
-  Object.assign(filter, advFilter)
+  filter.oemBrand = advFilter.oemBrand
+  filter.oem3Batch = catalogOemNo3.value
+  filter.type = advFilter.type
+  filter.productName1 = advFilter.productName1
+  filter.sizeTolerance = advFilter.sizeTolerance
+  for (const key of ['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4']) {
+    filter[`${key}Min` as keyof AdminSearchRequest] = advFilter[`${key}Min` as keyof AdminSearchRequest] as never
+    filter[`${key}Max` as keyof AdminSearchRequest] = advFilter[`${key}Max` as keyof AdminSearchRequest] as never
+  }
   page.value = 1
   // 应用筛选后保留面板展开，便于连续调整条件并观察结果。
   load()
 }
 
-const ADV_TYPEAHEAD_FIELDS: Record<string, string> = {
-  oem2: 'oem-no2', oem3: 'oem-no3', oemBrand: 'oem-brand',
-  machineBrand: 'machine-brand', machineModel: 'machine-model',
-  modelName: 'model-name', engineBrand: 'engine-brand', engineType: 'engine-type'
-}
-async function fetchAdvSuggestions(field: string, query: string, cb: (items: { value: string }[]) => void) {
-  const q = query.trim()
-  if (q.length < 2) { cb([]); return }
-  try {
-    const typeaheadField = ADV_TYPEAHEAD_FIELDS[field]
-    if (typeaheadField) {
-      const resp = await publicSearchApi.typeahead(typeaheadField, q, 20)
-      cb((resp.items || []).map((value) => ({ value })))
-      return
-    }
-    type LookupItem = ProductName1TypeaheadItem | ProductName2TypeaheadItem | MediaTypeaheadItem
-    const adminLookup: Record<string, () => Promise<{ items: LookupItem[] }>> = {
-      productName1: () => dictApi.productName1s.typeahead(q, 20),
-      productName2: () => dictApi.productName2s.typeahead(q, 20),
-      mediaName: () => dictApi.medias.typeahead(q, 20),
-      mediaModel: () => dictApi.medias.typeahead(q, 20)
-    }
-    const lookup = adminLookup[field]
-    if (!lookup) { cb([]); return }
-    const resp = await lookup()
-    const valueOf = (item: LookupItem): string => {
-      if (field === 'productName1') return (item as ProductName1TypeaheadItem).productName1
-      if (field === 'productName2') return (item as ProductName2TypeaheadItem).productName2
-      if (field === 'mediaModel') return (item as MediaTypeaheadItem).mediaModel ?? ''
-      return (item as MediaTypeaheadItem).mediaName
-    }
-    cb(resp.items.map((item) => ({ value: valueOf(item) })).filter((item) => item.value))
-  } catch { cb([]) }
-}
-const advSuggest = (field: string) => (query: string, cb: (items: { value: string }[]) => void) =>
-  fetchAdvSuggestions(field, query, cb)
-
 function newProduct() {
-  router.push('/admin/products/new')
+  ElMessage.info('当前产品管理读取正式 OEM 目录；新建产品流程需以 OEM NO 1 为锚点接入后开放。')
 }
 
-function editProduct(row: ProductListItem) {
-  router.push(`/admin/products/${row.id}/edit`)
-}
-
-async function discontinue(row: ProductListItem) {
-  try {
-    await ElMessageBox.confirm(`确定停售产品 "${row.oemNoDisplay}" 吗?`, t('common.action.confirm'), { type: 'warning' })
-  } catch {
-    return
-  }
-  if (productMutating.value) return
-  productMutating.value = true
-  try {
-    await adminProductApi.discontinue(row.id, 'admin')
-    ElMessage.success(t('admin.productsview.success.discontinued_v2'))
-    load()
-  } catch (e: any) {
-    // V24-F101 (P2-2, 规则 8): 显式 ElMessage.error 兜底, 防止拦截器异常时操作无反馈
-    ElMessage.error(e?.response?.data?.message || e?.message || '停售失败')
-  } finally {
-    productMutating.value = false
-  }
-}
-
-async function restore(row: ProductListItem) {
-  if (productMutating.value) return
-  productMutating.value = true
-  try {
-    await adminProductApi.restore(row.id, 'admin')
-    ElMessage.success(t('common.action.restored'))
-    load()
-  } catch (e: any) {
-    // V24-F101 (P2-2, 规则 8): 显式 ElMessage.error 兜底
-    ElMessage.error(e?.response?.data?.message || e?.message || '恢复失败')
-  } finally {
-    productMutating.value = false
-  }
-}
+function editProduct(_row: ProductListItem) { ElMessage.info('正式 OEM 目录当前为只读；MR.1 及编辑流程待客户编码方案确定后接入。') }
 
 // 当前查看历史的产品 id (用于筛选条件变化时 reload)
 const currentHistoryProductId = ref<number | null>(null)
@@ -242,6 +205,7 @@ async function viewHistory(row: ProductListItem) {
   // Day 9.2: 用 historyFilter 调 API (支持 changeType/since/until/limit)
   //   打开抽屉前先 load, 避免空闪烁
   //   Day 9.4: 切换产品时重置 cursor, 不然下一页的 cursor 是上个产品的
+  if (row.isCatalog) return
   currentHistoryProductId.value = row.id
   historyNextCursor.value = null
   historyHasMore.value = false
@@ -288,18 +252,8 @@ async function loadMoreHistory() {
   await loadHistory(currentHistoryProductId.value, true)
 }
 
-async function batchCompare() {
-  if (selected.value.length < 2) {
-    ElMessage.warning(t('admin.productsview.warning.please_select_pcs_product'))
-    return
-  }
-  if (selected.value.length > 6) {
-    ElMessage.warning(t('admin.productsview.warning.at_most_compare_pcs'))
-    return
-  }
-  // P3.5 (Task 12): 跳转到 /admin/compare?ids=1,2,3,4,5,6
-  const ids = selected.value.slice(0, 6).map((p) => p.id).join(',')
-  router.push(`/admin/compare?ids=${ids}`)
+function batchCompareUnavailable() {
+  ElMessage.info('OEM 目录记录暂不支持旧产品表的批量对比。')
 }
 
 function parseChangedFields(raw?: string): { key: string; oldVal: any; newVal: any }[] {
@@ -361,8 +315,8 @@ onBeforeUnmount(() => {
     <!-- 顶部工具条 -->
     <!-- P1-4 修复: 工具条移动端折叠 - 次要控件 (countMode 标签, t('common.field.all')列 switch) 在 sm 以下隐藏 -->
     <div class="flex items-center gap-2 mb-3 flex-wrap">
-      <el-input v-model="filter.oem2" placeholder="OEM 2" clearable size="small" style="width: 160px" :aria-label="t('admin.productsview.aria.oem_search')" data-testid="admin-search-oem2" @keyup.enter="quickSearch" />
-      <el-input v-model="filter.mr1" placeholder="MR.1" clearable size="small" style="width: 120px" :aria-label="t('admin.productsview.aria.mr_search')" @keyup.enter="quickSearch" />
+      <el-input v-model="filter.oem2" placeholder="OEM NO 1 / OEM NO 3" clearable size="small" style="width: 180px" :aria-label="t('admin.productsview.aria.oem_search')" data-testid="admin-search-oem2" @keyup.enter="quickSearch" />
+      <el-input model-value="" placeholder="MR.1（待客户定义）" disabled size="small" style="width: 150px" :aria-label="t('admin.productsview.aria.mr_search')" />
       <el-input v-model="filter.productName1" :placeholder="t('common.field.product_name')" clearable size="small" style="width: 160px" :aria-label="t('admin.productsview.aria.product_name_search')" @keyup.enter="quickSearch" />
       <el-select v-model="filter.type" :placeholder="t('common.action.type')" clearable size="small" style="width: 100px" :aria-label="t('admin.productsview.aria.filter_by_type')">
         <el-option label="air" value="air" />
@@ -372,14 +326,13 @@ onBeforeUnmount(() => {
         <el-option label="cabin" value="cabin" />
         <el-option label="others" value="others" />
       </el-select>
-      <el-input v-model="filter.oem3Batch" :placeholder="t('admin.productsview.placeholder.oem_batch_count')" clearable size="small" class="hidden sm:inline-block" style="width: 220px" :aria-label="t('admin.productsview.aria.oem_batch_search')" @keyup.enter="quickSearch" />
       <el-button type="primary" size="small" @click="quickSearch">{{ t('common.search') }}</el-button>
       <el-button size="small" @click="openAdv" class="hidden sm:inline-flex">{{ t('admin.productsview.title.filter') }}</el-button>
       <span class="text-xs text-muted hidden sm:inline">count: {{ countModeUsed }}</span>
       <div class="flex-1" />
       <!-- E2E UI.1 修复: 列设置开关 — 默认隐藏次要列, 点击显示全部 24 列 -->
       <el-switch v-model="showAllColumns" size="small" :active-text="t('admin.productsview.string.all_columns')" :inactive-text="t('admin.productsview.string.columns')" inline-prompt class="hidden sm:inline-flex" />
-      <el-button size="small" @click="batchCompare" :disabled="selected.length < 2">{{ t('dict.pageTitles.products.batch_compare') }} ({{ selected.length }})</el-button>
+      <el-button size="small" @click="batchCompareUnavailable">{{ t('dict.pageTitles.products.batch_compare') }}</el-button>
       <el-button type="primary" size="small" @click="newProduct">{{ t('dict.pageTitles.products.new_product') }}</el-button>
     </div>
 
@@ -390,15 +343,15 @@ onBeforeUnmount(() => {
       <div class="space-y-2">
         <div class="text-sm font-medium">文本字段</div>
         <div class="grid grid-cols-2 gap-1">
-          <el-autocomplete v-model="advFilter.productName1" :fetch-suggestions="advSuggest('productName1')" :placeholder="t('common.action.product_name_1')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.productName2" :fetch-suggestions="advSuggest('productName2')" :placeholder="t('common.action.product_name_2')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.mr1" :fetch-suggestions="advSuggest('mr1')" placeholder="MR.1" size="small" clearable />
-          <el-autocomplete v-model="advFilter.oem2" :fetch-suggestions="advSuggest('oem2')" placeholder="OEM 2" size="small" clearable />
-          <el-autocomplete v-model="advFilter.oemBrand" :fetch-suggestions="advSuggest('oemBrand')" :placeholder="t('common.field.oem_brand')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.mediaName" :fetch-suggestions="advSuggest('mediaName')" placeholder="Media" size="small" clearable />
-          <el-autocomplete v-model="advFilter.mediaModel" :fetch-suggestions="advSuggest('mediaModel')" placeholder="MediaModel" size="small" clearable />
-          <el-autocomplete v-model="advFilter.sealingMaterial" :fetch-suggestions="advSuggest('sealingMaterial')" :placeholder="t('common.action.seal_material')" size="small" clearable />
-          <el-input v-model="advFilter.efficiency1" :placeholder="t('admin.productsview.placeholder.efficiency')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.productName1" :fetch-suggestions="suggestProductName1" :placeholder="t('common.action.product_name_1')" size="small" clearable />
+          <el-input model-value="" :placeholder="t('common.action.product_name_2') + '（Catalog 暂不支持）'" size="small" disabled />
+          <el-input model-value="" placeholder="MR.1（待客户定义）" size="small" disabled />
+          <el-autocomplete v-model="catalogOemNo3" :fetch-suggestions="suggestOemNo3" placeholder="OEM NO 3" size="small" clearable />
+          <el-autocomplete v-model="advFilter.oemBrand" :fetch-suggestions="suggestOemBrand" :placeholder="t('common.field.oem_brand')" size="small" clearable />
+          <el-input model-value="" placeholder="Media（Catalog 暂不支持筛选）" size="small" disabled />
+          <el-input model-value="" placeholder="MediaModel（Catalog 暂不支持筛选）" size="small" disabled />
+          <el-input model-value="" :placeholder="t('common.action.seal_material') + '（Catalog 暂不支持）'" size="small" disabled />
+          <el-input model-value="" :placeholder="t('admin.productsview.placeholder.efficiency') + '（Catalog 暂不支持）'" size="small" disabled />
         </div>
 
         <div class="text-sm font-medium">尺寸范围 (mm)</div>
@@ -409,16 +362,16 @@ onBeforeUnmount(() => {
           <el-input-number v-model="advFilter.d2Max" placeholder="D2 Max" size="small" :min="0" />
           <el-input-number v-model="advFilter.d3Min" placeholder="D3 Min" size="small" :min="0" />
           <el-input-number v-model="advFilter.d3Max" placeholder="D3 Max" size="small" :min="0" />
-          <el-input-number v-model="advFilter.d4Min" placeholder="D4 Min" size="small" :min="0" />
-          <el-input-number v-model="advFilter.d4Max" placeholder="D4 Max" size="small" :min="0" />
+          <el-input-number model-value="" placeholder="D4 Min（当前无数据）" size="small" disabled />
+          <el-input-number model-value="" placeholder="D4 Max（当前无数据）" size="small" disabled />
           <el-input-number v-model="advFilter.h1Min" placeholder="H1 Min" size="small" :min="0" />
           <el-input-number v-model="advFilter.h1Max" placeholder="H1 Max" size="small" :min="0" />
           <el-input-number v-model="advFilter.h2Min" placeholder="H2 Min" size="small" :min="0" />
           <el-input-number v-model="advFilter.h2Max" placeholder="H2 Max" size="small" :min="0" />
           <el-input-number v-model="advFilter.h3Min" placeholder="H3 Min" size="small" :min="0" />
           <el-input-number v-model="advFilter.h3Max" placeholder="H3 Max" size="small" :min="0" />
-          <el-input-number v-model="advFilter.h4Min" placeholder="H4 Min" size="small" :min="0" />
-          <el-input-number v-model="advFilter.h4Max" placeholder="H4 Max" size="small" :min="0" />
+          <el-input-number model-value="" placeholder="H4 Min（当前无数据）" size="small" disabled />
+          <el-input-number model-value="" placeholder="H4 Max（当前无数据）" size="small" disabled />
         </div>
         <div class="flex items-center gap-1">
           <span class="text-xs text-muted">容差 (mm):</span>
@@ -429,12 +382,12 @@ onBeforeUnmount(() => {
           </el-radio-group>
         </div>
 
-        <div class="text-sm font-medium">车型适配</div>
+        <div class="text-sm font-medium">车型适配（Catalog 列表筛选暂未接入）</div>
         <div class="grid grid-cols-2 gap-1">
-          <el-autocomplete v-model="advFilter.machineBrand" :fetch-suggestions="advSuggest('machineBrand')" :placeholder="t('common.action.brand')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.machineModel" :fetch-suggestions="advSuggest('machineModel')" :placeholder="t('common.action.model')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.modelName" :fetch-suggestions="advSuggest('modelName')" :placeholder="t('common.action.name')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.engineBrand" :fetch-suggestions="advSuggest('engineBrand')" :placeholder="t('common.field.engine_brand')" size="small" clearable />
+          <el-input model-value="" :placeholder="t('common.action.brand')" size="small" disabled />
+          <el-input model-value="" :placeholder="t('common.action.model')" size="small" disabled />
+          <el-input model-value="" :placeholder="t('common.action.name')" size="small" disabled />
+          <el-input model-value="" :placeholder="t('common.field.engine_brand')" size="small" disabled />
         </div>
 
         <div class="flex justify-end gap-1 pt-2">
@@ -481,7 +434,11 @@ onBeforeUnmount(() => {
           <template #default="{ row }">{{ row.mr1 || '—' }}</template>
         </el-table-column>
         <el-table-column prop="oemNo3" label="OEM NO 3" width="120" show-overflow-tooltip />
-        <el-table-column prop="oem2" label="OEM 2" width="120" show-overflow-tooltip />
+        <el-table-column prop="oem2" label="OEM 2" width="120" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span :title="row.oem2 ? '' : '本次三份导入文件均未提供 OEM 2'">{{ row.oem2 || '—' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="type" :label="t('common.action.type')" width="60" />
         <el-table-column prop="d1Mm" label="D1" width="50" align="right" />
         <el-table-column prop="d2Mm" label="D2" width="50" align="right" />
@@ -502,10 +459,9 @@ onBeforeUnmount(() => {
         </el-table-column>
         <el-table-column :label="t('admin.productsview.label.action')" width="200" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" text @click="editProduct(row)">{{ t('common.edit') }}</el-button>
-            <el-button v-if="!row.isDiscontinued" size="small" text type="warning" @click="discontinue(row)">{{ t('admin.productsview.label.discontinued') }}</el-button>
-            <el-button v-else size="small" text type="success" @click="restore(row)">恢复</el-button>
-            <el-button size="small" text @click="viewHistory(row)">{{ t('dict.pageTitles.products.history') }}</el-button>
+            <el-button v-if="!row.isCatalog" size="small" text @click="editProduct(row)">{{ t('common.edit') }}</el-button>
+            <el-button v-if="!row.isCatalog" size="small" text @click="viewHistory(row)">{{ t('dict.pageTitles.products.history') }}</el-button>
+            <span v-else class="text-xs text-muted">OEM 目录只读</span>
             <!-- Day 9.2: history 打开后自动 reload, 避免先开再选筛选项空跑 -->
 
           </template>
