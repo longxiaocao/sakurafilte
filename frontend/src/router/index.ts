@@ -111,7 +111,8 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/admin/products',
     name: 'AdminProducts',
-    component: () => import('@/views/admin/AdminProductsView.vue'),
+    // 当前正式数据以 OEM Catalog 为准；MR.1 编码尚未由客户定义，产品管理暂为只读核验。
+    component: () => import('@/views/admin/AdminOemCatalogView.vue'),
     meta: { title: '后台产品管理', requireAuth: true }
   },
   {

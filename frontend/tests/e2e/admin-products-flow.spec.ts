@@ -39,30 +39,35 @@ async function injectAdminToken(page: import('@playwright/test').Page) {
 test.describe('P1-E2E-3 管理员产品管理流程 (用户视角)', () => {
   test('1. 后台产品列表加载 + 分页控件存在', async ({ page }) => {
     await injectAdminToken(page)
+    await page.route('**/api/admin/oem-catalog/**', async (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path.endsWith('/summary')) {
+        await route.fulfill({ json: { lastPublishedBatchId: 1, oemProductCount: 1, productWithSpecCount: 1, crossReferenceCount: 1, machineApplicationCount: 1, activeMr1MappingCount: 0 } })
+      } else {
+        await route.fulfill({ json: { page: 1, pageSize: 50, total: 1, items: [{ oemNo1: 'SH 56212', oemNo1Display: 'SH 56212', productNameCandidates: ['Hydraulic Filter'], specConflictFieldCount: 0, sourceBatchId: 1, updatedAt: '2026-09-28T00:00:00Z', crossReferenceCount: 1, machineApplicationCount: 1, activeMr1: null }] } })
+      }
+    })
     await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 15000 })
-    // 等待页面加载
-    await page.waitForSelector('h1, .el-input, .admin-products', { timeout: 10000 })
-    // 验证搜索/筛选区域存在
-    await page.waitForSelector('.el-input', { timeout: 10000 })
+    await expect(page.getByTestId('oem-catalog-page')).toBeVisible()
+    await expect(page.getByText('SH 56212')).toBeVisible()
+    await expect(page.getByText('MR.1 当前为空')).toBeVisible()
     // 截图存档
     await page.screenshot({ path: 'test-results/e2e-admin-products-list.png' })
   })
 
   test('2. 产品筛选表单交互', async ({ page }) => {
     await injectAdminToken(page)
+    await page.route('**/api/admin/oem-catalog/**', async (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path.endsWith('/summary')) await route.fulfill({ json: { lastPublishedBatchId: 1, oemProductCount: 1, productWithSpecCount: 1, crossReferenceCount: 1, machineApplicationCount: 1, activeMr1MappingCount: 0 } })
+      else await route.fulfill({ json: { page: 1, pageSize: 50, total: 1, items: [] } })
+    })
     await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 15000 })
-    // 等待主内容区加载完成 (h1 标题出现, 比 .el-input 更稳定作为就绪信号)
-    await page.waitForSelector('h1', { timeout: 10000 })
-    // 等待搜索框可见 (显式等待, 避免仅 DOM 存在但被 loading 遮挡时误判)
-    const searchInput = page.getByTestId('admin-search-oem2')
+    const searchInput = page.getByTestId('oem-catalog-search')
     await searchInput.waitFor({ state: 'visible', timeout: 8000 })
-    // 输入关键词并触发筛选 (Enter 触发 quickSearch)
-    await searchInput.fill('Bosch')
+    await searchInput.fill('SH 56212')
     await searchInput.press('Enter')
-    await page.waitForTimeout(500)
-    // 验证输入成功
-    const inputValue = await searchInput.inputValue()
-    expect(inputValue).toBe('Bosch')
+    await expect(searchInput).toHaveValue('SH 56212')
     // 截图
     await page.screenshot({ path: 'test-results/e2e-admin-products-filter.png' })
   })
