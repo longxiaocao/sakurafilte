@@ -112,6 +112,119 @@ public static class AdminOemCatalogEndpoints
             return Results.Ok(new { page = normalizedPage, pageSize = normalizedPageSize, total, items });
         }).WithName("AdminOemCatalogProducts").WithOpenApi();
 
+        group.MapGet("/quality/conflicts", async (
+            long? batchId,
+            string? classification,
+            int page,
+            int pageSize,
+            NpgsqlDataSource dataSource,
+            CancellationToken ct) =>
+        {
+            var (normalizedPage, normalizedPageSize, offset) = NormalizePage(page, pageSize);
+            var normalizedClassification = string.IsNullOrWhiteSpace(classification) ? null : classification.Trim().ToLowerInvariant();
+            if (normalizedClassification is not null && normalizedClassification is not ("format_only" or "value_conflict"))
+                return Results.BadRequest(new { code = "QUALITY_CLASSIFICATION_INVALID", detail = "classification 必须为 format_only 或 value_conflict" });
+
+            const string countSql = """
+                SELECT COUNT(*)
+                FROM staging.product_spec_conflict_summary c
+                WHERE (@batch_id IS NULL OR c.batch_id = @batch_id)
+                  AND (@classification IS NULL OR c.conflict_classification = @classification);
+                """;
+            await using var countCommand = dataSource.CreateCommand(countSql);
+            AddNullableBigint(countCommand, "batch_id", batchId);
+            AddTextParameter(countCommand, "classification", normalizedClassification);
+            var total = (long)(await countCommand.ExecuteScalarAsync(ct) ?? 0L);
+
+            const string itemsSql = """
+                SELECT id, batch_id, oem_no_1_normalized, field_name, candidate_values,
+                       source_row_count, conflict_classification
+                FROM staging.product_spec_conflict_summary
+                WHERE (@batch_id IS NULL OR batch_id = @batch_id)
+                  AND (@classification IS NULL OR conflict_classification = @classification)
+                ORDER BY batch_id DESC, oem_no_1_normalized, field_name
+                LIMIT @limit OFFSET @offset;
+                """;
+            await using var command = dataSource.CreateCommand(itemsSql);
+            AddNullableBigint(command, "batch_id", batchId);
+            AddTextParameter(command, "classification", normalizedClassification);
+            command.Parameters.AddWithValue("limit", normalizedPageSize);
+            command.Parameters.AddWithValue("offset", offset);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var items = new List<object>();
+            while (await reader.ReadAsync(ct))
+            {
+                items.Add(new
+                {
+                    id = reader.GetInt64(0),
+                    batchId = reader.GetInt64(1),
+                    oemNo1 = reader.GetString(2),
+                    fieldName = reader.GetString(3),
+                    candidateValues = ReadJson(reader, 4),
+                    sourceRowCount = reader.GetInt64(5),
+                    classification = reader.GetString(6)
+                });
+            }
+
+            return Results.Ok(new { page = normalizedPage, pageSize = normalizedPageSize, total, items });
+        }).WithName("AdminOemCatalogQualityConflicts").WithOpenApi();
+
+        group.MapGet("/quality/missing-oem", async (
+            long? batchId,
+            string? sourceKind,
+            int page,
+            int pageSize,
+            NpgsqlDataSource dataSource,
+            CancellationToken ct) =>
+        {
+            var (normalizedPage, normalizedPageSize, offset) = NormalizePage(page, pageSize);
+            var normalizedSourceKind = string.IsNullOrWhiteSpace(sourceKind) ? null : sourceKind.Trim().ToLowerInvariant();
+            const string countSql = """
+                SELECT COUNT(*)
+                FROM staging.validation_issues i
+                WHERE i.issue_code = 'OEM_NO_1_EMPTY'
+                  AND (@batch_id IS NULL OR i.batch_id = @batch_id)
+                  AND (@source_kind IS NULL OR i.source_kind = @source_kind);
+                """;
+            await using var countCommand = dataSource.CreateCommand(countSql);
+            AddNullableBigint(countCommand, "batch_id", batchId);
+            AddTextParameter(countCommand, "source_kind", normalizedSourceKind);
+            var total = (long)(await countCommand.ExecuteScalarAsync(ct) ?? 0L);
+
+            const string itemsSql = """
+                SELECT id, batch_id, source_kind, source_row_no, issue_code, issue_message, raw_payload, created_at
+                FROM staging.validation_issues
+                WHERE issue_code = 'OEM_NO_1_EMPTY'
+                  AND (@batch_id IS NULL OR batch_id = @batch_id)
+                  AND (@source_kind IS NULL OR source_kind = @source_kind)
+                ORDER BY batch_id DESC, source_kind, source_row_no NULLS LAST, id
+                LIMIT @limit OFFSET @offset;
+                """;
+            await using var command = dataSource.CreateCommand(itemsSql);
+            AddNullableBigint(command, "batch_id", batchId);
+            AddTextParameter(command, "source_kind", normalizedSourceKind);
+            command.Parameters.AddWithValue("limit", normalizedPageSize);
+            command.Parameters.AddWithValue("offset", offset);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var items = new List<object>();
+            while (await reader.ReadAsync(ct))
+            {
+                items.Add(new
+                {
+                    id = reader.GetInt64(0),
+                    batchId = reader.GetInt64(1),
+                    sourceKind = reader.GetString(2),
+                    sourceRowNo = reader.IsDBNull(3) ? (int?)null : reader.GetInt32(3),
+                    issueCode = reader.GetString(4),
+                    issueMessage = reader.GetString(5),
+                    rawPayload = reader.IsDBNull(6) ? (JsonElement?)null : ReadJson(reader, 6),
+                    createdAt = reader.GetDateTime(7)
+                });
+            }
+
+            return Results.Ok(new { page = normalizedPage, pageSize = normalizedPageSize, total, items });
+        }).WithName("AdminOemCatalogQualityMissingOem").WithOpenApi();
+
         group.MapGet("/products/{**oemNo1}", async (
             string oemNo1,
             NpgsqlDataSource dataSource,
@@ -235,6 +348,12 @@ public static class AdminOemCatalogEndpoints
 
     private static void AddSearchParameter(NpgsqlCommand command, string? query) =>
         command.Parameters.AddWithValue("query", NpgsqlDbType.Text, (object?)query ?? DBNull.Value);
+
+    private static void AddTextParameter(NpgsqlCommand command, string name, string? value) =>
+        command.Parameters.AddWithValue(name, NpgsqlDbType.Text, (object?)value ?? DBNull.Value);
+
+    private static void AddNullableBigint(NpgsqlCommand command, string name, long? value) =>
+        command.Parameters.AddWithValue(name, NpgsqlDbType.Bigint, (object?)value ?? DBNull.Value);
 
     private static (int Page, int PageSize, int Offset) NormalizePage(int page, int pageSize)
     {

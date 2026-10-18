@@ -19,6 +19,12 @@ public class OemCleanSchemaContractTests
         migration.Should().Contain("CREATE TABLE IF NOT EXISTS staging.oem_numbers_clean");
         migration.Should().Contain("CREATE TABLE IF NOT EXISTS staging.applications_clean");
         migration.Should().Contain("CREATE OR REPLACE FUNCTION staging.refresh_oem_clean");
+
+        var qualityMigration = File.ReadAllText(FindRepoFile("backend", "migrations", "043_oem_quality_views.sql"));
+        qualityMigration.Should().Contain("staging.product_spec_conflict_summary");
+        qualityMigration.Should().Contain("conflict_classification");
+        qualityMigration.Should().Contain("format_only");
+        qualityMigration.Should().Contain("value_conflict");
     }
 
     private static string FindRepoFile(params string[] parts)

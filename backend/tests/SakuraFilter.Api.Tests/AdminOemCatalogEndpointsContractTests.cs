@@ -18,6 +18,10 @@ public class AdminOemCatalogEndpointsContractTests
         endpoint.Should().Contain("MapGet(\"/products/{**oemNo1}\"");
         endpoint.Should().Contain("MapGet(\"/products/xrefs/{**oemNo1}\"");
         endpoint.Should().Contain("MapGet(\"/products/applications/{**oemNo1}\"");
+        endpoint.Should().Contain("MapGet(\"/quality/conflicts\"");
+        endpoint.Should().Contain("MapGet(\"/quality/missing-oem\"");
+        endpoint.Should().Contain("staging.product_spec_conflict_summary");
+        endpoint.Should().Contain("staging.validation_issues");
         endpoint.Should().Contain("Uri.UnescapeDataString(oemNo1)");
         endpoint.Should().Contain("catalog.oem_products");
         endpoint.Should().Contain("WITH filtered AS");
