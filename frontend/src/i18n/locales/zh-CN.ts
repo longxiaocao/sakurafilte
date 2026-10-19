@@ -1288,6 +1288,7 @@ export default {
     add: '新增',
     search: '搜索',
     reset: '重置',
+    view: '查看',
     back: '返回',
     loading: '加载中...',
     retry: '重试',

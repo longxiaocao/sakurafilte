@@ -25,6 +25,14 @@ describe('产品管理路由契约', () => {
     expect(view).toContain("row.oem2 || '—'")
     expect(view).toContain('OEM NO 1')
     expect(view).toContain("{{ row.mr1 || '—' }}")
+    expect(view).not.toContain('<el-table-column prop="id"')
+    expect(view).not.toContain('OEM 目录只读')
+    expect(view).toContain("t('common.view')")
+    expect(view).toContain('viewCatalogProduct(row)')
+    for (const field of ['d7Thread', 'd8Thread', 'media', 'mediaModel']) {
+      expect(view, `${field} should be visible by default`).toContain(`prop="${field}"`)
+      expect(view, `${field} must not depend on the all-columns toggle`).not.toContain(`v-if="showAllColumns" prop="${field}"`)
+    }
     const columnOrder = [
       'label="OEM Brand"', 'label="OEM NO 1"', 'label="MR.1"', 'label="OEM NO 3"', 'label="OEM 2"',
       ':label="t(\'common.action.type\')"', 'label="H1"', 'label="H2"', 'label="H3"', 'label="H4"',

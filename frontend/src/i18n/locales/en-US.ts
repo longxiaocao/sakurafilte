@@ -1281,6 +1281,7 @@ export default {
     add: 'Add',
     search: 'Search',
     reset: 'Reset',
+    view: 'View',
     back: 'Back',
     loading: 'Loading...',
     retry: 'Retry',

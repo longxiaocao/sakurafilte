@@ -5,12 +5,15 @@
 //   - 行操作: 编辑 / 软删 / 恢复 / 查看历史
 //   - 批量对比
 import { ref, reactive, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { adminProductApi, oemCatalogApi } from '@/api'
 import type { AdminSearchRequest, ProductListItem, ProductHistoryItem } from '@/api/types'
+import { buildProductUrl } from '@/utils/build-product-url'
 
 const { t } = useI18n()
+const router = useRouter()
 
 
 const loading = ref(false)
@@ -23,10 +26,7 @@ const pageSize = ref(50)
 const hasMore = ref(false)
 const countModeUsed = ref('exact')
 
-// E2E UI.1 修复: 列设置 — 默认隐藏次要列, 降低信息密度 (24 列 → 13 列)
-//   WHY: 24 列超出运维一眼扫读上限 (≤8 列为佳), 次要列 (D3/D4/H3/H4/D7/D8/Media 等) 默认隐藏
-//   核心列 (13): selection/ID/OEM/OEM2/t('common.action.type')/D1/D2/H1/H2/发布/停售/更新/操作
-//   次要列 (11): MR1/D3/D4/H3/H4/D7/D8/Media/MediaModel/箱件/kg
+// 列设置：尺寸、介质和 OEM 关联字段是产品管理的核心信息，始终显示；仅把低频包装字段收进“全部列”。
 const showAllColumns = ref(false)
 
 // 筛选条件 (精简版, 完整 17 字段版在抽屉)
@@ -207,6 +207,11 @@ function newProduct() {
 }
 
 function editProduct(_row: ProductListItem) { ElMessage.info('正式 OEM 目录当前为只读；MR.1 及编辑流程待客户编码方案确定后接入。') }
+
+function viewCatalogProduct(row: ProductListItem) {
+  const url = buildProductUrl({ oemNoDisplay: row.oemNoDisplay })
+  void router.push(url)
+}
 
 // 当前查看历史的产品 id (用于筛选条件变化时 reload)
 const currentHistoryProductId = ref<number | null>(null)
@@ -440,7 +445,6 @@ onBeforeUnmount(() => {
         max-height="calc(100vh - 240px)"
       >
         <el-table-column type="selection" width="36" />
-        <el-table-column prop="id" label="ID" width="60" />
         <el-table-column prop="oemBrand" label="OEM Brand" width="110" show-overflow-tooltip />
         <el-table-column prop="oemNoDisplay" label="OEM NO 1" width="160" fixed />
         <el-table-column prop="mr1" label="MR.1" width="100" show-overflow-tooltip>
@@ -461,10 +465,10 @@ onBeforeUnmount(() => {
         <el-table-column prop="d2Mm" label="D2" width="50" align="right" />
         <el-table-column prop="d3Mm" label="D3" width="50" align="right" />
         <el-table-column prop="d4Mm" label="D4" width="50" align="right" />
-        <el-table-column v-if="showAllColumns" prop="d7Thread" label="D7" width="70" />
-        <el-table-column v-if="showAllColumns" prop="d8Thread" label="D8" width="70" />
-        <el-table-column v-if="showAllColumns" prop="media" label="Media" width="100" show-overflow-tooltip />
-        <el-table-column v-if="showAllColumns" prop="mediaModel" label="MediaModel" width="100" show-overflow-tooltip />
+        <el-table-column prop="d7Thread" label="D7" width="70" />
+        <el-table-column prop="d8Thread" label="D8" width="70" />
+        <el-table-column prop="media" label="Media" width="100" show-overflow-tooltip />
+        <el-table-column prop="mediaModel" label="MediaModel" width="100" show-overflow-tooltip />
         <el-table-column v-if="showAllColumns" prop="qtyPerCarton" :label="t('common.action.carton_per_pcs')" width="60" align="right" />
         <el-table-column v-if="showAllColumns" prop="weightKgs" label="kg" width="60" align="right" />
         <el-table-column :label="t('admin.productsview.label.update')" width="120">
@@ -472,9 +476,9 @@ onBeforeUnmount(() => {
         </el-table-column>
         <el-table-column :label="t('admin.productsview.label.action')" width="200" fixed="right">
           <template #default="{ row }">
+            <el-button v-if="row.isCatalog" size="small" text @click="viewCatalogProduct(row)">{{ t('common.view') }}</el-button>
             <el-button v-if="!row.isCatalog" size="small" text @click="editProduct(row)">{{ t('common.edit') }}</el-button>
             <el-button v-if="!row.isCatalog" size="small" text @click="viewHistory(row)">{{ t('dict.pageTitles.products.history') }}</el-button>
-            <span v-else class="text-xs text-muted">OEM 目录只读</span>
             <!-- Day 9.2: history 打开后自动 reload, 避免先开再选筛选项空跑 -->
 
           </template>
