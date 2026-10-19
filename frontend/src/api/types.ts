@@ -134,6 +134,12 @@ export interface OemCatalogProductDetail extends OemCatalogProduct {
   overrideUpdatedAt: string | null
 }
 
+export interface OemCatalogOverrideRequest {
+  values: Record<string, string | null>
+  rowVersion?: string | null
+  changeReason?: string | null
+}
+
 export interface OemCatalogProductPage {
   page: number
   pageSize: number

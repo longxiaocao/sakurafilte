@@ -45,6 +45,17 @@ const drawerOpen = ref(false)
 const advFilter = reactive<AdminSearchRequest>({})
 const catalogOemNo3 = ref('')
 
+const catalogEditOpen = ref(false)
+const catalogEditLoading = ref(false)
+const catalogEditSaving = ref(false)
+const catalogEditOemNo1 = ref('')
+const catalogEditRowVersion = ref<string | null>(null)
+const catalogEditReason = ref('')
+const catalogEditForm = reactive<Record<string, string>>({
+  productName1: '', type: '', d1: '', d2: '', d3: '', d4: '', h1: '', h2: '', h3: '', h4: '',
+  d7: '', d8: '', media: '', mediaModel: '', sealingMaterial: '', efficiency1: '', efficiency2: '', remark: ''
+})
+
 // 历史抽屉
 const historyOpen = ref(false)
 const historyItems = ref<ProductHistoryItem[]>([])
@@ -206,7 +217,66 @@ function newProduct() {
   ElMessage.info('当前产品管理读取正式 OEM 目录；新建产品流程需以 OEM NO 1 为锚点接入后开放。')
 }
 
-function editProduct(_row: ProductListItem) { ElMessage.info('正式 OEM 目录当前为只读；MR.1 及编辑流程待客户编码方案确定后接入。') }
+function resetCatalogEditForm() {
+  for (const key of Object.keys(catalogEditForm)) catalogEditForm[key] = ''
+  catalogEditReason.value = ''
+  catalogEditRowVersion.value = null
+}
+
+async function editProduct(row: ProductListItem) {
+  if (!row.isCatalog || !row.oemNoDisplay) return
+  catalogEditOpen.value = true
+  catalogEditLoading.value = true
+  resetCatalogEditForm()
+  try {
+    const detail = await oemCatalogApi.detail(row.oemNoDisplay)
+    catalogEditOemNo1.value = detail.oemNo1Display
+    catalogEditRowVersion.value = detail.overrideRowVersion
+    const spec = detail.specPayload ?? {}
+    const override = detail.overrideValues ?? {}
+    const read = (key: string, specKey = key) => {
+      const value = override[key] ?? spec[specKey]
+      return value === null || value === undefined ? '' : String(value)
+    }
+    catalogEditForm.productName1 = read('productName1', '') || String((detail.productNameCandidates as string[] | undefined)?.[0] ?? '')
+    catalogEditForm.type = read('type', '')
+    for (const key of ['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4', 'd7', 'd8', 'media']) catalogEditForm[key] = read(key)
+    catalogEditForm.mediaModel = read('mediaModel', 'media_model')
+    catalogEditForm.sealingMaterial = read('sealingMaterial', 'seal_material')
+    catalogEditForm.efficiency1 = read('efficiency1', 'efficiency_1')
+    catalogEditForm.efficiency2 = read('efficiency2', 'efficiency_2')
+    catalogEditForm.remark = read('remark')
+  } catch (error: any) {
+    catalogEditOpen.value = false
+    ElMessage.error(error?.response?.data?.detail || error?.message || '加载目录编辑数据失败')
+  } finally {
+    catalogEditLoading.value = false
+  }
+}
+
+async function saveCatalogEdit() {
+  if (!catalogEditOemNo1.value) return
+  catalogEditSaving.value = true
+  try {
+    const values = Object.fromEntries(Object.entries(catalogEditForm).map(([key, value]) => [key, value.trim() || null]))
+    await oemCatalogApi.updateOverride(catalogEditOemNo1.value, {
+      values,
+      rowVersion: catalogEditRowVersion.value,
+      changeReason: catalogEditReason.value.trim() || null
+    })
+    catalogEditOpen.value = false
+    ElMessage.success('目录覆盖值已保存')
+    await load()
+  } catch (error: any) {
+    if (error?.response?.status === 409 || error?.response?.data?.code === 'CATALOG_OVERRIDE_CONFLICT') {
+      ElMessage.error('目录已被其他用户修改，请关闭后重新打开再保存')
+    } else {
+      ElMessage.error(error?.response?.data?.detail || error?.message || '目录覆盖值保存失败')
+    }
+  } finally {
+    catalogEditSaving.value = false
+  }
+}
 
 function viewCatalogProduct(row: ProductListItem) {
   const url = buildProductUrl({ oemNoDisplay: row.oemNoDisplay })
@@ -477,6 +547,7 @@ onBeforeUnmount(() => {
         <el-table-column :label="t('admin.productsview.label.action')" width="200" fixed="right">
           <template #default="{ row }">
             <el-button v-if="row.isCatalog" size="small" text @click="viewCatalogProduct(row)">{{ t('common.view') }}</el-button>
+            <el-button v-if="row.isCatalog" size="small" text @click="editProduct(row)">{{ t('common.edit') }}</el-button>
             <el-button v-if="!row.isCatalog" size="small" text @click="editProduct(row)">{{ t('common.edit') }}</el-button>
             <el-button v-if="!row.isCatalog" size="small" text @click="viewHistory(row)">{{ t('dict.pageTitles.products.history') }}</el-button>
             <!-- Day 9.2: history 打开后自动 reload, 避免先开再选筛选项空跑 -->
@@ -501,6 +572,37 @@ onBeforeUnmount(() => {
         @size-change="onSizeChange"
       />
     </div>
+
+    <el-drawer v-model="catalogEditOpen" class="catalog-edit-drawer" data-testid="catalog-edit-drawer" title="编辑 OEM 目录覆盖值" size="min(720px, 96vw)" direction="rtl">
+      <el-skeleton v-if="catalogEditLoading" :rows="10" animated />
+      <template v-else>
+        <el-alert type="info" :closable="false" class="mb-3" title="OEM NO 1 是唯一锚点，只读；MR.1 尚未定义，保持为空且不可编辑。" />
+        <el-descriptions :column="1" border size="small" class="mb-4">
+          <el-descriptions-item label="OEM NO 1"><span class="font-mono">{{ catalogEditOemNo1 }}</span></el-descriptions-item>
+          <el-descriptions-item label="MR.1">MR.1 当前为空且不可编辑</el-descriptions-item>
+        </el-descriptions>
+        <el-form label-position="top" size="small">
+          <el-form-item label="产品名 1"><el-input v-model="catalogEditForm.productName1" /></el-form-item>
+          <el-form-item label="Type"><el-input v-model="catalogEditForm.type" /></el-form-item>
+          <div class="grid grid-cols-2 gap-2">
+            <el-form-item v-for="key in ['d1','d2','d3','d4','h1','h2','h3','h4','d7','d8']" :key="key" :label="key.toUpperCase()"><el-input v-model="catalogEditForm[key]" /></el-form-item>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <el-form-item label="Media"><el-input v-model="catalogEditForm.media" /></el-form-item>
+            <el-form-item label="MediaModel"><el-input v-model="catalogEditForm.mediaModel" /></el-form-item>
+            <el-form-item label="Sealing Material"><el-input v-model="catalogEditForm.sealingMaterial" /></el-form-item>
+            <el-form-item label="Efficiency 1"><el-input v-model="catalogEditForm.efficiency1" /></el-form-item>
+            <el-form-item label="Efficiency 2"><el-input v-model="catalogEditForm.efficiency2" /></el-form-item>
+          </div>
+          <el-form-item label="备注"><el-input v-model="catalogEditForm.remark" type="textarea" :rows="2" /></el-form-item>
+          <el-form-item label="保存原因"><el-input v-model="catalogEditReason" placeholder="请说明本次人工覆盖原因" /></el-form-item>
+        </el-form>
+        <div class="flex justify-end gap-2 mt-4">
+          <el-button @click="catalogEditOpen = false">取消</el-button>
+          <el-button type="primary" :loading="catalogEditSaving" @click="saveCatalogEdit">保存覆盖值</el-button>
+        </div>
+      </template>
+    </el-drawer>
 
 
     <!-- 历史抽屉 (Day 9.1: 解析 changedFields JSON, 按字段展示) -->

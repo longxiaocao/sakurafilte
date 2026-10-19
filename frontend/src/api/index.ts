@@ -1164,6 +1164,9 @@ export const oemCatalogApi = {
   setMr1(oemNo1: string, data: { mr1: string | null; changeReason?: string | null }): Promise<void> {
     return http.put(`/admin/oem-catalog/products/mr1/${encodeURIComponent(oemNo1)}`, data).then(() => undefined)
   },
+  updateOverride(oemNo1: string, data: { values: Record<string, string | null>; rowVersion?: string | null; changeReason?: string | null }): Promise<{ oemNo1: string; rowVersion: string; values: Record<string, unknown> }> {
+    return http.put(`/admin/oem-catalog/products/override/${encodeURIComponent(oemNo1)}`, data).then((r) => r.data)
+  },
   conflicts(params: { batchId?: number; classification?: string; page: number; pageSize: number }) {
     return http.get('/admin/oem-catalog/quality/conflicts', { params }).then((r) => r.data)
   },
