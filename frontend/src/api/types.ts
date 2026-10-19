@@ -141,8 +141,20 @@ export interface OemCatalogProductPage {
 export interface OemCatalogManagementRequest {
   q?: string
   productName1?: string
+  productName2?: string
   oemBrand?: string
   oemNo3?: string
+  machineBrand?: string
+  machineModel?: string
+  modelName?: string
+  engineBrand?: string
+  engineType?: string
+  media?: string
+  mediaModel?: string
+  sealingMaterial?: string
+  efficiency1?: string
+  d7Thread?: string
+  d8Thread?: string
   type?: string
   sizeTolerance?: number
   d1Min?: number; d1Max?: number

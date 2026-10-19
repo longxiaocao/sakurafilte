@@ -118,34 +118,62 @@ public static class AdminOemCatalogEndpoints
             NpgsqlDataSource dataSource,
             CancellationToken ct) =>
         {
-            var query = string.IsNullOrWhiteSpace(q) ? null : q.Trim();
+            var query = NormalizeManagementSearch(q);
             if (query is null || query.Length < 2)
                 return Results.Ok(new { items = Array.Empty<string>() });
 
             var sql = field?.Trim() switch
             {
+                "oemNo1" => """
+                    SELECT DISTINCT oem_no_1_display
+                    FROM catalog.oem_products
+                    WHERE regexp_replace(lower(oem_no_1_display), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
+                    ORDER BY oem_no_1_display
+                    LIMIT 20;
+                    """,
                 "productName1" => """
                     SELECT DISTINCT candidate
                     FROM catalog.oem_products p
                     CROSS JOIN LATERAL jsonb_array_elements_text(p.product_name_candidates) AS candidate
-                    WHERE candidate ILIKE '%' || @query || '%'
+                    WHERE regexp_replace(lower(candidate), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
                     ORDER BY candidate
+                    LIMIT 20;
+                    """,
+                "productName2" => """
+                    SELECT DISTINCT product_name_2
+                    FROM catalog.oem_machine_applications
+                    WHERE product_name_2 IS NOT NULL
+                      AND regexp_replace(lower(product_name_2), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
+                    ORDER BY product_name_2
                     LIMIT 20;
                     """,
                 "oemBrand" => """
                     SELECT DISTINCT oem_brand
                     FROM catalog.oem_cross_references
-                    WHERE oem_brand IS NOT NULL AND oem_brand ILIKE '%' || @query || '%'
+                    WHERE oem_brand IS NOT NULL
+                      AND regexp_replace(lower(oem_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
                     ORDER BY oem_brand
                     LIMIT 20;
                     """,
                 "oemNo3" => """
                     SELECT DISTINCT oem_no_3
                     FROM catalog.oem_cross_references
-                    WHERE oem_no_3 IS NOT NULL AND oem_no_3 ILIKE '%' || @query || '%'
+                    WHERE oem_no_3 IS NOT NULL
+                      AND regexp_replace(lower(oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
                     ORDER BY oem_no_3
                     LIMIT 20;
                     """,
+                "machineBrand" => ManagementTypeaheadSql("machine_brand"),
+                "machineModel" => ManagementTypeaheadSql("machine_model"),
+                "modelName" => ManagementTypeaheadSql("model_name"),
+                "engineBrand" => ManagementTypeaheadSql("engine_brand"),
+                "engineType" => ManagementTypeaheadSql("engine_type"),
+                "media" => ManagementSpecTypeaheadSql("media"),
+                "mediaModel" => ManagementSpecTypeaheadSql("media_model"),
+                "sealingMaterial" => ManagementSpecTypeaheadSql("seal_material"),
+                "efficiency1" => ManagementSpecTypeaheadSql("efficiency_1"),
+                "d7Thread" => ManagementSpecTypeaheadSql("d7"),
+                "d8Thread" => ManagementSpecTypeaheadSql("d8"),
                 _ => null
             };
             if (sql is null) return Results.BadRequest(new { code = "INVALID_TYPEAHEAD_FIELD" });
@@ -161,8 +189,20 @@ public static class AdminOemCatalogEndpoints
         group.MapGet("/product-management", async (
             string? q,
             string? productName1,
+            string? productName2,
             string? oemBrand,
             string? oemNo3,
+            string? machineBrand,
+            string? machineModel,
+            string? modelName,
+            string? engineBrand,
+            string? engineType,
+            string? media,
+            string? mediaModel,
+            string? sealingMaterial,
+            string? efficiency1,
+            string? d7Thread,
+            string? d8Thread,
             string? type,
             int? sizeTolerance,
             decimal? d1Min, decimal? d1Max,
@@ -180,23 +220,50 @@ public static class AdminOemCatalogEndpoints
             var normalizedPage = Math.Clamp(page, 1, 100_000);
             var normalizedPageSize = Math.Clamp(pageSize == 0 ? 50 : pageSize, 1, 200);
             var offset = (normalizedPage - 1) * normalizedPageSize;
-            var query = string.IsNullOrWhiteSpace(q) ? null : q.Trim();
-            var productName = string.IsNullOrWhiteSpace(productName1) ? null : productName1.Trim();
-            var brand = string.IsNullOrWhiteSpace(oemBrand) ? null : oemBrand.Trim();
-            var no3 = string.IsNullOrWhiteSpace(oemNo3) ? null : oemNo3.Trim();
+            var query = NormalizeManagementSearch(q);
+            var productName = NormalizeManagementSearch(productName1);
+            var productName2Filter = NormalizeManagementSearch(productName2);
+            var brand = NormalizeManagementSearch(oemBrand);
+            var no3 = NormalizeManagementSearch(oemNo3);
+            var machineBrandFilter = NormalizeManagementSearch(machineBrand);
+            var machineModelFilter = NormalizeManagementSearch(machineModel);
+            var modelNameFilter = NormalizeManagementSearch(modelName);
+            var engineBrandFilter = NormalizeManagementSearch(engineBrand);
+            var engineTypeFilter = NormalizeManagementSearch(engineType);
+            var mediaFilter = NormalizeManagementSearch(media);
+            var mediaModelFilter = NormalizeManagementSearch(mediaModel);
+            var sealingMaterialFilter = NormalizeManagementSearch(sealingMaterial);
+            var efficiency1Filter = NormalizeManagementSearch(efficiency1);
+            var d7Filter = NormalizeManagementSearch(d7Thread);
+            var d8Filter = NormalizeManagementSearch(d8Thread);
             var category = string.IsNullOrWhiteSpace(type) ? null : type.Trim().ToLowerInvariant();
             var tolerance = sizeTolerance is 1 or 5 or 10 ? sizeTolerance.Value : 5;
             const string whereSql = """
-                WHERE (@query IS NULL OR p.oem_no_1_display ILIKE '%' || @query || '%'
-                    OR p.oem_no_1_normalized ILIKE '%' || @query || '%'
-                    OR p.product_name_candidates::text ILIKE '%' || @query || '%'
+                WHERE (@query IS NULL OR regexp_replace(lower(p.oem_no_1_display), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
+                    OR regexp_replace(lower(p.oem_no_1_normalized), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
+                    OR regexp_replace(lower(p.product_name_candidates::text), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
                     OR EXISTS (SELECT 1 FROM catalog.oem_cross_references qx
-                        WHERE qx.oem_product_id = p.id AND qx.oem_no_3 ILIKE '%' || @query || '%'))
+                        WHERE qx.oem_product_id = p.id AND regexp_replace(lower(qx.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'))
                   AND (@brand IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_cross_references bx
-                      WHERE bx.oem_product_id = p.id AND bx.oem_brand ILIKE '%' || @brand || '%'))
-                  AND (@product_name IS NULL OR p.product_name_candidates::text ILIKE '%' || @product_name || '%')
+                      WHERE bx.oem_product_id = p.id AND regexp_replace(lower(bx.oem_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @brand || '%'))
+                  AND (@product_name IS NULL OR regexp_replace(lower(p.product_name_candidates::text), '[^[:alnum:]]', '', 'g') LIKE '%' || @product_name || '%')
                   AND (@no3 IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_cross_references nx
-                      WHERE nx.oem_product_id = p.id AND nx.oem_no_3 ILIKE '%' || @no3 || '%'))
+                      WHERE nx.oem_product_id = p.id AND regexp_replace(lower(nx.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @no3 || '%'))
+                  AND (@product_name_2 IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a
+                      WHERE a.oem_product_id = p.id AND regexp_replace(lower(a.product_name_2), '[^[:alnum:]]', '', 'g') LIKE '%' || @product_name_2 || '%'))
+                  AND ((@machine_brand IS NULL AND @machine_model IS NULL AND @model_name IS NULL AND @engine_brand IS NULL AND @engine_type IS NULL)
+                    OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a
+                      WHERE a.oem_product_id = p.id AND (@machine_brand IS NULL OR regexp_replace(lower(a.machine_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @machine_brand || '%')
+                        AND (@machine_model IS NULL OR regexp_replace(lower(a.machine_model), '[^[:alnum:]]', '', 'g') LIKE '%' || @machine_model || '%')
+                        AND (@model_name IS NULL OR regexp_replace(lower(a.model_name), '[^[:alnum:]]', '', 'g') LIKE '%' || @model_name || '%')
+                        AND (@engine_brand IS NULL OR regexp_replace(lower(a.engine_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @engine_brand || '%')
+                        AND (@engine_type IS NULL OR regexp_replace(lower(a.engine_type), '[^[:alnum:]]', '', 'g') LIKE '%' || @engine_type || '%')))
+                  AND (@media IS NULL OR regexp_replace(lower(p.spec_payload->>'media'), '[^[:alnum:]]', '', 'g') LIKE '%' || @media || '%')
+                  AND (@media_model IS NULL OR regexp_replace(lower(p.spec_payload->>'media_model'), '[^[:alnum:]]', '', 'g') LIKE '%' || @media_model || '%')
+                  AND (@sealing_material IS NULL OR regexp_replace(lower(p.spec_payload->>'seal_material'), '[^[:alnum:]]', '', 'g') LIKE '%' || @sealing_material || '%')
+                  AND (@efficiency_1 IS NULL OR regexp_replace(lower(p.spec_payload->>'efficiency_1'), '[^[:alnum:]]', '', 'g') LIKE '%' || @efficiency_1 || '%')
+                  AND (@d7 IS NULL OR regexp_replace(lower(p.spec_payload->>'d7'), '[^[:alnum:]]', '', 'g') LIKE '%' || @d7 || '%')
+                  AND (@d8 IS NULL OR regexp_replace(lower(p.spec_payload->>'d8'), '[^[:alnum:]]', '', 'g') LIKE '%' || @d8 || '%')
                   AND (@category IS NULL OR p.product_category = @category)
                   AND (@d1_min IS NULL OR catalog.spec_number(p.spec_payload, 'd1') >= @d1_min - @tolerance)
                   AND (@d1_max IS NULL OR catalog.spec_number(p.spec_payload, 'd1') <= @d1_max + @tolerance)
@@ -221,7 +288,8 @@ public static class AdminOemCatalogEndpoints
                 """;
             var countSql = "SELECT COUNT(*) " + fromSql;
             await using var countCommand = dataSource.CreateCommand(countSql);
-            AddManagementFilters(countCommand, query, productName, brand, no3, category, tolerance, d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,
+            AddManagementFilters(countCommand, query, productName, productName2Filter, brand, no3, machineBrandFilter, machineModelFilter, modelNameFilter, engineBrandFilter, engineTypeFilter,
+                mediaFilter, mediaModelFilter, sealingMaterialFilter, efficiency1Filter, d7Filter, d8Filter, category, tolerance, d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,
                 h1Min, h1Max, h2Min, h2Max, h3Min, h3Max, h4Min, h4Max);
             var total = (long)(await countCommand.ExecuteScalarAsync(ct) ?? 0L);
 
@@ -237,7 +305,7 @@ public static class AdminOemCatalogEndpoints
                        catalog.spec_number(p.spec_payload, 'd3'), catalog.spec_number(p.spec_payload, 'd4'),
                        catalog.spec_number(p.spec_payload, 'h1'), catalog.spec_number(p.spec_payload, 'h2'),
                        catalog.spec_number(p.spec_payload, 'h3'), catalog.spec_number(p.spec_payload, 'h4'),
-                       p.spec_payload->>'d7_thread', p.spec_payload->>'d8_thread',
+                       p.spec_payload->>'d7', p.spec_payload->>'d8',
                        p.spec_payload->>'media', p.spec_payload->>'media_model',
                        p.updated_at
                 {fromSql}
@@ -245,7 +313,8 @@ public static class AdminOemCatalogEndpoints
                 LIMIT @limit OFFSET @offset;
                 """;
             await using var command = dataSource.CreateCommand(itemsSql);
-            AddManagementFilters(command, query, productName, brand, no3, category, tolerance, d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,
+            AddManagementFilters(command, query, productName, productName2Filter, brand, no3, machineBrandFilter, machineModelFilter, modelNameFilter, engineBrandFilter, engineTypeFilter,
+                mediaFilter, mediaModelFilter, sealingMaterialFilter, efficiency1Filter, d7Filter, d8Filter, category, tolerance, d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,
                 h1Min, h1Max, h2Min, h2Max, h3Min, h3Max, h4Min, h4Max);
             command.Parameters.AddWithValue("limit", normalizedPageSize);
             command.Parameters.AddWithValue("offset", offset);
@@ -518,8 +587,37 @@ public static class AdminOemCatalogEndpoints
     private static decimal? ReadDecimal(NpgsqlDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null : reader.GetDecimal(ordinal);
 
+    private static string ManagementTypeaheadSql(string column) => $"""
+        SELECT DISTINCT {column}
+        FROM catalog.oem_machine_applications
+        WHERE {column} IS NOT NULL
+          AND regexp_replace(lower({column}), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
+        ORDER BY {column}
+        LIMIT 20;
+        """;
+
+    private static string ManagementSpecTypeaheadSql(string key) => $"""
+        SELECT DISTINCT spec_value
+        FROM catalog.oem_products p
+        CROSS JOIN LATERAL (VALUES (p.spec_payload->>'{key}')) AS valueset(spec_value)
+        WHERE spec_value IS NOT NULL
+          AND regexp_replace(lower(spec_value), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
+        ORDER BY spec_value
+        LIMIT 20;
+        """;
+
+    private static string? NormalizeManagementSearch(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var normalized = new string(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        return normalized.Length == 0 ? null : normalized;
+    }
+
     private static void AddManagementFilters(
-        NpgsqlCommand command, string? query, string? productName, string? brand, string? no3, string? category, int tolerance,
+        NpgsqlCommand command, string? query, string? productName, string? productName2, string? brand, string? no3,
+        string? machineBrand, string? machineModel, string? modelName, string? engineBrand, string? engineType,
+        string? media, string? mediaModel, string? sealingMaterial, string? efficiency1, string? d7, string? d8,
+        string? category, int tolerance,
         decimal? d1Min, decimal? d1Max, decimal? d2Min, decimal? d2Max,
         decimal? d3Min, decimal? d3Max, decimal? d4Min, decimal? d4Max,
         decimal? h1Min, decimal? h1Max, decimal? h2Min, decimal? h2Max,
@@ -527,8 +625,20 @@ public static class AdminOemCatalogEndpoints
     {
         AddTextParameter(command, "query", query);
         AddTextParameter(command, "product_name", productName);
+        AddTextParameter(command, "product_name_2", productName2);
         AddTextParameter(command, "brand", brand);
         AddTextParameter(command, "no3", no3);
+        AddTextParameter(command, "machine_brand", machineBrand);
+        AddTextParameter(command, "machine_model", machineModel);
+        AddTextParameter(command, "model_name", modelName);
+        AddTextParameter(command, "engine_brand", engineBrand);
+        AddTextParameter(command, "engine_type", engineType);
+        AddTextParameter(command, "media", media);
+        AddTextParameter(command, "media_model", mediaModel);
+        AddTextParameter(command, "sealing_material", sealingMaterial);
+        AddTextParameter(command, "efficiency_1", efficiency1);
+        AddTextParameter(command, "d7", d7);
+        AddTextParameter(command, "d8", d8);
         AddTextParameter(command, "category", category);
         command.Parameters.AddWithValue("tolerance", tolerance);
         decimal?[] values = [d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,

@@ -17,7 +17,25 @@ describe('产品管理路由契约', () => {
     expect(view).toContain('MR.1')
     expect(view).not.toContain('adminProductApi.discontinue')
     expect(view).toContain('row.isCatalog')
-    expect(view).not.toContain('advSuggest(')
+    for (const field of [
+      'productName2', 'machineBrand', 'machineModel', 'modelName', 'engineBrand', 'engineType', 'mediaName', 'mediaModel', 'sealingMaterial', 'efficiency1', 'd7Thread', 'd8Thread',
+    ]) {
+      expect(view, `高级筛选应保留可输入的 ${field} 字段`).toContain(`v-model="advFilter.${field}"`)
+    }
     expect(view).toContain("row.oem2 || '—'")
+    expect(view).toContain('OEM NO 1')
+    expect(view).toContain("{{ row.mr1 || '—' }}")
+    const columnOrder = [
+      'label="OEM Brand"', 'label="OEM NO 1"', 'label="MR.1"', 'label="OEM NO 3"', 'label="OEM 2"',
+      ':label="t(\'common.action.type\')"', 'label="H1"', 'label="H2"', 'label="H3"', 'label="H4"',
+      'label="D1"', 'label="D2"', 'label="D3"', 'label="D4"', 'label="D7"', 'label="D8"',
+      'label="Media"', 'label="MediaModel"'
+    ]
+    let lastColumnIndex = -1
+    for (const column of columnOrder) {
+      const currentColumnIndex = view.indexOf(column)
+      expect(currentColumnIndex, `列表列顺序应包含 ${column}`).toBeGreaterThan(lastColumnIndex)
+      lastColumnIndex = currentColumnIndex
+    }
   })
 })

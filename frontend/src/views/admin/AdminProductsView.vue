@@ -118,8 +118,20 @@ async function load() {
     const req = {
       q: filter.oem2 || undefined,
       productName1: filter.productName1 || undefined,
+      productName2: filter.productName2,
       oemBrand: filter.oemBrand,
       oemNo3: filter.oem3Batch,
+      machineBrand: filter.machineBrand,
+      machineModel: filter.machineModel,
+      modelName: filter.modelName,
+      engineBrand: filter.engineBrand,
+      engineType: filter.engineType,
+      media: filter.mediaName,
+      mediaModel: filter.mediaModel,
+      sealingMaterial: filter.sealingMaterial,
+      efficiency1: filter.efficiency1,
+      d7Thread: filter.d7Thread,
+      d8Thread: filter.d8Thread,
       type: filter.type,
       sizeTolerance: filter.sizeTolerance,
       ...Object.fromEntries(['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4'].flatMap((key) => [
@@ -152,7 +164,9 @@ function quickSearch() {
   load()
 }
 
-async function fetchCatalogSuggestions(field: 'productName1' | 'oemBrand' | 'oemNo3', query: string, callback: (items: { value: string }[]) => void) {
+type CatalogTypeaheadField = Parameters<typeof oemCatalogApi.productManagementTypeahead>[0]
+
+async function fetchCatalogSuggestions(field: CatalogTypeaheadField, query: string, callback: (items: { value: string }[]) => void) {
   const value = query.trim()
   if (value.length < 2) {
     callback([])
@@ -167,8 +181,11 @@ async function fetchCatalogSuggestions(field: 'productName1' | 'oemBrand' | 'oem
 }
 
 const suggestProductName1 = (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions('productName1', query, callback)
+const suggestProductName2 = (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions('productName2', query, callback)
 const suggestOemBrand = (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions('oemBrand', query, callback)
 const suggestOemNo3 = (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions('oemNo3', query, callback)
+const suggestOemNo1 = (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions('oemNo1', query, callback)
+const catalogSuggest = (field: CatalogTypeaheadField) => (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions(field, query, callback)
 
 function openAdv() {
   Object.assign(advFilter, filter)
@@ -178,15 +195,8 @@ function openAdv() {
 }
 
 function applyAdv() {
-  filter.oemBrand = advFilter.oemBrand
+  Object.assign(filter, advFilter)
   filter.oem3Batch = catalogOemNo3.value
-  filter.type = advFilter.type
-  filter.productName1 = advFilter.productName1
-  filter.sizeTolerance = advFilter.sizeTolerance
-  for (const key of ['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4']) {
-    filter[`${key}Min` as keyof AdminSearchRequest] = advFilter[`${key}Min` as keyof AdminSearchRequest] as never
-    filter[`${key}Max` as keyof AdminSearchRequest] = advFilter[`${key}Max` as keyof AdminSearchRequest] as never
-  }
   page.value = 1
   // 应用筛选后保留面板展开，便于连续调整条件并观察结果。
   load()
@@ -315,7 +325,7 @@ onBeforeUnmount(() => {
     <!-- 顶部工具条 -->
     <!-- P1-4 修复: 工具条移动端折叠 - 次要控件 (countMode 标签, t('common.field.all')列 switch) 在 sm 以下隐藏 -->
     <div class="flex items-center gap-2 mb-3 flex-wrap">
-      <el-input v-model="filter.oem2" placeholder="OEM NO 1 / OEM NO 3" clearable size="small" style="width: 180px" :aria-label="t('admin.productsview.aria.oem_search')" data-testid="admin-search-oem2" @keyup.enter="quickSearch" />
+      <el-autocomplete v-model="filter.oem2" :fetch-suggestions="suggestOemNo1" placeholder="OEM NO 1 / OEM NO 3" clearable size="small" style="width: 180px" :aria-label="t('admin.productsview.aria.oem_search')" data-testid="admin-search-oem2" @keyup.enter="quickSearch" />
       <el-input model-value="" placeholder="MR.1（待客户定义）" disabled size="small" style="width: 150px" :aria-label="t('admin.productsview.aria.mr_search')" />
       <el-input v-model="filter.productName1" :placeholder="t('common.field.product_name')" clearable size="small" style="width: 160px" :aria-label="t('admin.productsview.aria.product_name_search')" @keyup.enter="quickSearch" />
       <el-select v-model="filter.type" :placeholder="t('common.action.type')" clearable size="small" style="width: 100px" :aria-label="t('admin.productsview.aria.filter_by_type')">
@@ -344,14 +354,16 @@ onBeforeUnmount(() => {
         <div class="text-sm font-medium">文本字段</div>
         <div class="grid grid-cols-2 gap-1">
           <el-autocomplete v-model="advFilter.productName1" :fetch-suggestions="suggestProductName1" :placeholder="t('common.action.product_name_1')" size="small" clearable />
-          <el-input model-value="" :placeholder="t('common.action.product_name_2') + '（Catalog 暂不支持）'" size="small" disabled />
+          <el-autocomplete v-model="advFilter.productName2" :fetch-suggestions="suggestProductName2" :placeholder="t('common.action.product_name_2')" size="small" clearable />
           <el-input model-value="" placeholder="MR.1（待客户定义）" size="small" disabled />
           <el-autocomplete v-model="catalogOemNo3" :fetch-suggestions="suggestOemNo3" placeholder="OEM NO 3" size="small" clearable />
           <el-autocomplete v-model="advFilter.oemBrand" :fetch-suggestions="suggestOemBrand" :placeholder="t('common.field.oem_brand')" size="small" clearable />
-          <el-input model-value="" placeholder="Media（Catalog 暂不支持筛选）" size="small" disabled />
-          <el-input model-value="" placeholder="MediaModel（Catalog 暂不支持筛选）" size="small" disabled />
-          <el-input model-value="" :placeholder="t('common.action.seal_material') + '（Catalog 暂不支持）'" size="small" disabled />
-          <el-input model-value="" :placeholder="t('admin.productsview.placeholder.efficiency') + '（Catalog 暂不支持）'" size="small" disabled />
+          <el-autocomplete v-model="advFilter.mediaName" :fetch-suggestions="catalogSuggest('media')" placeholder="Media" size="small" clearable />
+          <el-autocomplete v-model="advFilter.mediaModel" :fetch-suggestions="catalogSuggest('mediaModel')" placeholder="MediaModel" size="small" clearable />
+          <el-autocomplete v-model="advFilter.sealingMaterial" :fetch-suggestions="catalogSuggest('sealingMaterial')" :placeholder="t('common.action.seal_material')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.efficiency1" :fetch-suggestions="catalogSuggest('efficiency1')" :placeholder="t('admin.productsview.placeholder.efficiency')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.d7Thread" :fetch-suggestions="catalogSuggest('d7Thread')" placeholder="D7" size="small" clearable />
+          <el-autocomplete v-model="advFilter.d8Thread" :fetch-suggestions="catalogSuggest('d8Thread')" placeholder="D8" size="small" clearable />
         </div>
 
         <div class="text-sm font-medium">尺寸范围 (mm)</div>
@@ -362,16 +374,16 @@ onBeforeUnmount(() => {
           <el-input-number v-model="advFilter.d2Max" placeholder="D2 Max" size="small" :min="0" />
           <el-input-number v-model="advFilter.d3Min" placeholder="D3 Min" size="small" :min="0" />
           <el-input-number v-model="advFilter.d3Max" placeholder="D3 Max" size="small" :min="0" />
-          <el-input-number model-value="" placeholder="D4 Min（当前无数据）" size="small" disabled />
-          <el-input-number model-value="" placeholder="D4 Max（当前无数据）" size="small" disabled />
+          <el-input-number v-model="advFilter.d4Min" placeholder="D4 Min" size="small" :min="0" />
+          <el-input-number v-model="advFilter.d4Max" placeholder="D4 Max" size="small" :min="0" />
           <el-input-number v-model="advFilter.h1Min" placeholder="H1 Min" size="small" :min="0" />
           <el-input-number v-model="advFilter.h1Max" placeholder="H1 Max" size="small" :min="0" />
           <el-input-number v-model="advFilter.h2Min" placeholder="H2 Min" size="small" :min="0" />
           <el-input-number v-model="advFilter.h2Max" placeholder="H2 Max" size="small" :min="0" />
           <el-input-number v-model="advFilter.h3Min" placeholder="H3 Min" size="small" :min="0" />
           <el-input-number v-model="advFilter.h3Max" placeholder="H3 Max" size="small" :min="0" />
-          <el-input-number model-value="" placeholder="H4 Min（当前无数据）" size="small" disabled />
-          <el-input-number model-value="" placeholder="H4 Max（当前无数据）" size="small" disabled />
+          <el-input-number v-model="advFilter.h4Min" placeholder="H4 Min" size="small" :min="0" />
+          <el-input-number v-model="advFilter.h4Max" placeholder="H4 Max" size="small" :min="0" />
         </div>
         <div class="flex items-center gap-1">
           <span class="text-xs text-muted">容差 (mm):</span>
@@ -382,12 +394,13 @@ onBeforeUnmount(() => {
           </el-radio-group>
         </div>
 
-        <div class="text-sm font-medium">车型适配（Catalog 列表筛选暂未接入）</div>
+        <div class="text-sm font-medium">车型适配</div>
         <div class="grid grid-cols-2 gap-1">
-          <el-input model-value="" :placeholder="t('common.action.brand')" size="small" disabled />
-          <el-input model-value="" :placeholder="t('common.action.model')" size="small" disabled />
-          <el-input model-value="" :placeholder="t('common.action.name')" size="small" disabled />
-          <el-input model-value="" :placeholder="t('common.field.engine_brand')" size="small" disabled />
+          <el-autocomplete v-model="advFilter.machineBrand" :fetch-suggestions="catalogSuggest('machineBrand')" :placeholder="t('common.action.brand')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.machineModel" :fetch-suggestions="catalogSuggest('machineModel')" :placeholder="t('common.action.model')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.modelName" :fetch-suggestions="catalogSuggest('modelName')" :placeholder="t('common.action.name')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.engineBrand" :fetch-suggestions="catalogSuggest('engineBrand')" :placeholder="t('common.field.engine_brand')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.engineType" :fetch-suggestions="catalogSuggest('engineType')" placeholder="Engine Type" size="small" clearable />
         </div>
 
         <div class="flex justify-end gap-1 pt-2">
@@ -440,14 +453,14 @@ onBeforeUnmount(() => {
           </template>
         </el-table-column>
         <el-table-column prop="type" :label="t('common.action.type')" width="60" />
-        <el-table-column prop="d1Mm" label="D1" width="50" align="right" />
-        <el-table-column prop="d2Mm" label="D2" width="50" align="right" />
-        <el-table-column prop="d3Mm" label="D3" width="50" align="right" />
-        <el-table-column prop="d4Mm" label="D4" width="50" align="right" />
         <el-table-column prop="h1Mm" label="H1" width="50" align="right" />
         <el-table-column prop="h2Mm" label="H2" width="50" align="right" />
         <el-table-column prop="h3Mm" label="H3" width="50" align="right" />
         <el-table-column prop="h4Mm" label="H4" width="50" align="right" />
+        <el-table-column prop="d1Mm" label="D1" width="50" align="right" />
+        <el-table-column prop="d2Mm" label="D2" width="50" align="right" />
+        <el-table-column prop="d3Mm" label="D3" width="50" align="right" />
+        <el-table-column prop="d4Mm" label="D4" width="50" align="right" />
         <el-table-column v-if="showAllColumns" prop="d7Thread" label="D7" width="70" />
         <el-table-column v-if="showAllColumns" prop="d8Thread" label="D8" width="70" />
         <el-table-column v-if="showAllColumns" prop="media" label="Media" width="100" show-overflow-tooltip />
