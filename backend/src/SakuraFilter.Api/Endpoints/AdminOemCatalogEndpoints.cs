@@ -241,12 +241,12 @@ public static class AdminOemCatalogEndpoints
             const string whereSql = """
                 WHERE (@query IS NULL OR regexp_replace(lower(p.oem_no_1_display), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
                     OR regexp_replace(lower(p.oem_no_1_normalized), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
-                    OR regexp_replace(lower(p.product_name_candidates::text), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
+                    OR regexp_replace(lower(e.effective_product_names::text), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
                     OR EXISTS (SELECT 1 FROM catalog.oem_cross_references qx
                         WHERE qx.oem_product_id = p.id AND regexp_replace(lower(qx.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'))
                   AND (@brand IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_cross_references bx
                       WHERE bx.oem_product_id = p.id AND regexp_replace(lower(bx.oem_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @brand || '%'))
-                  AND (@product_name IS NULL OR regexp_replace(lower(p.product_name_candidates::text), '[^[:alnum:]]', '', 'g') LIKE '%' || @product_name || '%')
+                  AND (@product_name IS NULL OR regexp_replace(lower(e.effective_product_names::text), '[^[:alnum:]]', '', 'g') LIKE '%' || @product_name || '%')
                   AND (@no3 IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_cross_references nx
                       WHERE nx.oem_product_id = p.id AND regexp_replace(lower(nx.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @no3 || '%'))
                   AND (@product_name_2 IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a
@@ -258,32 +258,48 @@ public static class AdminOemCatalogEndpoints
                         AND (@model_name IS NULL OR regexp_replace(lower(a.model_name), '[^[:alnum:]]', '', 'g') LIKE '%' || @model_name || '%')
                         AND (@engine_brand IS NULL OR regexp_replace(lower(a.engine_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @engine_brand || '%')
                         AND (@engine_type IS NULL OR regexp_replace(lower(a.engine_type), '[^[:alnum:]]', '', 'g') LIKE '%' || @engine_type || '%')))
-                  AND (@media IS NULL OR regexp_replace(lower(p.spec_payload->>'media'), '[^[:alnum:]]', '', 'g') LIKE '%' || @media || '%')
-                  AND (@media_model IS NULL OR regexp_replace(lower(p.spec_payload->>'media_model'), '[^[:alnum:]]', '', 'g') LIKE '%' || @media_model || '%')
-                  AND (@sealing_material IS NULL OR regexp_replace(lower(p.spec_payload->>'seal_material'), '[^[:alnum:]]', '', 'g') LIKE '%' || @sealing_material || '%')
-                  AND (@efficiency_1 IS NULL OR regexp_replace(lower(p.spec_payload->>'efficiency_1'), '[^[:alnum:]]', '', 'g') LIKE '%' || @efficiency_1 || '%')
-                  AND (@d7 IS NULL OR regexp_replace(lower(p.spec_payload->>'d7'), '[^[:alnum:]]', '', 'g') LIKE '%' || @d7 || '%')
-                  AND (@d8 IS NULL OR regexp_replace(lower(p.spec_payload->>'d8'), '[^[:alnum:]]', '', 'g') LIKE '%' || @d8 || '%')
+                  AND (@media IS NULL OR regexp_replace(lower(e.effective_spec_payload->>'media'), '[^[:alnum:]]', '', 'g') LIKE '%' || @media || '%')
+                  AND (@media_model IS NULL OR regexp_replace(lower(e.effective_spec_payload->>'media_model'), '[^[:alnum:]]', '', 'g') LIKE '%' || @media_model || '%')
+                  AND (@sealing_material IS NULL OR regexp_replace(lower(e.effective_spec_payload->>'seal_material'), '[^[:alnum:]]', '', 'g') LIKE '%' || @sealing_material || '%')
+                  AND (@efficiency_1 IS NULL OR regexp_replace(lower(e.effective_spec_payload->>'efficiency_1'), '[^[:alnum:]]', '', 'g') LIKE '%' || @efficiency_1 || '%')
+                  AND (@d7 IS NULL OR regexp_replace(lower(e.effective_spec_payload->>'d7'), '[^[:alnum:]]', '', 'g') LIKE '%' || @d7 || '%')
+                  AND (@d8 IS NULL OR regexp_replace(lower(e.effective_spec_payload->>'d8'), '[^[:alnum:]]', '', 'g') LIKE '%' || @d8 || '%')
                   AND (@category IS NULL OR p.product_category = @category)
-                  AND (@d1_min IS NULL OR catalog.spec_number(p.spec_payload, 'd1') >= @d1_min - @tolerance)
-                  AND (@d1_max IS NULL OR catalog.spec_number(p.spec_payload, 'd1') <= @d1_max + @tolerance)
-                  AND (@d2_min IS NULL OR catalog.spec_number(p.spec_payload, 'd2') >= @d2_min - @tolerance)
-                  AND (@d2_max IS NULL OR catalog.spec_number(p.spec_payload, 'd2') <= @d2_max + @tolerance)
-                  AND (@d3_min IS NULL OR catalog.spec_number(p.spec_payload, 'd3') >= @d3_min - @tolerance)
-                  AND (@d3_max IS NULL OR catalog.spec_number(p.spec_payload, 'd3') <= @d3_max + @tolerance)
-                  AND (@d4_min IS NULL OR catalog.spec_number(p.spec_payload, 'd4') >= @d4_min - @tolerance)
-                  AND (@d4_max IS NULL OR catalog.spec_number(p.spec_payload, 'd4') <= @d4_max + @tolerance)
-                  AND (@h1_min IS NULL OR catalog.spec_number(p.spec_payload, 'h1') >= @h1_min - @tolerance)
-                  AND (@h1_max IS NULL OR catalog.spec_number(p.spec_payload, 'h1') <= @h1_max + @tolerance)
-                  AND (@h2_min IS NULL OR catalog.spec_number(p.spec_payload, 'h2') >= @h2_min - @tolerance)
-                  AND (@h2_max IS NULL OR catalog.spec_number(p.spec_payload, 'h2') <= @h2_max + @tolerance)
-                  AND (@h3_min IS NULL OR catalog.spec_number(p.spec_payload, 'h3') >= @h3_min - @tolerance)
-                  AND (@h3_max IS NULL OR catalog.spec_number(p.spec_payload, 'h3') <= @h3_max + @tolerance)
-                  AND (@h4_min IS NULL OR catalog.spec_number(p.spec_payload, 'h4') >= @h4_min - @tolerance)
-                  AND (@h4_max IS NULL OR catalog.spec_number(p.spec_payload, 'h4') <= @h4_max + @tolerance)
+                  AND (@d1_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd1') >= @d1_min - @tolerance)
+                  AND (@d1_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd1') <= @d1_max + @tolerance)
+                  AND (@d2_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd2') >= @d2_min - @tolerance)
+                  AND (@d2_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd2') <= @d2_max + @tolerance)
+                  AND (@d3_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd3') >= @d3_min - @tolerance)
+                  AND (@d3_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd3') <= @d3_max + @tolerance)
+                  AND (@d4_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd4') >= @d4_min - @tolerance)
+                  AND (@d4_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd4') <= @d4_max + @tolerance)
+                  AND (@h1_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h1') >= @h1_min - @tolerance)
+                  AND (@h1_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h1') <= @h1_max + @tolerance)
+                  AND (@h2_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h2') >= @h2_min - @tolerance)
+                  AND (@h2_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h2') <= @h2_max + @tolerance)
+                  AND (@h3_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h3') >= @h3_min - @tolerance)
+                  AND (@h3_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h3') <= @h3_max + @tolerance)
+                  AND (@h4_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h4') >= @h4_min - @tolerance)
+                  AND (@h4_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h4') <= @h4_max + @tolerance)
                 """;
             var fromSql = $"""
                 FROM catalog.oem_products p
+                LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
+                CROSS JOIN LATERAL (
+                    SELECT p.spec_payload || jsonb_strip_nulls(jsonb_build_object(
+                        'd1', o.override_values->'d1', 'd2', o.override_values->'d2',
+                        'd3', o.override_values->'d3', 'd4', o.override_values->'d4',
+                        'h1', o.override_values->'h1', 'h2', o.override_values->'h2',
+                        'h3', o.override_values->'h3', 'h4', o.override_values->'h4',
+                        'd7', o.override_values->'d7', 'd8', o.override_values->'d8',
+                        'media', o.override_values->'media', 'media_model', o.override_values->'mediaModel',
+                        'seal_material', o.override_values->'sealingMaterial',
+                        'efficiency_1', o.override_values->'efficiency1', 'efficiency_2', o.override_values->'efficiency2'
+                    )) AS effective_spec_payload,
+                    CASE WHEN o.override_values ? 'productName1'
+                         THEN jsonb_build_array(o.override_values->>'productName1')
+                         ELSE p.product_name_candidates END AS effective_product_names
+                ) e
                 {whereSql}
                 """;
             var countSql = "SELECT COUNT(*) " + fromSql;
@@ -299,14 +315,14 @@ public static class AdminOemCatalogEndpoints
                         FROM catalog.oem_cross_references x WHERE x.oem_product_id = p.id AND x.oem_brand IS NOT NULL),
                        (SELECT string_agg(DISTINCT x.oem_no_3, ', ' ORDER BY x.oem_no_3)
                         FROM catalog.oem_cross_references x WHERE x.oem_product_id = p.id AND x.oem_no_3 IS NOT NULL),
-                       p.product_name_candidates->>0 AS product_name_1,
+                       e.effective_product_names->>0 AS product_name_1,
                        p.product_category,
-                       catalog.spec_number(p.spec_payload, 'd1'), catalog.spec_number(p.spec_payload, 'd2'),
-                       catalog.spec_number(p.spec_payload, 'd3'), catalog.spec_number(p.spec_payload, 'd4'),
-                       catalog.spec_number(p.spec_payload, 'h1'), catalog.spec_number(p.spec_payload, 'h2'),
-                       catalog.spec_number(p.spec_payload, 'h3'), catalog.spec_number(p.spec_payload, 'h4'),
-                       p.spec_payload->>'d7', p.spec_payload->>'d8',
-                       p.spec_payload->>'media', p.spec_payload->>'media_model',
+                       catalog.spec_number(e.effective_spec_payload, 'd1'), catalog.spec_number(e.effective_spec_payload, 'd2'),
+                       catalog.spec_number(e.effective_spec_payload, 'd3'), catalog.spec_number(e.effective_spec_payload, 'd4'),
+                       catalog.spec_number(e.effective_spec_payload, 'h1'), catalog.spec_number(e.effective_spec_payload, 'h2'),
+                       catalog.spec_number(e.effective_spec_payload, 'h3'), catalog.spec_number(e.effective_spec_payload, 'h4'),
+                       e.effective_spec_payload->>'d7', e.effective_spec_payload->>'d8',
+                       e.effective_spec_payload->>'media', e.effective_spec_payload->>'media_model',
                        p.updated_at
                 {fromSql}
                 ORDER BY p.oem_no_1_normalized

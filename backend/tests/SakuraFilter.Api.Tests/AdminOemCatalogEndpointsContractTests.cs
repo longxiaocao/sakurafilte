@@ -20,26 +20,26 @@ public class AdminOemCatalogEndpointsContractTests
         endpoint.Should().Contain("jsonb_array_elements_text(p.product_name_candidates)");
         endpoint.Should().Contain("FROM catalog.oem_cross_references");
         endpoint.Should().Contain("catalog.oem_cross_references");
-        endpoint.Should().Contain("catalog.spec_number(p.spec_payload");
+        endpoint.Should().Contain("catalog.spec_number(e.effective_spec_payload");
         endpoint.Should().Contain("mr1 = (string?)null");
         var managementRoute = endpoint.Substring(endpoint.IndexOf("MapGet(\"/product-management\"", StringComparison.Ordinal));
         managementRoute = managementRoute[..managementRoute.IndexOf("MapGet(\"/quality/conflicts\"", StringComparison.Ordinal)];
         managementRoute.Should().NotContain("catalog.oem_mr1_mappings");
         managementRoute.Should().NotContain("FROM products");
         managementRoute.Should().Contain("string? productName1");
-        managementRoute.Should().Contain("@product_name IS NULL OR regexp_replace(lower(p.product_name_candidates::text)");
+        managementRoute.Should().Contain("@product_name IS NULL OR regexp_replace(lower(e.effective_product_names::text)");
         foreach (var field in new[] { "productName2", "machineBrand", "machineModel", "modelName", "engineBrand", "engineType", "media", "mediaModel", "sealingMaterial", "efficiency1" })
             managementRoute.Should().Contain($"string? {field}");
         managementRoute.Should().Contain("EXISTS (SELECT 1 FROM catalog.oem_machine_applications a");
         managementRoute.Should().Contain("@machine_brand IS NULL OR regexp_replace(lower(a.machine_brand)");
         managementRoute.Should().Contain("@product_name_2 IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications");
-        managementRoute.Should().Contain("p.spec_payload->>'d7'");
-        managementRoute.Should().Contain("p.spec_payload->>'d8'");
+        managementRoute.Should().Contain("e.effective_spec_payload->>'d7'");
+        managementRoute.Should().Contain("e.effective_spec_payload->>'d8'");
         managementRoute.Should().Contain("string? engineType");
         foreach (var field in new[] { "d1", "d2", "d3", "d4", "h1", "h2", "h3", "h4" })
         {
-            managementRoute.Should().Contain($"catalog.spec_number(p.spec_payload, '{field}') >= @{field}_min - @tolerance");
-            managementRoute.Should().Contain($"catalog.spec_number(p.spec_payload, '{field}') <= @{field}_max + @tolerance");
+            managementRoute.Should().Contain($"catalog.spec_number(e.effective_spec_payload, '{field}') >= @{field}_min - @tolerance");
+            managementRoute.Should().Contain($"catalog.spec_number(e.effective_spec_payload, '{field}') <= @{field}_max + @tolerance");
         }
         managementRoute.Should().Contain("Math.Clamp(pageSize == 0 ? 50 : pageSize, 1, 200)");
         foreach (var field in new[] { "productName2", "machineBrand", "machineModel", "modelName", "engineBrand", "engineType", "media", "mediaModel", "sealingMaterial", "efficiency1" })

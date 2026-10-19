@@ -44,6 +44,9 @@ public sealed class CatalogManualOverrideContractTests
         source.Should().Contain("overrideValues");
         source.Should().Contain("WHERE p.oem_key = @oem_no_1");
         source.Should().Contain("SELECT id FROM catalog.oem_products WHERE oem_key = @oem_no_1");
+        source.Should().Contain("LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id");
+        source.Should().Contain("effective_spec_payload");
+        source.Should().Contain("o.override_values->>'productName1'");
         source.Should().NotContain("AdminProductService svc");
     }
 
