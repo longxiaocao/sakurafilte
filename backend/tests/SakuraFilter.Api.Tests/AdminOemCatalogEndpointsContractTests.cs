@@ -17,7 +17,7 @@ public class AdminOemCatalogEndpointsContractTests
         endpoint.Should().Contain("MapGet(\"/products\"");
         endpoint.Should().Contain("MapGet(\"/product-management\"");
         endpoint.Should().Contain("MapGet(\"/product-management/typeahead\"");
-        endpoint.Should().Contain("jsonb_array_elements_text(p.product_name_candidates)");
+        endpoint.Should().Contain("jsonb_array_elements_text(");
         endpoint.Should().Contain("FROM catalog.oem_cross_references");
         endpoint.Should().Contain("catalog.oem_cross_references");
         endpoint.Should().Contain("catalog.spec_number(e.effective_spec_payload");
@@ -53,6 +53,9 @@ public class AdminOemCatalogEndpointsContractTests
         endpoint.Should().Contain("staging.validation_issues");
         endpoint.Should().Contain("Uri.UnescapeDataString(oemNo1)");
         endpoint.Should().Contain("catalog.oem_products");
+        endpoint.Should().Contain("o.override_values->>'productName1'");
+        endpoint.Should().Contain("LEFT JOIN catalog.oem_product_overrides o");
+        endpoint.Should().Contain("COALESCE(o.override_values->>'{overrideKey}'");
         endpoint.Should().Contain("WITH filtered AS");
         endpoint.Should().NotContain("INSERT INTO catalog");
         endpoint.Should().NotContain("UPDATE catalog");

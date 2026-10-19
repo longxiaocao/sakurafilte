@@ -134,7 +134,11 @@ public static class AdminOemCatalogEndpoints
                 "productName1" => """
                     SELECT DISTINCT candidate
                     FROM catalog.oem_products p
-                    CROSS JOIN LATERAL jsonb_array_elements_text(p.product_name_candidates) AS candidate
+                    LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
+                    CROSS JOIN LATERAL jsonb_array_elements_text(
+                        CASE WHEN o.override_values ? 'productName1'
+                             THEN jsonb_build_array(o.override_values->>'productName1')
+                             ELSE p.product_name_candidates END) AS candidate
                     WHERE regexp_replace(lower(candidate), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
                     ORDER BY candidate
                     LIMIT 20;
@@ -168,12 +172,12 @@ public static class AdminOemCatalogEndpoints
                 "modelName" => ManagementTypeaheadSql("model_name"),
                 "engineBrand" => ManagementTypeaheadSql("engine_brand"),
                 "engineType" => ManagementTypeaheadSql("engine_type"),
-                "media" => ManagementSpecTypeaheadSql("media"),
-                "mediaModel" => ManagementSpecTypeaheadSql("media_model"),
-                "sealingMaterial" => ManagementSpecTypeaheadSql("seal_material"),
-                "efficiency1" => ManagementSpecTypeaheadSql("efficiency_1"),
-                "d7Thread" => ManagementSpecTypeaheadSql("d7"),
-                "d8Thread" => ManagementSpecTypeaheadSql("d8"),
+                "media" => ManagementSpecTypeaheadSql("media", "media"),
+                "mediaModel" => ManagementSpecTypeaheadSql("media_model", "mediaModel"),
+                "sealingMaterial" => ManagementSpecTypeaheadSql("seal_material", "sealingMaterial"),
+                "efficiency1" => ManagementSpecTypeaheadSql("efficiency_1", "efficiency1"),
+                "d7Thread" => ManagementSpecTypeaheadSql("d7", "d7"),
+                "d8Thread" => ManagementSpecTypeaheadSql("d8", "d8"),
                 _ => null
             };
             if (sql is null) return Results.BadRequest(new { code = "INVALID_TYPEAHEAD_FIELD" });
@@ -682,10 +686,11 @@ public static class AdminOemCatalogEndpoints
         LIMIT 20;
         """;
 
-    private static string ManagementSpecTypeaheadSql(string key) => $"""
+    private static string ManagementSpecTypeaheadSql(string key, string overrideKey) => $"""
         SELECT DISTINCT spec_value
         FROM catalog.oem_products p
-        CROSS JOIN LATERAL (VALUES (p.spec_payload->>'{key}')) AS valueset(spec_value)
+        LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
+        CROSS JOIN LATERAL (VALUES (COALESCE(o.override_values->>'{overrideKey}', p.spec_payload->>'{key}'))) AS valueset(spec_value)
         WHERE spec_value IS NOT NULL
           AND regexp_replace(lower(spec_value), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
         ORDER BY spec_value
