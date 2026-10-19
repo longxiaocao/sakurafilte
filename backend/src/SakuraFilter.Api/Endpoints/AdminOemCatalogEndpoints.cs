@@ -136,7 +136,7 @@ public static class AdminOemCatalogEndpoints
                     FROM catalog.oem_products p
                     LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
                     CROSS JOIN LATERAL jsonb_array_elements_text(
-                        CASE WHEN o.override_values ? 'productName1'
+                        CASE WHEN o.override_values->>'productName1' IS NOT NULL
                              THEN jsonb_build_array(o.override_values->>'productName1')
                              ELSE p.product_name_candidates END) AS candidate
                     WHERE regexp_replace(lower(candidate), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
@@ -300,7 +300,7 @@ public static class AdminOemCatalogEndpoints
                         'seal_material', o.override_values->'sealingMaterial',
                         'efficiency_1', o.override_values->'efficiency1', 'efficiency_2', o.override_values->'efficiency2'
                     )) AS effective_spec_payload,
-                    CASE WHEN o.override_values ? 'productName1'
+                    CASE WHEN o.override_values->>'productName1' IS NOT NULL
                          THEN jsonb_build_array(o.override_values->>'productName1')
                          ELSE p.product_name_candidates END AS effective_product_names
                 ) e
@@ -489,7 +489,7 @@ public static class AdminOemCatalogEndpoints
 
             const string sql = """
                 SELECT p.oem_no_1_normalized, p.oem_no_1_display,
-                       CASE WHEN o.override_values ? 'productName1'
+                       CASE WHEN o.override_values->>'productName1' IS NOT NULL
                             THEN jsonb_build_array(o.override_values->>'productName1')
                             ELSE p.product_name_candidates END,
                        p.spec_payload || jsonb_strip_nulls(jsonb_build_object(

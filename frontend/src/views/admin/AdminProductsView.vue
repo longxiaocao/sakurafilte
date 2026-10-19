@@ -224,7 +224,11 @@ function resetCatalogEditForm() {
 }
 
 async function editProduct(row: ProductListItem) {
-  if (!row.isCatalog || !row.oemNoDisplay) return
+  if (!row.isCatalog) {
+    if (row.id) void router.push(`/admin/products/${row.id}/edit`)
+    return
+  }
+  if (!row.oemNoDisplay) return
   catalogEditOpen.value = true
   catalogEditLoading.value = true
   resetCatalogEditForm()

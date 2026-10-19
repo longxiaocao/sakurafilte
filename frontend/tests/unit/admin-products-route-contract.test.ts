@@ -31,6 +31,7 @@ describe('产品管理路由契约', () => {
     expect(view).not.toContain('OEM 目录只读')
     expect(view).toContain("t('common.view')")
     expect(view).toContain('viewCatalogProduct(row)')
+    expect(view).toContain("router.push(`/admin/products/${row.id}/edit`)")
     expect(view).toContain('oemCatalogApi.updateOverride')
     expect(view).toContain('catalog-edit-drawer')
     expect(view).toContain('overrideRowVersion')

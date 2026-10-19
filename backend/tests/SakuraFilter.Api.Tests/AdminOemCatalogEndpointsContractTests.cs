@@ -54,6 +54,7 @@ public class AdminOemCatalogEndpointsContractTests
         endpoint.Should().Contain("Uri.UnescapeDataString(oemNo1)");
         endpoint.Should().Contain("catalog.oem_products");
         endpoint.Should().Contain("o.override_values->>'productName1'");
+        endpoint.Should().Contain("o.override_values->>'productName1' IS NOT NULL");
         endpoint.Should().Contain("LEFT JOIN catalog.oem_product_overrides o");
         endpoint.Should().Contain("COALESCE(o.override_values->>'{overrideKey}'");
         endpoint.Should().Contain("WITH filtered AS");
