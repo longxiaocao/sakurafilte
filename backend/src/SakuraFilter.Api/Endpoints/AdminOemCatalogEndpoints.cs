@@ -468,14 +468,28 @@ public static class AdminOemCatalogEndpoints
                 return Results.BadRequest(new { code = "OEM_NO_1_REQUIRED", detail = "OEM NO 1 不能为空" });
 
             const string sql = """
-                SELECT p.oem_no_1_normalized, p.oem_no_1_display, p.product_name_candidates, p.spec_payload,
+                SELECT p.oem_no_1_normalized, p.oem_no_1_display,
+                       CASE WHEN o.override_values ? 'productName1'
+                            THEN jsonb_build_array(o.override_values->>'productName1')
+                            ELSE p.product_name_candidates END,
+                       p.spec_payload || jsonb_strip_nulls(jsonb_build_object(
+                           'd1', o.override_values->'d1', 'd2', o.override_values->'d2',
+                           'd3', o.override_values->'d3', 'd4', o.override_values->'d4',
+                           'h1', o.override_values->'h1', 'h2', o.override_values->'h2',
+                           'h3', o.override_values->'h3', 'h4', o.override_values->'h4',
+                           'd7', o.override_values->'d7', 'd8', o.override_values->'d8',
+                           'media', o.override_values->'media', 'media_model', o.override_values->'mediaModel',
+                           'seal_material', o.override_values->'sealingMaterial',
+                           'efficiency_1', o.override_values->'efficiency1', 'efficiency_2', o.override_values->'efficiency2')),
                        p.spec_conflict_field_count, p.source_batch_id, p.created_at, p.updated_at,
+                       o.override_values, o.xmin::text, o.updated_at,
                        (SELECT COUNT(*) FROM catalog.oem_cross_references x WHERE x.oem_product_id = p.id),
                        (SELECT COUNT(*) FROM catalog.oem_machine_applications a WHERE a.oem_product_id = p.id),
                        (SELECT m.mr1 FROM catalog.oem_mr1_mappings m
                         WHERE m.oem_product_id = p.id AND m.ended_at IS NULL LIMIT 1)
                 FROM catalog.oem_products p
-                WHERE p.oem_no_1_normalized = @oem_no_1;
+                LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
+                WHERE p.oem_key = @oem_no_1;
                 """;
             await using var command = dataSource.CreateCommand(sql);
             command.Parameters.AddWithValue("oem_no_1", normalizedOem);
@@ -493,9 +507,12 @@ public static class AdminOemCatalogEndpoints
                 sourceBatchId = reader.GetInt64(5),
                 createdAt = reader.GetDateTime(6),
                 updatedAt = reader.GetDateTime(7),
-                crossReferenceCount = reader.GetInt64(8),
-                machineApplicationCount = reader.GetInt64(9),
-                activeMr1 = reader.IsDBNull(10) ? null : reader.GetString(10)
+                overrideValues = reader.IsDBNull(8) ? (JsonElement?)null : ReadJson(reader, 8),
+                overrideRowVersion = reader.IsDBNull(9) ? null : reader.GetString(9),
+                overrideUpdatedAt = reader.IsDBNull(10) ? (DateTime?)null : reader.GetDateTime(10),
+                crossReferenceCount = reader.GetInt64(11),
+                machineApplicationCount = reader.GetInt64(12),
+                activeMr1 = reader.IsDBNull(13) ? null : reader.GetString(13)
             });
         }).WithName("AdminOemCatalogProductDetail").WithOpenApi();
 
@@ -506,7 +523,7 @@ public static class AdminOemCatalogEndpoints
             if (normalizedOem is null) return Results.BadRequest(new { code = "OEM_NO_1_REQUIRED", detail = "OEM NO 1 不能为空" });
             var (normalizedPage, normalizedPageSize, offset) = NormalizePage(page, pageSize);
             const string sql = """
-                WITH target AS (SELECT id FROM catalog.oem_products WHERE oem_no_1_normalized = @oem_no_1),
+                WITH target AS (SELECT id FROM catalog.oem_products WHERE oem_key = @oem_no_1),
                 rows AS (SELECT x.product_name_1, x.oem_brand, x.oem_no_3, x.source_row_nos, x.merged_source_row_count,
                                  COUNT(*) OVER() total FROM catalog.oem_cross_references x JOIN target t ON t.id=x.oem_product_id ORDER BY x.oem_brand_key, x.oem_no_3_key LIMIT @limit OFFSET @offset)
                 SELECT product_name_1, oem_brand, oem_no_3, source_row_nos, merged_source_row_count, total FROM rows;
@@ -525,7 +542,7 @@ public static class AdminOemCatalogEndpoints
             if (normalizedOem is null) return Results.BadRequest(new { code = "OEM_NO_1_REQUIRED", detail = "OEM NO 1 不能为空" });
             var (normalizedPage, normalizedPageSize, offset) = NormalizePage(page, pageSize);
             const string sql = """
-                WITH target AS (SELECT id FROM catalog.oem_products WHERE oem_no_1_normalized = @oem_no_1),
+                WITH target AS (SELECT id FROM catalog.oem_products WHERE oem_key = @oem_no_1),
                 rows AS (SELECT a.machine_brand, a.machine_model, a.model_name, a.engine_brand, a.engine_model, a.production_date, a.power, a.source_row_no, COUNT(*) OVER() total FROM catalog.oem_machine_applications a JOIN target t ON t.id=a.oem_product_id ORDER BY a.source_row_no LIMIT @limit OFFSET @offset)
                 SELECT machine_brand, machine_model, model_name, engine_brand, engine_model, production_date, power, source_row_no, total FROM rows;
                 """;
@@ -571,6 +588,59 @@ public static class AdminOemCatalogEndpoints
                 return Results.Conflict(new { code = "MR1_ALREADY_MAPPED", detail = ex.MessageText });
             }
         }).WithName("AdminSetOemCatalogMr1").WithOpenApi();
+
+        group.MapPut("/products/override/{**oemNo1}", async (
+            string oemNo1,
+            CatalogProductOverrideRequest request,
+            HttpContext context,
+            NpgsqlDataSource dataSource,
+            CancellationToken ct) =>
+        {
+            var normalizedOem = StagingKeyNormalizer.NormalizeOemNo1(Uri.UnescapeDataString(oemNo1));
+            if (normalizedOem is null)
+                return Results.BadRequest(new { code = "OEM_NO_1_REQUIRED", detail = "OEM NO 1 不能为空" });
+            if (request.Values.ValueKind != JsonValueKind.Object)
+                return Results.BadRequest(new { code = "CATALOG_OVERRIDE_VALUES_INVALID", detail = "覆盖值必须是 JSON 对象" });
+
+            var changedBy = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                ?? context.User.FindFirst("sub")?.Value
+                ?? "admin";
+            const string sql = """
+                SELECT new_xmin, effective_values
+                FROM catalog.apply_oem_product_override(
+                    @oem_no_1, @values, @expected_xmin, @changed_by, @change_reason);
+                """;
+            try
+            {
+                await using var command = dataSource.CreateCommand(sql);
+                command.Parameters.AddWithValue("oem_no_1", normalizedOem);
+                command.Parameters.AddWithValue("values", NpgsqlDbType.Jsonb, request.Values.GetRawText());
+                command.Parameters.AddWithValue("expected_xmin", NpgsqlDbType.Text, (object?)request.RowVersion ?? DBNull.Value);
+                command.Parameters.AddWithValue("changed_by", changedBy);
+                command.Parameters.AddWithValue("change_reason", NpgsqlDbType.Text, (object?)request.ChangeReason?.Trim() ?? DBNull.Value);
+                await using var reader = await command.ExecuteReaderAsync(ct);
+                if (!await reader.ReadAsync(ct))
+                    return Results.Problem("覆盖保存未返回结果", statusCode: StatusCodes.Status500InternalServerError);
+                return Results.Ok(new
+                {
+                    oemNo1 = normalizedOem,
+                    rowVersion = reader.GetString(0),
+                    values = ReadJson(reader, 1)
+                });
+            }
+            catch (PostgresException ex) when (ex.SqlState == "P0002")
+            {
+                return Results.NotFound(new { code = "OEM_CATALOG_PRODUCT_NOT_FOUND", detail = ex.MessageText });
+            }
+            catch (PostgresException ex) when (ex.SqlState == "40001")
+            {
+                return Results.Conflict(new { code = "CATALOG_OVERRIDE_CONFLICT", detail = ex.MessageText });
+            }
+            catch (PostgresException ex) when (ex.SqlState == "22023")
+            {
+                return Results.BadRequest(new { code = "CATALOG_OVERRIDE_INVALID", detail = ex.MessageText });
+            }
+        }).WithName("AdminUpdateOemCatalogOverride").WithOpenApi();
 
         return app;
     }
@@ -661,3 +731,8 @@ public static class AdminOemCatalogEndpoints
 
     private sealed record OemMr1MappingRequest(string? Mr1, string? ChangeReason);
 }
+
+public sealed record CatalogProductOverrideRequest(
+    JsonElement Values,
+    string? RowVersion,
+    string? ChangeReason);

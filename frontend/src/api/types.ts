@@ -129,6 +129,9 @@ export interface OemCatalogProduct {
 export interface OemCatalogProductDetail extends OemCatalogProduct {
   specPayload: Record<string, unknown>
   createdAt: string
+  overrideValues: Record<string, unknown> | null
+  overrideRowVersion: string | null
+  overrideUpdatedAt: string | null
 }
 
 export interface OemCatalogProductPage {
