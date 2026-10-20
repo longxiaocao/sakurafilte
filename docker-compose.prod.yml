@@ -10,7 +10,10 @@ version: "3.9"
 
 networks:
   sakura-net:
-    driver: bridge
+    # 生产网络固定为独立名称，避免 Compose 项目目录变化导致网络漂移。
+    # 该网络由生产环境预先创建并承载 postgres、api、web 等服务。
+    name: sakura-prod_sakura-net
+    external: true
 
 volumes:
   postgres-data:
