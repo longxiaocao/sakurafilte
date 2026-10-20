@@ -11,6 +11,7 @@ import { ElMessage } from 'element-plus'
 import { adminProductApi, oemCatalogApi } from '@/api'
 import type { AdminSearchRequest, ProductListItem, ProductHistoryItem } from '@/api/types'
 import { buildProductUrl } from '@/utils/build-product-url'
+import { consumeAdminProductListState, saveAdminProductListState } from '@/utils/admin-product-list-state'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -55,6 +56,17 @@ const catalogEditForm = reactive<Record<string, string>>({
   productName1: '', type: '', d1: '', d2: '', d3: '', d4: '', h1: '', h2: '', h3: '', h4: '',
   d7: '', d8: '', media: '', mediaModel: '', sealingMaterial: '', efficiency1: '', efficiency2: '', remark: ''
 })
+
+// 从产品列表打开详情后返回时恢复筛选与分页；一次性消费，避免之后直接进入列表意外套用旧条件。
+const returnState = consumeAdminProductListState()
+if (returnState) {
+  Object.assign(filter, returnState.filter)
+  page.value = returnState.page
+  pageSize.value = returnState.pageSize
+  drawerOpen.value = returnState.drawerOpen
+  catalogOemNo3.value = returnState.catalogOemNo3
+}
+const restoredReturnState = Boolean(returnState)
 
 // 历史抽屉
 const historyOpen = ref(false)
@@ -283,6 +295,13 @@ async function saveCatalogEdit() {
 }
 
 function viewCatalogProduct(row: ProductListItem) {
+  saveAdminProductListState({
+    filter: { ...filter },
+    page: page.value,
+    pageSize: pageSize.value,
+    drawerOpen: drawerOpen.value,
+    catalogOemNo3: catalogOemNo3.value
+  })
   const url = buildProductUrl({ oemNoDisplay: row.oemNoDisplay })
   void router.push(url)
 }
@@ -387,7 +406,14 @@ function onSizeChange(s: number) {
   load()
 }
 
-onMounted(load)
+onMounted(() => {
+  if (restoredReturnState) {
+    // 同步恢复输入框与请求条件后，先恢复原列表；接着重建前进历史，使详情页的“返回”仍可用。
+    void router.replace('/admin/products').then(load)
+    return
+  }
+  void load()
+})
 
 // P2-8.1: 组件卸载时取消未完成的列表请求, 防止内存泄漏与卸载后状态写入
 onBeforeUnmount(() => {

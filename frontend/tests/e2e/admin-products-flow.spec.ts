@@ -123,7 +123,41 @@ test.describe('P1-E2E-3 管理员产品管理流程 (用户视角)', () => {
     await expect(drawer).toBeVisible()
   })
 
-  test('5. 新增产品表单加载', async ({ page }) => {
+  test('5. 真实 OEM 记录可从列表打开详情并返回筛选上下文', async ({ page }) => {
+    await injectAdminToken(page)
+    await page.route('**/api/admin/oem-catalog/product-management**', async (route) => {
+      const url = new URL(route.request().url())
+      const q = url.searchParams.get('q')
+      await route.fulfill({ json: {
+        page: Number(url.searchParams.get('page') || 1),
+        pageSize: Number(url.searchParams.get('pageSize') || 50),
+        total: q ? 1 : 2,
+        items: q ? [{ id: 0, isCatalog: true, oemNoDisplay: '6IOA 35/6', oemBrand: 'MANN', mr1: null, oemNo3: null, type: 'hydraulic', d1Mm: 80, updatedAt: '2026-09-28T00:00:00Z' }] : [
+          { id: 0, isCatalog: true, oemNoDisplay: '6IOA 35/6', oemBrand: 'MANN', mr1: null, oemNo3: null, type: 'hydraulic', d1Mm: 80, updatedAt: '2026-09-28T00:00:00Z' },
+          { id: 0, isCatalog: true, oemNoDisplay: 'SH 56212', oemBrand: 'MANN', mr1: null, oemNo3: null, type: 'hydraulic', d1Mm: 80, updatedAt: '2026-09-28T00:00:00Z' }
+        ]
+      } })
+    })
+    await page.route('**/api/public/product/**', async (route) => {
+      await route.fulfill({ json: { id: 0, oemNoDisplay: '6IOA 35/6', productName1: 'Hydraulic Filter', crossReferences: [], machineApplications: [], images: [] } })
+    })
+    await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 15000 })
+    const search = page.getByTestId('admin-search-oem2')
+    await search.fill('6IOA 35/6')
+    await search.press('Enter')
+    const row = page.getByRole('row').filter({ hasText: '6IOA 35/6' }).last()
+    await expect(row).toBeVisible({ timeout: 15000 })
+    await row.getByRole('button', { name: '查看' }).click()
+    await expect(page).toHaveURL(/\/seo\//, { timeout: 15000 })
+    await expect(page.getByText('6IOA 35/6').first()).toBeVisible()
+    await page.goBack({ waitUntil: 'domcontentloaded' })
+    await expect(page).toHaveURL(/\/admin\/products/)
+    await expect(search).toHaveValue('6IOA 35/6')
+    await expect(page.getByRole('row').filter({ hasText: '6IOA 35/6' }).last()).toBeVisible()
+    await expect(page.getByText('共 1 条')).toBeVisible()
+  })
+
+  test('6. 新增产品表单加载', async ({ page }) => {
     await injectAdminToken(page)
     await page.goto(`${BASE}/admin/products/new`, { waitUntil: 'domcontentloaded', timeout: 15000 })
     // 等待表单加载
@@ -135,7 +169,7 @@ test.describe('P1-E2E-3 管理员产品管理流程 (用户视角)', () => {
     await page.screenshot({ path: 'test-results/e2e-admin-product-form.png' })
   })
 
-  test('6. ETL 触发页加载 + 进度区域', async ({ page }) => {
+  test('7. ETL 触发页加载 + 进度区域', async ({ page }) => {
     await injectAdminToken(page)
     // v30-22 修复: SSE 持续连接导致 networkidle 永远不触发, 改用 domcontentloaded (与 deep-flow.spec.ts 一致)
     await page.goto(`${BASE}/admin/etl`, { waitUntil: 'domcontentloaded', timeout: 20000 })
@@ -147,7 +181,7 @@ test.describe('P1-E2E-3 管理员产品管理流程 (用户视角)', () => {
     await page.screenshot({ path: 'test-results/e2e-admin-etl.png' })
   })
 
-  test('7. 性能监控页加载 + 指标卡片', async ({ page }) => {
+  test('8. 性能监控页加载 + 指标卡片', async ({ page }) => {
     await injectAdminToken(page)
     await page.goto(`${BASE}/admin/perf`, { waitUntil: 'domcontentloaded', timeout: 15000 })
     await page.waitForSelector('h1, .el-card, .perf-card', { timeout: 10000 })
@@ -158,7 +192,7 @@ test.describe('P1-E2E-3 管理员产品管理流程 (用户视角)', () => {
     await page.screenshot({ path: 'test-results/e2e-admin-perf.png' })
   })
 
-  test('8. 字典管理导航 (8 字典切换)', async ({ page }) => {
+  test('9. 字典管理导航 (8 字典切换)', async ({ page }) => {
     await injectAdminToken(page)
     await page.goto(`${BASE}/admin/dict/oem-brands`, { waitUntil: 'domcontentloaded', timeout: 15000 })
     await page.waitForSelector('.dict-head', { timeout: 10000 })
@@ -169,7 +203,7 @@ test.describe('P1-E2E-3 管理员产品管理流程 (用户视角)', () => {
     await page.screenshot({ path: 'test-results/e2e-admin-dict-oem-brands.png' })
   })
 
-  test('9. 帮助页加载 + 5 模块', async ({ page }) => {
+  test('10. 帮助页加载 + 5 模块', async ({ page }) => {
     await injectAdminToken(page)
     await page.goto(`${BASE}/admin/help`, { waitUntil: 'domcontentloaded', timeout: 15000 })
     await page.waitForSelector('h1, .el-card, .help-section', { timeout: 10000 })
@@ -178,7 +212,7 @@ test.describe('P1-E2E-3 管理员产品管理流程 (用户视角)', () => {
     expect(bodyText.length).toBeGreaterThan(50)
   })
 
-  test('10. 对比页空状态提示', async ({ page }) => {
+  test('11. 对比页空状态提示', async ({ page }) => {
     await injectAdminToken(page)
     await page.goto(`${BASE}/admin/compare`, { waitUntil: 'domcontentloaded', timeout: 15000 })
     await page.waitForSelector('.compare-root, .compare-toolbar', { timeout: 10000 })
