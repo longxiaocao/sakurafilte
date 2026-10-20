@@ -47,6 +47,8 @@ public class AdminOemCatalogEndpointsContractTests
         endpoint.Should().Contain("MapGet(\"/products/{**oemNo1}\"");
         endpoint.Should().Contain("MapGet(\"/products/xrefs/{**oemNo1}\"");
         endpoint.Should().Contain("MapGet(\"/products/applications/{**oemNo1}\"");
+        endpoint.Should().Contain("WHERE p.oem_key = catalog.normalize_oem_no1(@oem_no_1)");
+        endpoint.Should().Contain("WHERE oem_key = catalog.normalize_oem_no1(@oem_no_1)");
         endpoint.Should().Contain("MapGet(\"/quality/conflicts\"");
         endpoint.Should().Contain("MapGet(\"/quality/missing-oem\"");
         endpoint.Should().Contain("staging.product_spec_conflict_summary");

@@ -509,7 +509,7 @@ public static class AdminOemCatalogEndpoints
                         WHERE m.oem_product_id = p.id AND m.ended_at IS NULL LIMIT 1)
                 FROM catalog.oem_products p
                 LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
-                WHERE p.oem_key = @oem_no_1;
+                WHERE p.oem_key = catalog.normalize_oem_no1(@oem_no_1);
                 """;
             await using var command = dataSource.CreateCommand(sql);
             command.Parameters.AddWithValue("oem_no_1", normalizedOem);
@@ -543,7 +543,7 @@ public static class AdminOemCatalogEndpoints
             if (normalizedOem is null) return Results.BadRequest(new { code = "OEM_NO_1_REQUIRED", detail = "OEM NO 1 不能为空" });
             var (normalizedPage, normalizedPageSize, offset) = NormalizePage(page, pageSize);
             const string sql = """
-                WITH target AS (SELECT id FROM catalog.oem_products WHERE oem_key = @oem_no_1),
+                WITH target AS (SELECT id FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@oem_no_1)),
                 rows AS (SELECT x.product_name_1, x.oem_brand, x.oem_no_3, x.source_row_nos, x.merged_source_row_count,
                                  COUNT(*) OVER() total FROM catalog.oem_cross_references x JOIN target t ON t.id=x.oem_product_id ORDER BY x.oem_brand_key, x.oem_no_3_key LIMIT @limit OFFSET @offset)
                 SELECT product_name_1, oem_brand, oem_no_3, source_row_nos, merged_source_row_count, total FROM rows;
@@ -562,7 +562,7 @@ public static class AdminOemCatalogEndpoints
             if (normalizedOem is null) return Results.BadRequest(new { code = "OEM_NO_1_REQUIRED", detail = "OEM NO 1 不能为空" });
             var (normalizedPage, normalizedPageSize, offset) = NormalizePage(page, pageSize);
             const string sql = """
-                WITH target AS (SELECT id FROM catalog.oem_products WHERE oem_key = @oem_no_1),
+                WITH target AS (SELECT id FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@oem_no_1)),
                 rows AS (SELECT a.machine_brand, a.machine_model, a.model_name, a.engine_brand, a.engine_model, a.production_date, a.power, a.source_row_no, COUNT(*) OVER() total FROM catalog.oem_machine_applications a JOIN target t ON t.id=a.oem_product_id ORDER BY a.source_row_no LIMIT @limit OFFSET @offset)
                 SELECT machine_brand, machine_model, model_name, engine_brand, engine_model, production_date, power, source_row_no, total FROM rows;
                 """;
