@@ -34,6 +34,11 @@ describe('产品管理路由契约', () => {
     expect(view).toContain("router.push(`/admin/products/${row.id}/edit`)")
     expect(view).toContain('oemCatalogApi.updateOverride')
     expect(view).toContain('catalog-edit-drawer')
+    expect(view).toContain('catalog-edit-tabs')
+    expect(view).toContain('oemCatalogApi.listImages')
+    expect(view).toContain('oemCatalogApi.uploadImage')
+    expect(view).toContain('oemCatalogApi.removeImage')
+    expect(api).toContain("/admin/oem-catalog/products/images/${encodeURIComponent(oemNo1)}")
     expect(view).toContain('overrideRowVersion')
     expect(view).toContain('MR.1 当前为空且不可编辑')
     for (const field of ['d7Thread', 'd8Thread', 'media', 'mediaModel']) {

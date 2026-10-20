@@ -482,6 +482,7 @@ public static class ServiceCollectionExtensions
         });
         services.AddScoped<AdminProductService>();
         services.AddScoped<AdminProductImageService>();
+        services.AddScoped<OemCatalogImageService>();
         services.AddScoped<PublicTypeaheadService>();
         services.AddScoped<OemBrandDictService>();
         services.AddScoped<ProductName1DictService>();

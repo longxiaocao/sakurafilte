@@ -140,6 +140,16 @@ export interface OemCatalogOverrideRequest {
   changeReason?: string | null
 }
 
+export interface OemCatalogImage {
+  slot: number
+  imageKey: string
+  imageUrl: string
+  contentType: string
+  sizeBytes: number
+  uploadedBy: string | null
+  uploadedAt: string
+}
+
 export interface OemCatalogProductPage {
   page: number
   pageSize: number

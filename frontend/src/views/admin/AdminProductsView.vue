@@ -53,9 +53,13 @@ const catalogEditOemNo1 = ref('')
 const catalogEditRowVersion = ref<string | null>(null)
 const catalogEditReason = ref('')
 const catalogEditForm = reactive<Record<string, string>>({
-  productName1: '', type: '', d1: '', d2: '', d3: '', d4: '', h1: '', h2: '', h3: '', h4: '',
+  productName1: '', oemBrand: '', oemNo3: '', oem2: '', type: '', d1: '', d2: '', d3: '', d4: '', h1: '', h2: '', h3: '', h4: '',
   d7: '', d8: '', media: '', mediaModel: '', sealingMaterial: '', efficiency1: '', efficiency2: '', remark: ''
 })
+const catalogEditImages = ref<import('@/api/types').OemCatalogImage[]>([])
+const catalogEditImageLoading = ref(false)
+const catalogEditImageSaving = ref(false)
+const catalogEditTab = ref('basic')
 
 // 从产品列表打开详情后返回时恢复筛选与分页；一次性消费，避免之后直接进入列表意外套用旧条件。
 const returnState = consumeAdminProductListState()
@@ -233,6 +237,36 @@ function resetCatalogEditForm() {
   for (const key of Object.keys(catalogEditForm)) catalogEditForm[key] = ''
   catalogEditReason.value = ''
   catalogEditRowVersion.value = null
+  catalogEditImages.value = []
+  catalogEditTab.value = 'basic'
+}
+
+async function loadCatalogImages() {
+  if (!catalogEditOemNo1.value) return
+  catalogEditImageLoading.value = true
+  try { catalogEditImages.value = await oemCatalogApi.listImages(catalogEditOemNo1.value) }
+  catch (error: any) { ElMessage.error(error?.response?.data?.detail || error?.message || '加载目录图片失败') }
+  finally { catalogEditImageLoading.value = false }
+}
+
+async function uploadCatalogImage(slot: number, event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file || !catalogEditOemNo1.value) return
+  catalogEditImageSaving.value = true
+  try {
+    await oemCatalogApi.uploadImage(catalogEditOemNo1.value, slot, file)
+    await loadCatalogImages()
+    ElMessage.success('目录图片已保存')
+  } catch (error: any) { ElMessage.error(error?.response?.data?.detail || error?.message || '目录图片保存失败') }
+  finally { catalogEditImageSaving.value = false; (event.target as HTMLInputElement).value = '' }
+}
+
+async function removeCatalogImage(slot: number) {
+  if (!catalogEditOemNo1.value) return
+  catalogEditImageSaving.value = true
+  try { await oemCatalogApi.removeImage(catalogEditOemNo1.value, slot); await loadCatalogImages(); ElMessage.success('目录图片已删除') }
+  catch (error: any) { ElMessage.error(error?.response?.data?.detail || error?.message || '目录图片删除失败') }
+  finally { catalogEditImageSaving.value = false }
 }
 
 async function editProduct(row: ProductListItem) {
@@ -262,6 +296,7 @@ async function editProduct(row: ProductListItem) {
     catalogEditForm.efficiency1 = read('efficiency1', 'efficiency_1')
     catalogEditForm.efficiency2 = read('efficiency2', 'efficiency_2')
     catalogEditForm.remark = read('remark')
+    await loadCatalogImages()
   } catch (error: any) {
     catalogEditOpen.value = false
     ElMessage.error(error?.response?.data?.detail || error?.message || '加载目录编辑数据失败')
@@ -611,12 +646,25 @@ onBeforeUnmount(() => {
           <el-descriptions-item label="OEM NO 1"><span class="font-mono">{{ catalogEditOemNo1 }}</span></el-descriptions-item>
           <el-descriptions-item label="MR.1">MR.1 当前为空且不可编辑</el-descriptions-item>
         </el-descriptions>
+        <el-tabs v-model="catalogEditTab" class="catalog-edit-tabs" data-testid="catalog-edit-tabs">
+        <el-tab-pane label="基础信息" name="basic">
         <el-form label-position="top" size="small">
           <el-form-item label="产品名 1"><el-input v-model="catalogEditForm.productName1" /></el-form-item>
           <el-form-item label="Type"><el-input v-model="catalogEditForm.type" /></el-form-item>
+          <el-form-item label="OEM Brand"><el-input v-model="catalogEditForm.oemBrand" /></el-form-item>
+          <el-form-item label="OEM NO 3"><el-input v-model="catalogEditForm.oemNo3" /></el-form-item>
+          <el-form-item label="OEM 2"><el-input v-model="catalogEditForm.oem2" /></el-form-item>
+        </el-form>
+        </el-tab-pane>
+        <el-tab-pane label="尺寸" name="dimensions">
+        <el-form label-position="top" size="small">
           <div class="grid grid-cols-2 gap-2">
             <el-form-item v-for="key in ['d1','d2','d3','d4','h1','h2','h3','h4','d7','d8']" :key="key" :label="key.toUpperCase()"><el-input v-model="catalogEditForm[key]" /></el-form-item>
           </div>
+        </el-form>
+        </el-tab-pane>
+        <el-tab-pane label="性能" name="performance">
+        <el-form label-position="top" size="small">
           <div class="grid grid-cols-2 gap-2">
             <el-form-item label="Media"><el-input v-model="catalogEditForm.media" /></el-form-item>
             <el-form-item label="MediaModel"><el-input v-model="catalogEditForm.mediaModel" /></el-form-item>
@@ -625,6 +673,22 @@ onBeforeUnmount(() => {
             <el-form-item label="Efficiency 2"><el-input v-model="catalogEditForm.efficiency2" /></el-form-item>
           </div>
           <el-form-item label="备注"><el-input v-model="catalogEditForm.remark" type="textarea" :rows="2" /></el-form-item>
+        </el-form>
+        </el-tab-pane>
+        <el-tab-pane label="图片" name="images">
+          <el-skeleton v-if="catalogEditImageLoading" :rows="4" animated />
+          <div v-else class="grid grid-cols-3 gap-3">
+            <div v-for="slot in [1,2,3,4,5,6]" :key="slot" class="hairline p-2">
+              <div class="text-xs text-muted mb-1">图片 {{ slot }}</div>
+              <img v-if="catalogEditImages.find((image) => image.slot === slot)" :src="catalogEditImages.find((image) => image.slot === slot)?.imageUrl" class="w-full h-24 object-contain bg-[var(--color-bg-hover)] mb-2" />
+              <div v-else class="h-24 flex items-center justify-center text-xs text-muted bg-[var(--color-bg-hover)] mb-2">暂无图片</div>
+              <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="catalogEditImageSaving" @change="uploadCatalogImage(slot, $event)" class="text-xs w-full" />
+              <el-button v-if="catalogEditImages.some((image) => image.slot === slot)" text type="danger" size="small" :loading="catalogEditImageSaving" @click="removeCatalogImage(slot)">删除</el-button>
+            </div>
+          </div>
+        </el-tab-pane>
+        </el-tabs>
+        <el-form label-position="top" size="small">
           <el-form-item label="保存原因"><el-input v-model="catalogEditReason" placeholder="请说明本次人工覆盖原因" /></el-form-item>
         </el-form>
         <div class="flex justify-end gap-2 mt-4">

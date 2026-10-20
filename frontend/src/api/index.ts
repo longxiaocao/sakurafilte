@@ -1167,6 +1167,19 @@ export const oemCatalogApi = {
   updateOverride(oemNo1: string, data: { values: Record<string, string | null>; rowVersion?: string | null; changeReason?: string | null }): Promise<{ oemNo1: string; rowVersion: string; values: Record<string, unknown> }> {
     return http.put(`/admin/oem-catalog/products/override/${encodeURIComponent(oemNo1)}`, data).then((r) => r.data)
   },
+  listImages(oemNo1: string): Promise<import('./types').OemCatalogImage[]> {
+    return http.get(`/admin/oem-catalog/products/images/${encodeURIComponent(oemNo1)}`).then((r) => r.data)
+  },
+  uploadImage(oemNo1: string, slot: number, file: File): Promise<import('./types').OemCatalogImage> {
+    const fd = new FormData()
+    fd.append('file', file)
+    return http.post(`/admin/oem-catalog/products/images/${encodeURIComponent(oemNo1)}`, fd, {
+      params: { slot }, headers: { 'Content-Type': 'multipart/form-data' }
+    }).then((r) => r.data)
+  },
+  removeImage(oemNo1: string, slot: number): Promise<void> {
+    return http.delete(`/admin/oem-catalog/products/images/${encodeURIComponent(oemNo1)}`, { params: { slot } }).then(() => undefined)
+  },
   conflicts(params: { batchId?: number; classification?: string; page: number; pageSize: number }) {
     return http.get('/admin/oem-catalog/quality/conflicts', { params }).then((r) => r.data)
   },

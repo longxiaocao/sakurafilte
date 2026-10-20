@@ -1,8 +1,10 @@
 using System.Text.Json;
 using System.Security.Claims;
+using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 using NpgsqlTypes;
 using SakuraFilter.Etl.Staging;
+using SakuraFilter.Api.Services;
 
 namespace SakuraFilter.Api.Endpoints;
 
@@ -661,6 +663,35 @@ public static class AdminOemCatalogEndpoints
                 return Results.BadRequest(new { code = "CATALOG_OVERRIDE_INVALID", detail = ex.MessageText });
             }
         }).WithName("AdminUpdateOemCatalogOverride").WithOpenApi();
+
+        group.MapGet("/products/images/{**oemNo1}", async (string oemNo1, [FromServices] OemCatalogImageService service, CancellationToken ct) =>
+            Results.Ok(await service.ListAsync(Uri.UnescapeDataString(oemNo1), ct)))
+            .WithName("AdminListOemCatalogImages").RequireAuthorization("ReadOnly").WithOpenApi();
+
+        group.MapPost("/products/images/{**oemNo1}", async (
+            string oemNo1, int slot, HttpRequest request, [FromServices] OemCatalogImageService service, HttpContext context, CancellationToken ct) =>
+        {
+            if (slot is < 1 or > 6) return Results.BadRequest(new { code = "CATALOG_IMAGE_SLOT_INVALID", detail = "图片槽位必须在 1-6 之间" });
+            if (!request.HasFormContentType) return Results.BadRequest(new { code = "CATALOG_IMAGE_FORM_REQUIRED", detail = "需 multipart/form-data" });
+            var file = (await request.ReadFormAsync(ct)).Files.GetFile("file");
+            if (file is null) return Results.BadRequest(new { code = "CATALOG_IMAGE_FILE_REQUIRED", detail = "缺 file 字段" });
+            try
+            {
+                var user = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? context.User.FindFirst("sub")?.Value ?? "admin";
+                await using var stream = file.OpenReadStream();
+                return Results.Ok(await service.UploadAsync(Uri.UnescapeDataString(oemNo1), (short)slot, stream, file.ContentType ?? "image/jpeg", user, ct));
+            }
+            catch (KeyNotFoundException ex) { return Results.NotFound(new { code = "OEM_CATALOG_PRODUCT_NOT_FOUND", detail = ex.Message }); }
+            catch (ArgumentException ex) { return Results.BadRequest(new { code = "OEM_NO_1_INVALID", detail = ex.Message }); }
+            catch (InvalidOperationException ex) { return Results.BadRequest(new { code = "CATALOG_IMAGE_INVALID", detail = ex.Message }); }
+        }).WithName("AdminUploadOemCatalogImage").RequireAuthorization("Admin").DisableAntiforgery().WithOpenApi();
+
+        group.MapDelete("/products/images/{**oemNo1}", async (string oemNo1, int slot, [FromServices] OemCatalogImageService service, CancellationToken ct) =>
+        {
+            try { await service.DeleteAsync(Uri.UnescapeDataString(oemNo1), (short)slot, ct); return Results.NoContent(); }
+            catch (KeyNotFoundException ex) { return Results.NotFound(new { code = "CATALOG_IMAGE_NOT_FOUND", detail = ex.Message }); }
+            catch (ArgumentException ex) { return Results.BadRequest(new { code = "OEM_NO_1_INVALID", detail = ex.Message }); }
+        }).WithName("AdminDeleteOemCatalogImage").RequireAuthorization("Admin").WithOpenApi();
 
         return app;
     }

@@ -80,6 +80,10 @@ test.describe('P1-E2E-3 管理员产品管理流程 (用户视角)', () => {
         await route.fulfill({ json: { oemNo1: 'SH 56212', oemNo1Display: 'SH 56212', productNameCandidates: ['Hydraulic Filter'], specPayload: { d1: '80', media: 'Glass Fiber' }, overrideValues: {}, overrideRowVersion: '123' } })
         return
       }
+      if (request.method() === 'GET' && path.includes('/products/images/')) {
+        await route.fulfill({ json: [] })
+        return
+      }
       if (request.method() === 'PUT' && decodeURIComponent(path).endsWith('/override/SH 56212')) {
         savedBody = request.postDataJSON() as Record<string, unknown>
         await route.fulfill({ json: { oemNo1: 'SH 56212', rowVersion: '124' } })
