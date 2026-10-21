@@ -75,6 +75,7 @@ public sealed class OemCatalogImageService
 
     public async Task DeleteAsync(string oemNo1, short slot, CancellationToken ct)
     {
+        if (slot is < 1 or > 6) throw new InvalidOperationException("目录图片槽位必须在 1-6 之间");
         var anchor = Normalize(oemNo1);
         const string sql = """
             DELETE FROM catalog.oem_product_images i USING catalog.oem_products p

@@ -691,6 +691,7 @@ public static class AdminOemCatalogEndpoints
             try { await service.DeleteAsync(Uri.UnescapeDataString(oemNo1), (short)slot, ct); return Results.NoContent(); }
             catch (KeyNotFoundException ex) { return Results.NotFound(new { code = "CATALOG_IMAGE_NOT_FOUND", detail = ex.Message }); }
             catch (ArgumentException ex) { return Results.BadRequest(new { code = "OEM_NO_1_INVALID", detail = ex.Message }); }
+            catch (InvalidOperationException ex) { return Results.BadRequest(new { code = "CATALOG_IMAGE_INVALID", detail = ex.Message }); }
         }).WithName("AdminDeleteOemCatalogImage").RequireAuthorization("Admin").WithOpenApi();
 
         return app;
