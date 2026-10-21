@@ -156,7 +156,10 @@ public sealed class OemCatalogImageService
     }
 
     private async Task<OemCatalogImageInfo> ToInfoAsync(short slot, string key, string contentType, long sizeBytes, string? uploadedBy, DateTime uploadedAt, CancellationToken ct)
-        => new(slot, key, _storage.GetPublicUrl(key) ?? _storage.GetUrl(key), contentType, sizeBytes, uploadedBy, uploadedAt);
+        // WHY: 未配置公开直链（如 R2 仅 S3 端点、无自定义域）时必须回退 API 代理路径。
+        //   GetUrl 返回的是 1 小时过期的预签名地址，写进接口响应/前端后被长期引用会失效，
+        //   且 URL 内含签名与凭据信息；与 AdminProductImageService / AdminProductService 行为保持一致。
+        => new(slot, key, _storage.GetPublicUrl(key) ?? $"/api/public/images/{key}", contentType, sizeBytes, uploadedBy, uploadedAt);
 
     private static async Task<bool> HasMatchingSignatureAsync(Stream stream, string contentType, CancellationToken ct)
     {

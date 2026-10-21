@@ -55,6 +55,15 @@ public sealed class OemCatalogImageServiceIntegrationTests
             listed[0].UploadedBy.Should().Be("tester-2");
             listed[0].ImageKey.Should().Be(replaced.ImageKey);
 
+            // 覆盖: 未配置公开直链（R2 无自定义域）时必须回退 API 代理路径，
+            //   禁止返回带签名、1 小时过期的预签名地址（前端会长引用导致裂图）。
+            var proxyStorage = new Mock<IObjectStorage>();
+            proxyStorage.Setup(s => s.GetPublicUrl(It.IsAny<string>())).Returns((string?)null);
+            var proxySut = new OemCatalogImageService(dataSource, proxyStorage.Object, CreateConfig());
+            var proxied = await proxySut.ListAsync(oemNo1, default);
+            proxied.Should().ContainSingle();
+            proxied[0].ImageUrl.Should().Be($"/api/public/images/{replaced.ImageKey}");
+
             await sut.DeleteAsync(oemNo1, 1, default);
             (await sut.ListAsync(oemNo1, default)).Should().BeEmpty();
             storage.Verify(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<Stream>(), "image/png", It.IsAny<CancellationToken>()), Times.Exactly(2));
