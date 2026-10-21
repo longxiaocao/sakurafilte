@@ -34,6 +34,14 @@ else
 fi
 echo "    使用环境文件: $ENV_FILE"
 
+# 2026-10-21 固化: 生产 api/web 容器由 compose 项目 sakurafilter-real 创建,
+#   而 postgres/meilisearch 属 sakura-prod。不带 -p 时 compose 以目录名推断项目,
+#   会把 api/web 视为“非本工程”从而去重建依赖, 导致 PG/Meili 短暂停机 (已实际发生)。
+#   故统一固定项目名, 且更新 api/web 时必须带 --no-deps, 绝不重建依赖容器。
+COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-sakurafilter-real}"
+echo "    Compose 项目: $COMPOSE_PROJECT_NAME"
+dc() { docker compose -p "$COMPOSE_PROJECT_NAME" -f docker-compose.prod.yml --env-file "$ENV_FILE" "$@"; }
+
 # 3. 备份 — REQUIRE_BACKUP=1 默认阻断 (发布前必须有可恢复备份)
 #    应急: REQUIRE_BACKUP=0 跳过 (仅限明确授权的紧急发布)
 echo "[2/9] 数据库备份 (--verify --upload)..."
@@ -55,11 +63,11 @@ fi
 
 # 4. 构建新 API 镜像 (必须先于 EF 迁移 — 新 C# migration 需要进镜像才能被 --migrate-db 执行)
 echo "[3/9] 构建新 API 镜像 (docker compose build api)..."
-docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" build api || { echo "[FAIL] API 镜像构建失败"; exit 1; }
+dc build api || { echo "[FAIL] API 镜像构建失败"; exit 1; }
 
 # 5. 停止 API (隔离: 迁移期间无新流量, 避免新 API 跑旧 schema)
 echo "[4/9] 停止 API (迁移隔离)..."
-docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" stop api || { echo "[FAIL] 停止 API 失败"; exit 1; }
+dc stop api || { echo "[FAIL] 停止 API 失败"; exit 1; }
 
 # 6. 迁移 (EF 用新镜像 --migrate-db + SQL, 含迁移后结构验证) — 任何失败立即退出
 echo "[5/9] 应用迁移 (EF --migrate-db 新镜像 + SQL + 结构验证)..."
@@ -97,13 +105,17 @@ else
     echo "           pwsh -File scripts/preflight-schema-check.ps1"
 fi
 
-# 7. 启动 PG + API (用刚构建的新镜像; --force-recreate 确保配置/镜像变更生效)
-echo "[6/9] 启动 postgres + api (--force-recreate, 新镜像)..."
-docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" up -d --force-recreate postgres api || { echo "[FAIL] 启动失败"; exit 1; }
+# 7. 启动 API (用刚构建的新镜像; --force-recreate 确保配置/镜像变更生效)
+#    2026-10-21: 不再随 api 一起重建 postgres —— 数据库重启会造成无谓停机,
+#    且 postgres 属另一 compose 项目, 由 --no-deps 保证不被牵连。
+echo "[6/9] 启动 api (--no-deps --force-recreate, 新镜像)..."
+dc up -d --no-deps --force-recreate api || { echo "[FAIL] 启动失败"; exit 1; }
 
 # 8. 其余服务常规更新 (web/meilisearch/minio/prometheus/grafana)
+#    2026-10-21: 按服务白名单更新, 不使用裸 `up -d --build` —— 后者会把 postgres 纳入
+#    本工程判定范围 (项目标签不一致时触发重建/停机), 与本脚本“只更新无状态服务”的意图冲突。
 echo "[7/9] 构建并更新其余服务..."
-docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" up -d --build || { echo "[FAIL] 常规更新失败"; exit 1; }
+dc up -d --no-deps --build web meilisearch minio prometheus grafana || { echo "[FAIL] 常规更新失败"; exit 1; }
 
 # 9. 验证 max_connections + 健康检查 (业务探针, 失败退出)
 echo "[8/9] 验证 max_connections..."
