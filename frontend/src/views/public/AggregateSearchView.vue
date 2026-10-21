@@ -234,6 +234,7 @@ function clearBatch() {
   batchError.value = ''
   batchTotal.value = 0; batchHits.value = 0; batchMiss.value = 0; batchElapsedMs.value = 0
   sessionStorage.removeItem(batchStateKey)
+  // 清空批量上下文后交还给普通高级搜索：保留既有结果，但不残留批量分区与统计。
 }
 
 function persistBatchState() {
@@ -834,7 +835,10 @@ onBeforeUnmount(() => {
           <h2 class="text-sm font-medium leading-tight">批量查询结果</h2>
           <span v-if="batchTotal > 0" class="text-xs leading-tight text-muted">共 {{ batchTotal }} 个 OEM，命中 {{ batchHits }} / 未命中 {{ batchMiss }}，耗时 {{ batchElapsedMs }} ms</span>
         </div>
-        <el-button size="small" @click="openBatchSearch">重新批量查询</el-button>
+        <div class="flex items-center gap-2">
+          <el-button size="small" data-testid="batch-clear-btn" @click="clearBatch">清空批量结果</el-button>
+          <el-button size="small" @click="openBatchSearch">重新批量查询</el-button>
+        </div>
       </div>
 
       <div v-if="batchError" class="text-red-600 text-sm mb-2">{{ batchError }}</div>

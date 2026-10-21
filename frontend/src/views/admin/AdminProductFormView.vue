@@ -698,7 +698,8 @@ onBeforeUnmount(() => {
                 v-model="form.mr1"
                 maxlength="10"
                 pattern="[A-Za-z0-9]{1,10}"
-                placeholder="可选，1-10 位字母+数字"
+                :disabled="embedded && !isEdit"
+                :placeholder="embedded && !isEdit ? '待客户定义，当前流程不填写' : '可选，1-10 位字母+数字'"
                 show-word-limit
               />
             </el-form-item>
