@@ -112,6 +112,8 @@ test.describe('P1-E2E-3 管理员产品管理流程 (用户视角)', () => {
       const path = new URL(request.url()).pathname
       if (request.method() === 'GET' && path.endsWith('/product-management')) {
         await route.fulfill({ json: { page: 1, pageSize: 50, total: 1, items: [{ id: 0, isCatalog: true, oemNoDisplay: 'SH 56212', mr1: null }] } })
+      } else if (request.method() === 'GET' && path.includes('/products/images/')) {
+        await route.fulfill({ json: [] })
       } else if (request.method() === 'GET') {
         await route.fulfill({ json: { oemNo1: 'SH 56212', oemNo1Display: 'SH 56212', productNameCandidates: ['Hydraulic Filter'], specPayload: {}, overrideValues: {}, overrideRowVersion: '123' } })
       } else {
