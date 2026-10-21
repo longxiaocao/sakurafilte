@@ -73,7 +73,8 @@ services:
       Minio__AccessKey: "${MINIO_ROOT_USER}"
       Minio__SecretKey: "${MINIO_ROOT_PASSWORD}"
       Minio__BucketName: "sakurafilter"
-      Minio__PublicEndpoint: "http://localhost:9000"
+      # 2026-10-21: 生产改为相对路径 (经 nginx /media 反代到 MinIO), 避免返回浏览器不可达的 localhost:9000
+      Minio__PublicEndpoint: "${MINIO_PUBLIC_ENDPOINT:-/media/sakurafilter}"
       Minio__UseSSL: "false"
       R2__Endpoint: "${R2_ENDPOINT:-}"
       R2__AccessKeyId: "${R2_ACCESS_KEY_ID:-}"
