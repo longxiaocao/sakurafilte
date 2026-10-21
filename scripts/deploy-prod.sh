@@ -18,10 +18,27 @@ cd "$(dirname "$0")/.."
 
 echo "===== SakuraFilter 生产部署 ====="
 
-# 1. 拉取最新代码
+# 1. 发布来源校验与拉取最新代码
 echo "[1/9] 拉取 master 最新..."
-git fetch origin || { echo "[FAIL] git fetch 失败"; exit 1; }
-git pull origin master || { echo "[FAIL] git pull 失败 (有未提交改动? 用 git status 检查)"; exit 1; }
+DEPLOY_BRANCH="${DEPLOY_BRANCH:-master}"
+ALLOW_DIRTY_DEPLOY="${ALLOW_DIRTY_DEPLOY:-0}"
+CURRENT_BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null || true)
+if [ -z "$CURRENT_BRANCH" ]; then
+    echo "[FAIL] 发布目录处于 detached HEAD，拒绝继续"
+    exit 1
+fi
+if [ "$CURRENT_BRANCH" != "$DEPLOY_BRANCH" ]; then
+    echo "[FAIL] 当前分支为 $CURRENT_BRANCH，目标发布分支为 $DEPLOY_BRANCH"
+    echo "       如需发布其他分支，请显式设置 DEPLOY_BRANCH=<branch>"
+    exit 1
+fi
+if [ "$ALLOW_DIRTY_DEPLOY" != "1" ] && [ -n "$(git status --porcelain)" ]; then
+    echo "[FAIL] 工作树存在未提交改动，拒绝发布 (如确需应急发布请显式设置 ALLOW_DIRTY_DEPLOY=1)"
+    git status --short
+    exit 1
+fi
+git fetch origin "$DEPLOY_BRANCH" || { echo "[FAIL] git fetch 失败"; exit 1; }
+git pull --ff-only origin "$DEPLOY_BRANCH" || { echo "[FAIL] git pull --ff-only 失败 (请先处理分支漂移或本地改动)"; exit 1; }
 
 # 2. env 检查。优先 .env.prod，兼容早期文档中的 .env，禁止混用两份不同密钥。
 if [ -f .env.prod ]; then
