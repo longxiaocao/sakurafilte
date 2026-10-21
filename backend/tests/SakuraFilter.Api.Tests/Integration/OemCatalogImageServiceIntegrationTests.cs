@@ -97,6 +97,123 @@ public sealed class OemCatalogImageServiceIntegrationTests
         await act.Should().ThrowAsync<KeyNotFoundException>();
     }
 
+    [Fact]
+    public async Task UploadAsync_DatabaseWriteFails_CleansUpNewObjectAndKeepsExistingRecord()
+    {
+        // 覆盖: 阶段 5 失败一致性 — 对象已上传但数据库替换失败时, 新对象被清理且旧记录/旧对象不丢
+        if (_connectionString is null) { _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests"); return; }
+
+        var oemNo1 = $"E2E{Guid.NewGuid():N}"[..16];
+        var batchId = await CreateCatalogProductAsync(oemNo1);
+        var storage = CreateStorageMock();
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        var sut = new OemCatalogImageService(dataSource, storage.Object, CreateConfig());
+        try
+        {
+            await using var original = new MemoryStream(PngSignature());
+            var existing = await sut.UploadAsync(oemNo1, 1, original, "image/png", "tester", default);
+
+            await CreateFailingImageWriteTriggerAsync();
+            var newKey = $"catalog-products/{oemNo1.ToUpperInvariant()}/1.jpg";
+            await using var replacement = new MemoryStream(JpegSignature());
+            var act = () => sut.UploadAsync(oemNo1, 1, replacement, "image/jpeg", "tester", default);
+            await act.Should().ThrowAsync<PostgresException>();
+
+            storage.Verify(s => s.DeleteAsync(newKey, It.IsAny<CancellationToken>()), Times.Once);
+            storage.Verify(s => s.DeleteAsync(existing.ImageKey, It.IsAny<CancellationToken>()), Times.Never);
+            var listed = await sut.ListAsync(oemNo1, default);
+            listed.Should().ContainSingle();
+            listed[0].ImageKey.Should().Be(existing.ImageKey);
+        }
+        finally
+        {
+            await DropFailingImageWriteTriggerAsync();
+            await DeleteCatalogProductAsync(oemNo1, batchId);
+        }
+    }
+
+    [Fact]
+    public async Task UploadAsync_DatabaseWriteFailsWithoutExistingRow_CleansUpUploadedObject()
+    {
+        // 覆盖: 阶段 5 失败一致性 — 首次上传数据库失败时不留下孤儿对象与孤儿记录
+        if (_connectionString is null) { _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests"); return; }
+
+        var oemNo1 = $"E2E{Guid.NewGuid():N}"[..16];
+        var batchId = await CreateCatalogProductAsync(oemNo1);
+        var storage = CreateStorageMock();
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        var sut = new OemCatalogImageService(dataSource, storage.Object, CreateConfig());
+        try
+        {
+            await CreateFailingImageWriteTriggerAsync();
+            var key = $"catalog-products/{oemNo1.ToUpperInvariant()}/1.png";
+            await using var image = new MemoryStream(PngSignature());
+            var act = () => sut.UploadAsync(oemNo1, 1, image, "image/png", "tester", default);
+            await act.Should().ThrowAsync<PostgresException>();
+
+            storage.Verify(s => s.DeleteAsync(key, It.IsAny<CancellationToken>()), Times.Once);
+            (await sut.ListAsync(oemNo1, default)).Should().BeEmpty();
+        }
+        finally
+        {
+            await DropFailingImageWriteTriggerAsync();
+            await DeleteCatalogProductAsync(oemNo1, batchId);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteAsync_StorageFailure_RemovesDatabaseRecordWithoutThrowing()
+    {
+        // 覆盖: 阶段 5 失败一致性 — 对象删除失败不抛出, 数据库记录已删除且可重试语义明确
+        if (_connectionString is null) { _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests"); return; }
+
+        var oemNo1 = $"E2E{Guid.NewGuid():N}"[..16];
+        var batchId = await CreateCatalogProductAsync(oemNo1);
+        var storage = CreateStorageMock();
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        var sut = new OemCatalogImageService(dataSource, storage.Object, CreateConfig());
+        try
+        {
+            await using var image = new MemoryStream(PngSignature());
+            await sut.UploadAsync(oemNo1, 1, image, "image/png", "tester", default);
+            storage.Setup(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new IOException("storage down"));
+
+            await sut.Invoking(x => x.DeleteAsync(oemNo1, 1, default)).Should().NotThrowAsync();
+
+            (await sut.ListAsync(oemNo1, default)).Should().BeEmpty();
+        }
+        finally
+        {
+            await DeleteCatalogProductAsync(oemNo1, batchId);
+        }
+    }
+
+    private async Task CreateFailingImageWriteTriggerAsync()
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            CREATE OR REPLACE FUNCTION public.it_fail_catalog_image_write() RETURNS trigger
+            LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected image write failure'; END $$;
+            DROP TRIGGER IF EXISTS it_fail_catalog_image_write ON catalog.oem_product_images;
+            CREATE TRIGGER it_fail_catalog_image_write BEFORE INSERT OR UPDATE ON catalog.oem_product_images
+            FOR EACH ROW EXECUTE FUNCTION public.it_fail_catalog_image_write();
+            """, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task DropFailingImageWriteTriggerAsync()
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            DROP TRIGGER IF EXISTS it_fail_catalog_image_write ON catalog.oem_product_images;
+            DROP FUNCTION IF EXISTS public.it_fail_catalog_image_write();
+            """, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
     private static Mock<IObjectStorage> CreateStorageMock()
     {
         var storage = new Mock<IObjectStorage>();
@@ -144,4 +261,6 @@ public sealed class OemCatalogImageServiceIntegrationTests
     }
 
     private static byte[] PngSignature() => new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+
+    private static byte[] JpegSignature() => new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 };
 }

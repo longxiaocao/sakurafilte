@@ -92,4 +92,41 @@ describe('产品管理路由契约', () => {
     // 后端返回的可读错误优先展示
     expect(view).toContain('e?.response?.data?.detail')
   })
+
+  it('OEM 目录编辑：单表单跨分区、MR.1 不写入、失败与并发可恢复', () => {
+    // 覆盖: 阶段 5 目录编辑器与图片服务收口
+    const view = fs.readFileSync(path.resolve(__dirname, '../../src/views/admin/AdminProductsView.vue'), 'utf8')
+
+    // 分区共享同一份表单对象；切换标签不重建草稿，避免未保存输入丢失
+    const formDefinition = view.slice(view.indexOf('const catalogEditForm'), view.indexOf('const catalogEditImages'))
+    expect(formDefinition).not.toContain('mr1')
+    expect(view).not.toContain('@tab-change')
+    for (const field of ['productName1', 'media', 'mediaModel', 'remark']) {
+      expect(view).toContain(`v-model="catalogEditForm.${field}"`)
+    }
+    // 尺寸分区用同一表单对象的动态键渲染，切换分区不产生第二份草稿
+    expect(view).toContain('v-model="catalogEditForm[key]"')
+
+    // 目录编辑/覆盖值保存只能走 oemCatalogApi，绝不回落到旧 products 端点
+    const editBlock = view.slice(view.indexOf('async function editProduct'), view.indexOf('async function viewHistory'))
+    expect(editBlock).toContain('oemCatalogApi.detail')
+    expect(editBlock).toContain('await loadCatalogImages()')
+    expect(editBlock).toContain('oemCatalogApi.updateOverride')
+    expect(editBlock).not.toContain('adminProductApi')
+
+    // 并发冲突有独立提示，且不关闭抽屉（可重新打开恢复）；保存按钮有 loading
+    expect(view).toContain('CATALOG_OVERRIDE_CONFLICT')
+    expect(view).toContain('目录已被其他用户修改，请关闭后重新打开再保存')
+    expect(view).toContain(':loading="catalogEditSaving"')
+    expect(view).toContain(':loading="catalogEditImageSaving"')
+    expect(view).toContain(':disabled="catalogEditImageSaving"')
+
+    // 图片写操作后刷新列表，失败时保留可重试状态
+    const uploadBlock = view.slice(view.indexOf('async function uploadCatalogImage'), view.indexOf('async function removeCatalogImage'))
+    expect(uploadBlock).toContain('await loadCatalogImages()')
+    expect(uploadBlock).toContain('finally')
+    expect(uploadBlock).toContain('catalogEditImageSaving.value = false')
+    const removeBlock = view.slice(view.indexOf('async function removeCatalogImage'), view.indexOf('async function editProduct'))
+    expect(removeBlock).toContain('await loadCatalogImages()')
+  })
 })

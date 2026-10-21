@@ -59,6 +59,7 @@
 <!-- #45 行尾伪冲突: 以三方 LF 归一流水线解合并冲突 | .gitattributes(缺) / 合并工具链 | 状态: 有效 -->
 <!-- #46 目录高级筛选: 统一联想入口 + 尺寸范围前置校验 + 清空丢弃返回上下文 | frontend/src/utils/catalog-suggest.ts + Api/Endpoints/AdminOemCatalogEndpoints.cs | 状态: 有效 -->
 <!-- #47 正式 OEM 机型启停: 停用状态落在字典行 + 公开侧默认过滤 | backend/migrations/047_oem_machine_enabled.sql + Api/Services/MachineDictService.cs | 状态: 有效 -->
+<!-- #48 目录图片失败一致性 + 覆盖值并发 409 + 编辑单表单跨分区 | Api/Services/OemCatalogImageService.cs + views/admin/AdminProductsView.vue | 状态: 有效 -->
 
 ---
 
@@ -859,3 +860,14 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 把启停开关并入管理页主列表: 主列表走 legacy `public.dict_machine` CRUD，id 空间与 catalog 不同，混用会误改数据 → 改为独立"正式机型启停"对话框
 约束: 「全部停用」与「表未迁移」语义必须区分——所有正式字典查询在结果为空时额外 `HasOemDictionaryRowsAsync` 判断，仅当表内无任何行时才回退 legacy / `machine_applications`，避免停用机型经兜底泄漏。迁移 047 含回滚说明；`refresh_oem_machine_dictionary` 重建后需重启 API 或手动清缓存（函数本身不碰应用缓存）。
 关联文件: backend/migrations/047_oem_machine_enabled.sql, backend/src/SakuraFilter.Core/Entities/Product.cs, backend/src/SakuraFilter.Infrastructure/Data/ProductDbContext.cs, backend/src/SakuraFilter.Infrastructure/Data/Configurations/OemMachineDictionaryConfiguration.cs, backend/src/SakuraFilter.Api/Services/OemCatalogCacheKeys.cs, backend/src/SakuraFilter.Api/Services/MachineDictService.cs, backend/src/SakuraFilter.Api/Services/PublicTypeaheadService.cs, backend/src/SakuraFilter.Api/Services/OemBrandDictService.cs, backend/src/SakuraFilter.Api/Controllers/PublicMachineBrandsController.cs, backend/src/SakuraFilter.Api/Endpoints/DictionaryEndpoints.cs, backend/src/SakuraFilter.Api/Endpoints/AdminMachineTreeEndpoints.cs, frontend/src/api/index.ts, frontend/src/views/admin/AdminMachinesView.vue, frontend/tests/e2e/admin-machine-visibility.spec.ts
+
+#48 目录图片失败一致性 + 覆盖值并发 409 + 编辑单表单跨分区 (2026-10-21)
+决策: 目录图片写操作以"数据库为准、对象存储可回收"排序——上传先读旧键、写对象、再写库，库写失败时仅当新键≠旧键才删除新对象并记日志；删除先删库行、再删对象，对象删除失败只记录 Key 不向用户抛错。覆盖值保存 409（`CATALOG_OVERRIDE_CONFLICT`）给出"关闭后重新打开再保存"的独立提示并保持抽屉打开。编辑抽屉四个分区（基础/尺寸/性能/图片）共享单个 `catalogEditForm` 响应式对象，切换标签不重建草稿。
+理由: 原实现先写对象再写库且失败不清理，会留下无引用的孤儿对象；同键覆盖（如 png→png）时旧记录仍指向该键，若无条件删除会制造"记录存在但对象缺失"的更坏状态。删除先删库行后删对象可保证幂等重试语义：重试只会得到 404，而不是让用户误以为删除未完成。分区各自维护草稿会在切换时静默丢弃未保存输入，单对象是成本最低且可验证的方案。
+排除方案:
+  - 事务内两阶段提交（对象存储不支持事务）: 只能做补偿，补偿规则同上
+  - 删除时先删对象再删库行: 对象删除成功而库删除失败会产生指向缺失对象的记录
+  - 分区独立草稿 + 汇总合并: 增加同步逻辑与遗漏合并风险，收益为零
+  - 覆盖值 409 自动重载并覆盖本地输入: 用户未保存的编辑被静默丢弃
+约束: 目录编辑链路只能调用 `/api/admin/oem-catalog/**`（`oemCatalogApi`），绝不回落到旧 `products` 端点；覆盖值载荷对象来自 `catalogEditForm`，MR.1 不在其中且界面只读展示。E2E 用 `page.on('request')` 断言无 `/api/admin/products` 请求，并 mock 500/409 验证失败可恢复。
+关联文件: backend/src/SakuraFilter.Api/Services/OemCatalogImageService.cs, backend/tests/SakuraFilter.Api.Tests/Integration/OemCatalogImageServiceIntegrationTests.cs, frontend/src/views/admin/AdminProductsView.vue, frontend/tests/e2e/admin-oem-catalog-edit-images.spec.ts, frontend/tests/unit/admin-products-route-contract.test.ts

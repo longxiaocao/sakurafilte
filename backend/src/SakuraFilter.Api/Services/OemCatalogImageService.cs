@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using NpgsqlTypes;
 using SakuraFilter.Core.Interfaces;
@@ -11,12 +12,18 @@ public sealed class OemCatalogImageService
     private readonly NpgsqlDataSource _dataSource;
     private readonly IObjectStorage _storage;
     private readonly IConfiguration _configuration;
+    private readonly ILogger<OemCatalogImageService> _logger;
 
-    public OemCatalogImageService(NpgsqlDataSource dataSource, IObjectStorage storage, IConfiguration configuration)
+    public OemCatalogImageService(
+        NpgsqlDataSource dataSource,
+        IObjectStorage storage,
+        IConfiguration configuration,
+        ILogger<OemCatalogImageService>? logger = null)
     {
         _dataSource = dataSource;
         _storage = storage;
         _configuration = configuration;
+        _logger = logger ?? NullLogger<OemCatalogImageService>.Instance;
     }
 
     public async Task<IReadOnlyList<OemCatalogImageInfo>> ListAsync(string oemNo1, CancellationToken ct)
@@ -56,6 +63,9 @@ public sealed class OemCatalogImageService
             throw new InvalidOperationException("图片内容与声明的类型不匹配");
         var key = $"catalog-products/{anchor}/{slot}.{ext}";
         var productId = await ResolveIdAsync(anchor, ct) ?? throw new KeyNotFoundException($"OEM NO 1 不存在: {oemNo1}");
+        // WHY 先读旧键: 对象存储写入成功但数据库失败时, 只有「新键与旧键不同」才能安全删除新对象;
+        //      同键覆盖时旧记录仍指向该键, 删除会让数据库留下指向缺失对象的记录。
+        var previousKey = await FindExistingKeyAsync(productId, slot, ct);
         await _storage.UploadAsync(key, stream, contentType, ct);
         const string sql = """
             INSERT INTO catalog.oem_product_images (oem_product_id, slot, image_key, content_type, size_bytes, uploaded_by)
@@ -65,15 +75,50 @@ public sealed class OemCatalogImageService
                 uploaded_by = EXCLUDED.uploaded_by, uploaded_at = now()
             RETURNING uploaded_at;
             """;
+        DateTime uploadedAt;
+        try
+        {
+            await using var command = _dataSource.CreateCommand(sql);
+            command.Parameters.AddWithValue("product_id", productId);
+            command.Parameters.AddWithValue("slot", slot);
+            command.Parameters.AddWithValue("image_key", key);
+            command.Parameters.AddWithValue("content_type", contentType);
+            command.Parameters.AddWithValue("size_bytes", stream.Length);
+            command.Parameters.AddWithValue("uploaded_by", NpgsqlDbType.Text, (object?)uploadedBy ?? DBNull.Value);
+            uploadedAt = (DateTime)(await command.ExecuteScalarAsync(ct))!;
+        }
+        catch (Exception ex)
+        {
+            await TryCleanupOrphanObjectAsync(key, previousKey, ex, ct);
+            throw;
+        }
+        return await ToInfoAsync(slot, key, contentType, stream.Length, uploadedBy, uploadedAt, ct);
+    }
+
+    /// <summary>
+    /// 数据库写入失败后清理刚上传、且未被旧记录引用的对象；清理本身失败只记日志，不掩盖原始异常。
+    /// </summary>
+    private async Task TryCleanupOrphanObjectAsync(string key, string? previousKey, Exception cause, CancellationToken ct)
+    {
+        if (previousKey == key) return;
+        try
+        {
+            await _storage.DeleteAsync(key, ct);
+            _logger.LogWarning(cause, "目录图片数据库写入失败，已清理本次上传对象 Key={Key}", key);
+        }
+        catch (Exception cleanupEx)
+        {
+            _logger.LogError(cleanupEx, "目录图片数据库写入失败且清理对象失败，需人工清理 Key={Key}", key);
+        }
+    }
+
+    private async Task<string?> FindExistingKeyAsync(long productId, short slot, CancellationToken ct)
+    {
+        const string sql = "SELECT image_key FROM catalog.oem_product_images WHERE oem_product_id = @product_id AND slot = @slot";
         await using var command = _dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue("product_id", productId);
         command.Parameters.AddWithValue("slot", slot);
-        command.Parameters.AddWithValue("image_key", key);
-        command.Parameters.AddWithValue("content_type", contentType);
-        command.Parameters.AddWithValue("size_bytes", stream.Length);
-        command.Parameters.AddWithValue("uploaded_by", NpgsqlDbType.Text, (object?)uploadedBy ?? DBNull.Value);
-        var uploadedAt = (DateTime)(await command.ExecuteScalarAsync(ct))!;
-        return await ToInfoAsync(slot, key, contentType, stream.Length, uploadedBy, uploadedAt, ct);
+        return await command.ExecuteScalarAsync(ct) as string;
     }
 
     public async Task DeleteAsync(string oemNo1, short slot, CancellationToken ct)
@@ -90,7 +135,16 @@ public sealed class OemCatalogImageService
         command.Parameters.AddWithValue("slot", slot);
         var key = await command.ExecuteScalarAsync(ct) as string;
         if (key is null) throw new KeyNotFoundException($"目录图片不存在: {oemNo1}/{slot}");
-        await _storage.DeleteAsync(key, ct);
+        try
+        {
+            await _storage.DeleteAsync(key, ct);
+        }
+        catch (Exception ex)
+        {
+            // WHY 数据库行已删除: 此时重试只会得到 404, 抛错会让用户误以为删除未完成;
+            //      残留对象单独记录 Key, 交由孤儿对象清理流程处理。
+            _logger.LogError(ex, "目录图片记录已删除但对象删除失败，需人工清理 Key={Key}", key);
+        }
     }
 
     private async Task<long?> ResolveIdAsync(string anchor, CancellationToken ct)
