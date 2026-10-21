@@ -21,6 +21,7 @@
 - `backend/migrations/`: SQL 迁移，按文件名顺序；`run-migrations.sh` 以 `__sakura_migrations` 幂等登记。OEM 切库相关：`035_oem_catalog_serving.sql`（`oem_key`/派生分类）、`036_catalog_to_public_cutover.sql`（catalog → public 投影）、`037_products_meili_safe_ids.sql`（`mr_1` 净化为 Meili 安全 ID + `oem_2` 回填）、`038_supplement_product_category.sql`（派生分类规则 v2：交叉引用名主判据 + OEM 前缀兜底）、`039_machine_mr1_bindings.sql`（机型-MR.1 批量绑定关系表；此前实体/DbContext 已声明但 EF 与 SQL 迁移均缺建表脚本，属补齐）
 - `scripts/`: 部署/迁移运维脚本 —— `deploy-prod.sh`（生产发布 9 步；第 5 步迁移、第 5.5 步 schema 闸门）、`migrate.sh`（EF `--migrate-db` + SQL 迁移，历史表 `__sakura_migrations`，含结构验证）、`preflight-schema-check.ps1`（部署前 schema 闸门：迁移登记完整性 + CREATE TABLE/ADD COLUMN 落地比对，失败阻断 API 启动）、`backup-db.sh`、`check-migration-uniqueness.ps1`
 - `frontend/src/api/`: `types.ts` + `index.ts`（契约层）；`utils/http.ts`（axios 拦截器）
+- `frontend/src/utils/`: `format-dimension.ts`（尺寸 mm/空值展示）、`catalog-suggest.ts`（目录筛选联想统一入口）、`admin-product-list-state.ts`（列表返回上下文）
 - `frontend/src/views/public/`: 搜索/详情/对比；`frontend/src/views/admin/`: 后台各管理页
 
 ## 数据库 Schema
@@ -45,6 +46,8 @@
 - GET `/api/admin/oem-catalog/products/{**oemNo1}` → 单条详情（catch-all，支持含斜杠编号）
 - GET `/api/admin/oem-catalog/products/xrefs/{**oemNo1}` → 交叉号分页
 - GET `/api/admin/oem-catalog/products/applications/{**oemNo1}` → 机型适配分页
+- GET `/api/admin/oem-catalog/product-management?...` → 产品管理列表（17 字段筛选 + D1–D4/H1–H4 范围 + 容差 1/5/10）；`min > max` 返回 400 `SIZE_RANGE_INVALID`
+- GET `/api/admin/oem-catalog/product-management/typeahead?field=&q=` → 文本字段联想；`q` 先经 `NormalizeManagementSearch` 剥离特殊字符，少于 2 个字母数字返回空数组
 - PUT `/api/admin/oem-catalog/products/mr1/{**oemNo1}` → 设置 MR.1 映射（调 `catalog.set_oem_mr1_mapping`）
 - 均要求 JWT `Admin` 策略（role=admin）
 
