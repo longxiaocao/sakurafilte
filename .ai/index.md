@@ -1,7 +1,7 @@
 # 项目知识索引
 
 > 维护：随 `.ai/decisions.md` 同步更新；门控通过后做路径比对（规则 §5.2.1 第 6 步）。
-> 更新时间：2026-10-04
+> 更新时间：2026-10-21
 
 ## 技术栈
 
@@ -13,12 +13,13 @@
 ## 核心模块
 
 - `backend/src/SakuraFilter.Api/`: `Endpoints/`（minimal API，统一在 `Extensions/EndpointRouteBuilderExtensions.cs` 注册）、`Services/`、`Controllers/`（MVC/Razor）、`Pages/`（SEO 详情页）
+  - 目录/字典服务：`Services/MachineDictService.cs`（正式机型字典查询 + 启停）、`Services/OemCatalogCacheKeys.cs`（缓存键与可见性世代号）、`Services/OemBrandDictService.cs`（品牌软删除）、`Services/PublicTypeaheadService.cs`（公开联想，按世代号失效）
 - `backend/src/SakuraFilter.Core/`: `Entities/`、`DTOs/`、`Interfaces/`、`Validation/`
 - `backend/src/SakuraFilter.Infrastructure/`: `Data/ProductDbContext.cs`、`Storage/`（MinIO 实现）
 - `backend/src/SakuraFilter.Etl/`: Excel 导入 + `Staging/`（OEM staging 清洗/映射，030–034 迁移建立）
 - `backend/src/SakuraFilter.Search/`: `MeiliSearchProvider`（主）、`PostgresSearchProvider`（fallback）、`ResilientSearchProvider`（弹性包装）
 - `backend/src/SakuraFilter.Cli/`: 运维 CLI（孤儿图片清理、OEM staging 导入/清洗/映射/发布）
-- `backend/migrations/`: SQL 迁移，按文件名顺序；`run-migrations.sh` 以 `__sakura_migrations` 幂等登记。OEM 切库相关：`035_oem_catalog_serving.sql`（`oem_key`/派生分类）、`036_catalog_to_public_cutover.sql`（catalog → public 投影）、`037_products_meili_safe_ids.sql`（`mr_1` 净化为 Meili 安全 ID + `oem_2` 回填）、`038_supplement_product_category.sql`（派生分类规则 v2：交叉引用名主判据 + OEM 前缀兜底）、`039_machine_mr1_bindings.sql`（机型-MR.1 批量绑定关系表；此前实体/DbContext 已声明但 EF 与 SQL 迁移均缺建表脚本，属补齐）
+- `backend/migrations/`: SQL 迁移，按文件名顺序；`run-migrations.sh` 以 `__sakura_migrations` 幂等登记。OEM 切库相关：`035_oem_catalog_serving.sql`（`oem_key`/派生分类）、`036_catalog_to_public_cutover.sql`（catalog → public 投影）、`037_products_meili_safe_ids.sql`（`mr_1` 净化为 Meili 安全 ID + `oem_2` 回填）、`038_supplement_product_category.sql`（派生分类规则 v2：交叉引用名主判据 + OEM 前缀兜底）、`039_machine_mr1_bindings.sql`（机型-MR.1 批量绑定关系表；此前实体/DbContext 已声明但 EF 与 SQL 迁移均缺建表脚本，属补齐）、`047_oem_machine_enabled.sql`（正式机型字典 `is_enabled`/`disabled_at`/`disabled_by` + 刷新函数继承停用状态）
 - `scripts/`: 部署/迁移运维脚本 —— `deploy-prod.sh`（生产发布 9 步；第 5 步迁移、第 5.5 步 schema 闸门）、`migrate.sh`（EF `--migrate-db` + SQL 迁移，历史表 `__sakura_migrations`，含结构验证）、`preflight-schema-check.ps1`（部署前 schema 闸门：迁移登记完整性 + CREATE TABLE/ADD COLUMN 落地比对，失败阻断 API 启动）、`backup-db.sh`、`check-migration-uniqueness.ps1`
 - `frontend/src/api/`: `types.ts` + `index.ts`（契约层）；`utils/http.ts`（axios 拦截器）
 - `frontend/src/utils/`: `format-dimension.ts`（尺寸 mm/空值展示）、`catalog-suggest.ts`（目录筛选联想统一入口）、`admin-product-list-state.ts`（列表返回上下文）
@@ -28,7 +29,7 @@
 
 - `public`: 正式业务表（products / cross_references / machine_applications 等）。**2026-10-01 起由 `catalog` 投影重建**（旧数据已清除）：`mr_1 = catalog.oem_key`、`oem_no_normalized = oem_key`、`type = catalog.product_category`；行数 48,733 / 529,499 / 709,843。分类由 `catalog.refresh_product_categories()` 计算（交叉引用名关键词 ×2 + 候选名关键词 ×1 打分，全未命中按 OEM NO 1 首段前缀兜底），`catalog.oem_products.product_category` 与 `public.products.type` 及 Meili `type` facet 三层已对齐
 - `staging`: OEM 导入暂存（raw → clean → mapping candidates）
-- `catalog`: OEM 锚点目录（oem_products / oem_cross_references / oem_machine_applications / oem_mr1_mappings / oem_import_runs）
+- `catalog`: OEM 锚点目录（oem_products / oem_cross_references / oem_machine_applications / oem_mr1_mappings / oem_import_runs / oem_machine_dictionary）
 - 关键约定：`mr_1` 为 Meili 文档主键，字符集受限 `^[A-Za-z0-9_-]{1,50}$`；`oem_no_1_normalized` 保留空格，`oem_key`/`oem_no_normalized` 去空格大写
 
 ## 关键接口（公开搜索，2026-10-01 切库后）
@@ -49,6 +50,9 @@
 - GET `/api/admin/oem-catalog/product-management?...` → 产品管理列表（17 字段筛选 + D1–D4/H1–H4 范围 + 容差 1/5/10）；`min > max` 返回 400 `SIZE_RANGE_INVALID`
 - GET `/api/admin/oem-catalog/product-management/typeahead?field=&q=` → 文本字段联想；`q` 先经 `NormalizeManagementSearch` 剥离特殊字符，少于 2 个字母数字返回空数组
 - PUT `/api/admin/oem-catalog/products/mr1/{**oemNo1}` → 设置 MR.1 映射（调 `catalog.set_oem_mr1_mapping`）
+- GET `/api/admin/dict/machines?q=&includeDeleted=&includeDisabled=` → 正式机型字典列表（默认 `includeDisabled=true`，管理侧可见停用项）；`GET /api/admin/machine-tree?includeDisabled=` 同语义
+- POST `/api/admin/dict/machines/{id}/disable|enable` → 机型启停（`Operator` 策略；幂等；写后清 `machine_tree`/`machine_tree:include_disabled`/`machine-catalog-dto` 并自增可见性世代号）
+- 公开侧 `/api/public/machine-brands*` 与 typeahead 默认过滤 `is_enabled=false` 与软删除品牌；仅当字典表无任何行时才回退 legacy `dict_machine` / `machine_applications`
 - 均要求 JWT `Admin` 策略（role=admin）
 
 ## 前端路由
@@ -56,6 +60,7 @@
 - `/search/aggregate` → `views/public/AggregateSearchView.vue`：**公开搜索统一入口**（合并原高级搜索与高级筛选为「高级搜索与筛选」面板；顶部融合搜索框 / 中部高级搜索与筛选展开区 / 下部批量 OEM 查询结果分区）
 - `/public/search` → `views/public/PublicSearchView.vue`：**保留路由不重定向**，承载「产品对比内嵌视图」(`?compare=<ids>`)；仅导航入口统一指向 `/search/aggregate`（ADR #42）
 - `/admin/oem-catalog` → `views/admin/AdminOemCatalogView.vue`（后台菜单 key `oem-catalog`）
+- `/admin/dict/machines` → `views/admin/AdminMachinesView.vue`：legacy `dict_machine` CRUD 主列表 + 独立「正式机型启停」对话框（`data-testid="oem-machine-toggle-btn"`，避免两套 id 空间混用）
 - 其余后台页 `requireAuth`；`/admin/ops?tab=etl` 为 ETL 入口
 
 ## 命名约定
