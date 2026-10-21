@@ -13,7 +13,7 @@
 ## 核心模块
 
 - `backend/src/SakuraFilter.Api/`: `Endpoints/`（minimal API，统一在 `Extensions/EndpointRouteBuilderExtensions.cs` 注册）、`Services/`、`Controllers/`（MVC/Razor）、`Pages/`（SEO 详情页）
-  - 目录/字典服务：`Services/MachineDictService.cs`（正式机型字典查询 + 启停）、`Services/OemCatalogCacheKeys.cs`（缓存键与可见性世代号）、`Services/OemBrandDictService.cs`（品牌软删除）、`Services/PublicTypeaheadService.cs`（公开联想，按世代号失效）
+  - 目录/字典服务：`Services/MachineDictService.cs`（正式机型字典查询 + 启停）、`Services/OemCatalogCacheKeys.cs`（缓存键与可见性世代号）、`Services/OemBrandDictService.cs`（品牌软删除）、`Services/PublicTypeaheadService.cs`（公开联想，按世代号失效）、`Services/OemCatalogImageService.cs`（目录图片按 OEM NO 1 归属 + 失败补偿）
 - `backend/src/SakuraFilter.Core/`: `Entities/`、`DTOs/`、`Interfaces/`、`Validation/`
 - `backend/src/SakuraFilter.Infrastructure/`: `Data/ProductDbContext.cs`、`Storage/`（MinIO 实现）
 - `backend/src/SakuraFilter.Etl/`: Excel 导入 + `Staging/`（OEM staging 清洗/映射，030–034 迁移建立）
