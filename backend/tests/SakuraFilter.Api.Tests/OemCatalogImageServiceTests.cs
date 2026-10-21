@@ -45,4 +45,40 @@ public sealed class OemCatalogImageServiceTests
             .WithMessage("图片内容与声明的类型不匹配");
         storage.VerifyNoOtherCalls();
     }
+
+    [Fact]
+    public async Task UploadAsync_UnsupportedMediaType_RejectsBeforeDatabaseAccess()
+    {
+        await using var dataSource = new NpgsqlDataSourceBuilder(
+            "Host=127.0.0.1;Port=1;Database=unused;Username=unused;Password=unused;Timeout=1").Build();
+        var storage = new Mock<IObjectStorage>(MockBehavior.Strict);
+        var sut = new OemCatalogImageService(dataSource, storage.Object, new ConfigurationBuilder().Build());
+        await using var stream = new MemoryStream(new byte[] { 1, 2, 3 });
+
+        var act = () => sut.UploadAsync("SH56212", 1, stream, "image/gif", "tester", CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("不支持的图片类型: image/gif");
+        storage.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task UploadAsync_ExceedsConfiguredLimit_RejectsBeforeDatabaseAccess()
+    {
+        await using var dataSource = new NpgsqlDataSourceBuilder(
+            "Host=127.0.0.1;Port=1;Database=unused;Username=unused;Password=unused;Timeout=1").Build();
+        var storage = new Mock<IObjectStorage>(MockBehavior.Strict);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Minio:ImageMaxBytes"] = "1048576"
+        }).Build();
+        var sut = new OemCatalogImageService(dataSource, storage.Object, configuration);
+        await using var stream = new MemoryStream(new byte[1048577]);
+
+        var act = () => sut.UploadAsync("SH56212", 1, stream, "image/png", "tester", CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("图片超过最大尺寸 1MB");
+        storage.VerifyNoOtherCalls();
+    }
 }
