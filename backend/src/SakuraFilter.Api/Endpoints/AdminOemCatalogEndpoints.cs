@@ -665,7 +665,11 @@ public static class AdminOemCatalogEndpoints
         }).WithName("AdminUpdateOemCatalogOverride").WithOpenApi();
 
         group.MapGet("/products/images/{**oemNo1}", async (string oemNo1, [FromServices] OemCatalogImageService service, CancellationToken ct) =>
-            Results.Ok(await service.ListAsync(Uri.UnescapeDataString(oemNo1), ct)))
+        {
+            try { return Results.Ok(await service.ListAsync(Uri.UnescapeDataString(oemNo1), ct)); }
+            catch (KeyNotFoundException ex) { return Results.NotFound(new { code = "OEM_CATALOG_PRODUCT_NOT_FOUND", detail = ex.Message }); }
+            catch (ArgumentException ex) { return Results.BadRequest(new { code = "OEM_NO_1_INVALID", detail = ex.Message }); }
+        })
             .WithName("AdminListOemCatalogImages").RequireAuthorization("ReadOnly").WithOpenApi();
 
         group.MapPost("/products/images/{**oemNo1}", async (

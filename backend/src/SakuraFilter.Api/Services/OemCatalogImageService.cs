@@ -22,15 +22,16 @@ public sealed class OemCatalogImageService
     public async Task<IReadOnlyList<OemCatalogImageInfo>> ListAsync(string oemNo1, CancellationToken ct)
     {
         var anchor = Normalize(oemNo1);
+        var productId = await ResolveIdAsync(anchor, ct) ?? throw new KeyNotFoundException($"OEM NO 1 不存在: {oemNo1}");
         const string sql = """
             SELECT i.slot, i.image_key, i.content_type, i.size_bytes, i.uploaded_by, i.uploaded_at
             FROM catalog.oem_product_images i
             JOIN catalog.oem_products p ON p.id = i.oem_product_id
-            WHERE p.oem_key = catalog.normalize_oem_no1(@anchor)
+            WHERE p.id = @product_id
             ORDER BY i.slot;
             """;
         await using var command = _dataSource.CreateCommand(sql);
-        command.Parameters.AddWithValue("anchor", anchor);
+        command.Parameters.AddWithValue("product_id", productId);
         await using var reader = await command.ExecuteReaderAsync(ct);
         var result = new List<OemCatalogImageInfo>();
         while (await reader.ReadAsync(ct))
