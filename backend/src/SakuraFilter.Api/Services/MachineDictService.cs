@@ -6,6 +6,8 @@ using SakuraFilter.Core.Validation;
 using SakuraFilter.Infrastructure.Data;
 using System.Text.Json.Serialization;
 using System.Data.Common;
+using Npgsql;
+using NpgsqlTypes;
 
 namespace SakuraFilter.Api.Services;
 
@@ -47,9 +49,10 @@ public class MachineDictService : BaseDictService<DictMachine>
             .CountAsync(m => m.MachineBrand == value, ct);
 
     public async Task<List<MachineItem>> ListMachinesAsync(
-        string? q, bool includeDeleted, int? limit, CancellationToken ct = default)
+        string? q, bool includeDeleted, int? limit, CancellationToken ct = default, bool includeDisabled = false)
     {
-        var oemRows = await LoadOemItemsAsync(q, limit ?? 100, null, ct);
+        // 后台管理默认包含停用项 (便于查看/恢复); 公开联想/级联默认只返回启用项
+        var oemRows = await LoadOemItemsAsync(q, limit ?? 100, null, includeDisabled, ct);
         if (oemRows != null)
             return oemRows;
         var rows = await ListAsync(q, includeDeleted, limit, ct);
@@ -64,7 +67,7 @@ public class MachineDictService : BaseDictService<DictMachine>
     {
         if (string.IsNullOrWhiteSpace(category))
             return new List<MachineItem>();
-        var oemRows = await LoadOemItemsAsync(null, 100000, category, ct);
+        var oemRows = await LoadOemItemsAsync(null, 100000, category, includeDisabled: false, ct);
         if (oemRows != null)
             return oemRows;
         var rows = await _db.DictMachines.AsNoTracking()
@@ -100,7 +103,7 @@ public class MachineDictService : BaseDictService<DictMachine>
     public async Task<List<MachineTypeaheadItem>> TypeaheadMachinesAsync(
         string? q, int? limit, CancellationToken ct = default)
     {
-        var oemRows = await LoadOemItemsAsync(q, limit ?? 20, null, ct);
+        var oemRows = await LoadOemItemsAsync(q, limit ?? 20, null, includeDisabled: false, ct);
         if (oemRows != null)
             return oemRows.Select(b => new MachineTypeaheadItem(b.Id, b.MachineBrand, b.MachineModel, b.MachineName)).ToList();
         var rows = await TypeaheadAsync(q, limit ?? 20, ct);
@@ -110,19 +113,20 @@ public class MachineDictService : BaseDictService<DictMachine>
     /// <summary>
     /// 查询机型三级树: MachineCategory → MachineBrand → MachineModel
     /// 用途: 前端机型选择级联组件的数据源 (后台管理 + 前台筛选)
-    /// 缓存: IMemoryCache 5 分钟, key = "machine_tree" (字典变更频率低, 避免每次聚合查询)
+    /// 缓存: IMemoryCache 5 分钟, 启停操作会主动清除缓存
     /// 排序: 每级按字母序 (category asc, brand asc, model asc)
     /// 去重: DISTINCT ON 按 (category, brand, model) 去重, 避免 196 万行全量加载导致卡死
     /// 空数据: 返回空 List, 不返回 null
+    /// includeDisabled: 公开入口 false (默认), 后台管理 true (可查看/恢复停用项)
     /// </summary>
-    public async Task<List<MachineTreeNode>> GetTreeAsync(CancellationToken ct = default)
+    public async Task<List<MachineTreeNode>> GetTreeAsync(CancellationToken ct = default, bool includeDisabled = false)
     {
-        // 缓存命中直接返回 ( WHY: 字典数据变更频率极低, 5 分钟 TTL 足够; 写操作不会失效缓存,
-        //   前端可接受最长 5 分钟延迟, 与 PublicTypeaheadService 缓存策略一致 )
-        if (_cache.TryGetValue("machine_tree", out List<MachineTreeNode>? cached) && cached != null)
+        // WHY 两套缓存键: 公开树与后台含停用树不能互相污染; 启停写操作同时清除两者。
+        var cacheKey = includeDisabled ? OemCatalogCacheKeys.MachineTreeAll : OemCatalogCacheKeys.MachineTree;
+        if (_cache.TryGetValue(cacheKey, out List<MachineTreeNode>? cached) && cached != null)
             return cached;
 
-        var rows = await LoadTreeRowsAsync(ct);
+        var rows = await LoadTreeRowsAsync(includeDisabled, ct);
 
         // 分组聚合: category (一级) → brand (二级) → model (三级, 每行一个节点)
         // WHY 内存分组而非 SQL GROUP BY: 三级嵌套结构在 SQL 中需多次 JOIN, 内存 LINQ 更清晰
@@ -143,11 +147,11 @@ public class MachineDictService : BaseDictService<DictMachine>
             .OrderBy(c => c.Category)
             .ToList();
 
-        _cache.SetWithSize("machine_tree", tree, TimeSpan.FromMinutes(5), 100);
+        _cache.SetWithSize(cacheKey, tree, TimeSpan.FromMinutes(5), 100);
         return tree;
     }
 
-    private async Task<List<MachineTreeRow>> LoadTreeRowsAsync(CancellationToken ct)
+    private async Task<List<MachineTreeRow>> LoadTreeRowsAsync(bool includeDisabled, CancellationToken ct)
     {
         // 单元测试使用 InMemory，继续读取测试夹具；生产 PostgreSQL 读取正式 OEM 字典。
         if (_db.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) == true)
@@ -162,7 +166,9 @@ public class MachineDictService : BaseDictService<DictMachine>
             command.CommandText = @"
                 SELECT id, machine_category, machine_brand, machine_model, machine_name
                 FROM catalog.oem_machine_dictionary
+                WHERE (@include_disabled OR is_enabled)
                 ORDER BY machine_category, machine_brand, machine_model, id";
+            command.Parameters.Add(new NpgsqlParameter("include_disabled", NpgsqlDbType.Boolean) { Value = includeDisabled });
             await using var reader = await command.ExecuteReaderAsync(ct);
             var rows = new List<MachineTreeRow>();
             while (await reader.ReadAsync(ct))
@@ -174,7 +180,9 @@ public class MachineDictService : BaseDictService<DictMachine>
                     reader.IsDBNull(3) ? null : reader.GetString(3),
                     reader.IsDBNull(4) ? null : reader.GetString(4)));
             }
-            if (rows.Count > 0)
+            // WHY 区分 "表为空" 与 "全部停用": 表存在但当前筛选无可展示行时返回空,
+            //   不能回退旧字典 (否则停用项会从 legacy 字典泄漏到公开树)。
+            if (rows.Count > 0 || await HasOemDictionaryRowsAsync(ct))
                 return rows;
         }
         catch (DbException ex)
@@ -182,6 +190,26 @@ public class MachineDictService : BaseDictService<DictMachine>
             _logger.LogWarning(ex, "OEM 机型字典不可用，回退旧字典");
         }
         return await LoadLegacyTreeRowsAsync(ct);
+    }
+
+    /// <summary>正式机型字典是否有任意记录 (用于区分"未迁移"与"全部停用")</summary>
+    private async Task<bool> HasOemDictionaryRowsAsync(CancellationToken ct)
+    {
+        var connection = _db.Database.GetDbConnection();
+        try
+        {
+            if (connection.State != System.Data.ConnectionState.Open)
+                await connection.OpenAsync(ct);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary)";
+            var result = await command.ExecuteScalarAsync(ct);
+            return result is bool exists && exists;
+        }
+        catch (DbException ex)
+        {
+            _logger.LogWarning(ex, "OEM 机型字典状态检查失败");
+            return false;
+        }
     }
 
     private async Task<List<MachineTreeRow>> LoadLegacyTreeRowsAsync(CancellationToken ct)
@@ -207,7 +235,8 @@ public class MachineDictService : BaseDictService<DictMachine>
 
     private sealed record MachineTreeRow(long MachineId, string MachineCategory, string MachineBrand, string? MachineModel, string? MachineName);
 
-    private async Task<List<MachineItem>?> LoadOemItemsAsync(string? q, int limit, string? category, CancellationToken ct)
+    private async Task<List<MachineItem>?> LoadOemItemsAsync(
+        string? q, int limit, string? category, bool includeDisabled, CancellationToken ct)
     {
         if (_db.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) == true)
             return null;
@@ -219,32 +248,109 @@ public class MachineDictService : BaseDictService<DictMachine>
             await using var command = connection.CreateCommand();
             command.CommandText = @"
                 SELECT id, machine_brand, machine_model, machine_name, machine_category,
-                       first_seen_at, last_seen_at
+                       first_seen_at, last_seen_at, is_enabled, disabled_at, disabled_by
                 FROM catalog.oem_machine_dictionary
                 WHERE (@category IS NULL OR machine_category = @category)
+                  AND (@include_disabled OR is_enabled)
                   AND (@q = '' OR machine_brand ILIKE '%' || @q || '%'
                     OR machine_model ILIKE '%' || @q || '%'
                     OR COALESCE(machine_name, '') ILIKE '%' || @q || '%')
                 ORDER BY machine_brand, machine_model, id
                 LIMIT @limit";
-            var qParam = command.CreateParameter(); qParam.ParameterName = "q"; qParam.Value = q?.Trim() ?? ""; command.Parameters.Add(qParam);
-            var categoryParam = command.CreateParameter(); categoryParam.ParameterName = "category"; categoryParam.Value = (object?)category ?? DBNull.Value; command.Parameters.Add(categoryParam);
-            var limitParam = command.CreateParameter(); limitParam.ParameterName = "limit"; limitParam.Value = Math.Clamp(limit, 1, 100000); command.Parameters.Add(limitParam);
+            // WHY 显式 NpgsqlDbType: `@category IS NULL` 等写法下, 传 DBNull 时 PG 无法推断参数类型,
+            //   会抛 42P08 "无法确定参数的数据类型" (raw SQL 路径曾静默回退 legacy 字典)。
+            command.Parameters.Add(new NpgsqlParameter("q", NpgsqlDbType.Text) { Value = q?.Trim() ?? "" });
+            command.Parameters.Add(new NpgsqlParameter("category", NpgsqlDbType.Text) { Value = (object?)category ?? DBNull.Value });
+            command.Parameters.Add(new NpgsqlParameter("include_disabled", NpgsqlDbType.Boolean) { Value = includeDisabled });
+            command.Parameters.Add(new NpgsqlParameter("limit", NpgsqlDbType.Integer) { Value = Math.Clamp(limit, 1, 100000) });
             await using var reader = await command.ExecuteReaderAsync(ct);
             var result = new List<MachineItem>();
             while (await reader.ReadAsync(ct))
             {
                 result.Add(new MachineItem(reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
                     reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetString(4), 0,
-                    reader.GetDateTime(5), reader.GetDateTime(6), null, 0));
+                    reader.GetDateTime(5), reader.GetDateTime(6), null, 0,
+                    reader.GetBoolean(7),
+                    reader.IsDBNull(8) ? null : reader.GetDateTime(8),
+                    reader.IsDBNull(9) ? null : reader.GetString(9)));
             }
-            return result;
+            if (result.Count > 0 || await HasOemDictionaryRowsAsync(ct))
+                return result;
         }
         catch (DbException ex)
         {
             _logger.LogWarning(ex, "正式 OEM 机型字典不可用，回退旧字典查询");
-            return null;
         }
+        return null;
+    }
+
+    /// <summary>
+    /// 机型总数 (与 ListMachinesAsync 同源): 正式 OEM 字典存在时按其过滤条件计数,
+    /// 表不存在/不可用时回退 legacy 字典计数。
+    /// </summary>
+    public async Task<long> CountMachinesAsync(
+        string? q, bool includeDeleted, CancellationToken ct = default, bool includeDisabled = false)
+    {
+        if (_db.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) == true)
+            return await CountAsync(q, includeDeleted, ct);
+        try
+        {
+            var connection = _db.Database.GetDbConnection();
+            if (connection.State != System.Data.ConnectionState.Open)
+                await connection.OpenAsync(ct);
+            await using var command = connection.CreateCommand();
+            command.CommandText = @"
+                SELECT count(*)
+                FROM catalog.oem_machine_dictionary
+                WHERE (@include_disabled OR is_enabled)
+                  AND (@q = '' OR machine_brand ILIKE '%' || @q || '%'
+                    OR machine_model ILIKE '%' || @q || '%'
+                    OR COALESCE(machine_name, '') ILIKE '%' || @q || '%')";
+            command.Parameters.Add(new NpgsqlParameter("q", NpgsqlDbType.Text) { Value = q?.Trim() ?? "" });
+            command.Parameters.Add(new NpgsqlParameter("include_disabled", NpgsqlDbType.Boolean) { Value = includeDisabled });
+            var result = await command.ExecuteScalarAsync(ct);
+            return result is long count ? count : 0;
+        }
+        catch (DbException ex)
+        {
+            _logger.LogWarning(ex, "正式 OEM 机型字典计数不可用，回退旧字典计数");
+            return await CountAsync(q, includeDeleted, ct);
+        }
+    }
+
+    /// <summary>
+    /// 启用/停用正式 OEM 机型 (幂等)
+    /// 停用: 保留记录, 写 disabled_at/disabled_by; 启用: 清空审计字段
+    /// 每次调用都清除机型树/公开目录缓存, 使前端无需重启服务即可生效
+    /// </summary>
+    public async Task<MachineItem> SetOemMachineEnabledAsync(
+        long id, bool enabled, string? @operator, CancellationToken ct = default)
+    {
+        var entity = await _db.OemMachineDictionaries.FirstOrDefaultAsync(m => m.Id == id, ct)
+            ?? throw new KeyNotFoundException($"MACHINE_NOT_FOUND: 机型 id={id} 不存在");
+
+        var repeated = entity.IsEnabled == enabled;
+        if (!repeated)
+        {
+            entity.IsEnabled = enabled;
+            entity.DisabledAt = enabled ? null : DateTime.UtcNow;
+            entity.DisabledBy = enabled ? null : (@operator ?? "admin");
+            await _db.SaveChangesAsync(ct);
+        }
+
+        // WHY 无论是否重复操作都清缓存: 可能存在上一次写库成功但缓存清理失败的情况, 保持最终一致。
+        _cache.Remove(OemCatalogCacheKeys.MachineTree);
+        _cache.Remove(OemCatalogCacheKeys.MachineTreeAll);
+        _cache.Remove(OemCatalogCacheKeys.PublicMachineCatalog);
+        OemCatalogCacheKeys.BumpVisibility();
+
+        _logger.LogInformation(
+            "[oem_machine] operator={Operator} id={Id} brand={Brand} model={Model} enabled={Enabled} repeated={Repeated}",
+            @operator ?? "unknown", entity.Id, entity.MachineBrand, entity.MachineModel, enabled, repeated);
+
+        return new MachineItem(entity.Id, entity.MachineBrand, entity.MachineModel, entity.MachineName,
+            entity.MachineCategory, 0, entity.FirstSeenAt, entity.LastSeenAt, null, 0,
+            entity.IsEnabled, entity.DisabledAt, entity.DisabledBy);
     }
 
     // Day 11 Phase 1 BUG FIX B: 加 category 参数 (之前 create 漏传, 与 update 不对称)
@@ -414,9 +520,11 @@ public class MachineDictService : BaseDictService<DictMachine>
     }
 }
 
+// IsEnabled 为 null 表示 legacy dict_machine 行 (无启停概念); 正式 OEM 行始终为 true/false
 public record MachineItem(
     long Id, string MachineBrand, string? MachineModel, string? MachineName, string MachineCategory, int SortOrder,
-    DateTime CreatedAt, DateTime UpdatedAt, DateTime? DeletedAt, long XrefCount);
+    DateTime CreatedAt, DateTime UpdatedAt, DateTime? DeletedAt, long XrefCount,
+    bool? IsEnabled = null, DateTime? DisabledAt = null, string? DisabledBy = null);
 public record MachineTypeaheadItem(long Id, string MachineBrand, string? MachineModel, string? MachineName);
 public record MachineReorderItem(long Id, int SortOrder);
 public record MachineReorderRequest(List<MachineReorderItem> Items);

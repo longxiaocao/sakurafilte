@@ -223,10 +223,66 @@ async function submitBind() {
   }
 }
 
-// 副作用清理 (规则 7.2: 防 memory leak, 组件卸载时关闭对话框)
+// ===== 阶段 4: 正式 OEM 机型启停 =====
+// WHY 单独对话框而非主列表开关: 主列表走 legacy dict_machine CRUD (编辑/删除按 id),
+//   正式机型在 catalog.oem_machine_dictionary, id 空间不同, 混用会误删/误改。
+const oemDialogOpen = ref(false)
+const oemLoading = ref(false)
+const oemError = ref<string | null>(null)
+const oemKeyword = ref('')
+const oemItems = ref<MachineItem[]>([])
+const oemTogglingId = ref<number | null>(null)
+let oemSearchTimer: ReturnType<typeof setTimeout> | null = null
+
+async function loadOemMachines() {
+  oemLoading.value = true
+  oemError.value = null
+  try {
+    const res = await dictApi.machines.list(oemKeyword.value.trim() || undefined, false, 200, true)
+    oemItems.value = res.items
+  } catch (e: any) {
+    oemError.value = e?.response?.data?.detail || e?.message || t('common.action.operation_failed')
+  } finally {
+    oemLoading.value = false
+  }
+}
+
+function openOemDialog() {
+  oemDialogOpen.value = true
+  oemKeyword.value = ''
+  void loadOemMachines()
+}
+
+// 搜索防抖 300ms, 与全站联想交互一致
+function onOemKeywordInput() {
+  if (oemSearchTimer) clearTimeout(oemSearchTimer)
+  oemSearchTimer = setTimeout(() => { void loadOemMachines() }, 300)
+}
+
+async function toggleOemMachine(row: MachineItem) {
+  const next = row.isEnabled === false
+  oemTogglingId.value = row.id
+  try {
+    await dictApi.machines.setOemEnabled(row.id, next)
+    // 局部更新, 避免整表重载导致滚动位置丢失
+    row.isEnabled = next
+    row.disabledAt = next ? null : new Date().toISOString()
+    ElMessage.success(next
+      ? t('admin.machinesview.oem_toggle.enabled_tip')
+      : t('admin.machinesview.oem_toggle.disabled_tip'))
+  } catch (e: any) {
+    oemError.value = e?.response?.data?.detail || e?.message || t('common.action.operation_failed')
+  } finally {
+    oemTogglingId.value = null
+  }
+}
+
+// 副作用清理 (规则 7.2: 防 memory leak, 组件卸载时关闭对话框 + 清定时器)
 onUnmounted(() => {
   treeDialogOpen.value = false
   bindDialogOpen.value = false
+  oemDialogOpen.value = false
+  if (oemSearchTimer) clearTimeout(oemSearchTimer)
 })
 </script>
 
@@ -262,6 +318,14 @@ onUnmounted(() => {
         @click="openBindDialog"
       >
         {{ t('admin.machinesview.btn.batch_bind_mr1') }}
+      </el-button>
+      <el-button
+        size="small"
+        :aria-label="t('admin.machinesview.btn.oem_toggle')"
+        data-testid="oem-machine-toggle-btn"
+        @click="openOemDialog"
+      >
+        {{ t('admin.machinesview.btn.oem_toggle') }}
       </el-button>
     </template>
 
@@ -464,6 +528,90 @@ onUnmounted(() => {
         @click="submitBind"
       >
         {{ t('admin.machinesview.bind_dialog.submit') }}
+      </el-button>
+    </template>
+  </el-dialog>
+
+  <!-- 阶段 4: 正式 OEM 机型启停 (catalog.oem_machine_dictionary) -->
+  <el-dialog
+    v-model="oemDialogOpen"
+    :title="t('admin.machinesview.oem_toggle.title')"
+    width="760px"
+    append-to-body
+  >
+    <div class="text-xs text-muted mb-2">{{ t('admin.machinesview.oem_toggle.hint') }}</div>
+    <el-input
+      v-model="oemKeyword"
+      clearable
+      size="small"
+      :placeholder="t('admin.machinesview.oem_toggle.search_placeholder')"
+      :aria-label="t('admin.machinesview.oem_toggle.search_placeholder')"
+      class="mb-3"
+      data-testid="oem-machine-search"
+      @input="onOemKeywordInput"
+    />
+
+    <el-alert
+      v-if="oemError"
+      type="error"
+      show-icon
+      :closable="false"
+      class="mb-3"
+      :title="oemError"
+    />
+
+    <el-table
+      v-loading="oemLoading"
+      :data="oemItems"
+      size="small"
+      border
+      max-height="420"
+      :empty-text="t('common.noData')"
+    >
+      <el-table-column prop="machineBrand" :label="t('common.action.brand')" min-width="140" />
+      <el-table-column prop="machineModel" :label="t('common.action.model')" min-width="120">
+        <template #default="{ row }">{{ row.machineModel || '—' }}</template>
+      </el-table-column>
+      <el-table-column prop="machineName" :label="t('common.action.name')" min-width="140">
+        <template #default="{ row }">{{ row.machineName || '—' }}</template>
+      </el-table-column>
+      <el-table-column :label="t('admin.machinesview.label.category')" width="120">
+        <template #default="{ row }">
+          <el-tag :type="categoryTagType(row.machineCategory)" size="small">
+            {{ row.machineCategory || 'others' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column :label="t('dict.colStatus')" width="90">
+        <template #default="{ row }">
+          <el-tag :type="row.isEnabled === false ? 'info' : 'success'" size="small">
+            {{ row.isEnabled === false
+              ? t('admin.machinesview.oem_toggle.disabled')
+              : t('admin.machinesview.oem_toggle.enabled') }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column :label="t('dict.colAction')" width="110">
+        <template #default="{ row }">
+          <el-button
+            size="small"
+            :type="row.isEnabled === false ? 'primary' : 'danger'"
+            :loading="oemTogglingId === row.id"
+            :data-testid="`oem-machine-toggle-${row.id}`"
+            @click="toggleOemMachine(row)"
+          >
+            {{ row.isEnabled === false
+              ? t('admin.machinesview.oem_toggle.enable')
+              : t('admin.machinesview.oem_toggle.disable') }}
+          </el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <template #footer>
+      <el-button @click="oemDialogOpen = false">{{ t('common.cancel') }}</el-button>
+      <el-button :loading="oemLoading" @click="loadOemMachines">
+        {{ t('common.refresh') }}
       </el-button>
     </template>
   </el-dialog>

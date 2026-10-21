@@ -516,6 +516,20 @@ export default {
       btn: {
         view_tree: '查看三级树',
         batch_bind_mr1: '批量绑定 MR.1',
+        // 阶段 4: 正式机型启停入口
+        oem_toggle: '正式机型启停',
+      },
+      // 阶段 4: 正式 OEM 机型启停对话框
+      oem_toggle: {
+        title: '正式机型启停 (目录展示)',
+        hint: '停用后公开机型目录、筛选与联想不再展示该机型; 记录保留, 可随时恢复。',
+        search_placeholder: '搜索品牌 / 型号 / 名称',
+        enabled: '启用',
+        disabled: '停用',
+        enable: '启用',
+        disable: '停用',
+        enabled_tip: '已启用, 公开页面将立即展示',
+        disabled_tip: '已停用, 公开页面将立即隐藏',
       },
       // P1 Task 3: 三级树对话框文案
       tree_dialog: {

@@ -33,6 +33,8 @@ public class ProductDbContext : DbContext
     public DbSet<DictEngine> DictEngines => Set<DictEngine>();         // 多字段 2
     // Task 2: 机型-MR.1 绑定关系 (批量绑定 MR.1 到 dict_machine)
     public DbSet<MachineMr1Binding> MachineMr1Bindings => Set<MachineMr1Binding>();
+    // 阶段 4: 正式 OEM 机型字典 (catalog schema, 启停状态管理)
+    public DbSet<OemMachineDictionary> OemMachineDictionaries => Set<OemMachineDictionary>();
 
     // V2: 分区 6 占位空表
     public DbSet<Partition6Placeholder> Partition6Placeholders => Set<Partition6Placeholder>();

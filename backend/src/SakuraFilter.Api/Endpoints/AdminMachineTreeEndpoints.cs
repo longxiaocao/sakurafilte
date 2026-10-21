@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Mvc;
 using SakuraFilter.Api.Services;
 
 namespace SakuraFilter.Api.Endpoints;
@@ -10,15 +11,16 @@ namespace SakuraFilter.Api.Endpoints;
 ///   - 数据源: dict_machines 表按 machine_category → machine_brand → machine_model 分组聚合
 ///   - 缓存: IMemoryCache 5 分钟 (MachineDictService.GetTreeAsync 内部实现)
 ///   - 空数据返回 200 + [] (不返回 null, 前端可直接 v-for 渲染)
+///   - 阶段 4: 默认仅启用机型; 传 includeDisabled=true 可查看停用项 (节点本身不带状态标记)
 /// </summary>
 public static class AdminMachineTreeEndpoints
 {
     public static IEndpointRouteBuilder MapAdminMachineTreeEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/admin/machine-tree", async (
-            MachineDictService svc, CancellationToken ct) =>
+            [FromQuery] bool? includeDisabled, MachineDictService svc, CancellationToken ct) =>
         {
-            var tree = await svc.GetTreeAsync(ct);
+            var tree = await svc.GetTreeAsync(ct, includeDisabled ?? false);
             return Results.Ok(tree);
         })
         .WithName("AdminGetMachineTree")

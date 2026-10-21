@@ -106,7 +106,7 @@ public class AdminProductServiceIntegrationTests : PgIntegrationTestBase
         await using var verifyDb = CreateDbContext();
         var product = await verifyDb.Products.Include(p => p.CrossReferences).Include(p => p.MachineApplications).FirstAsync();
         product.Id.Should().Be(result.Id);
-        product.OemNoNormalized.Should().Be("MRINT0001");  // V24-F16: oem_no_normalized = mr_1
+        product.OemNoNormalized.Should().Be("OEM-INT-001");  // OEM NO 1 为锚点 (MR.1 仅客户编码, 不覆盖索引)
         product.CrossReferences.Should().HaveCount(2);
         product.MachineApplications.Should().HaveCount(1);
 

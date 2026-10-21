@@ -197,6 +197,10 @@ export interface MachineItem {
   updatedAt: string
   deletedAt: string | null
   xrefCount: number
+  // 阶段 4: 正式 OEM 机型启停状态; null/undefined 表示 legacy dict_machine 行 (无启停概念)
+  isEnabled?: boolean | null
+  disabledAt?: string | null
+  disabledBy?: string | null
 }
 export interface MachineTypeaheadItem { id: number; machineBrand: string; machineModel: string | null; machineName: string | null }
 export interface MachineReorderItem { id: number; sortOrder: number }
@@ -1000,12 +1004,25 @@ export const dictApi = {
   },
   // ===== P2.2: Machine (3 字段: machine_brand + machine_model + machine_name) =====
   machines: {
-    list(q?: string, includeDeleted = false, limit?: number): Promise<{ total: number; count: number; items: MachineItem[] }> {
+    list(
+      q?: string,
+      includeDeleted = false,
+      limit?: number,
+      includeDisabled = true
+    ): Promise<{ total: number; count: number; items: MachineItem[] }> {
       const params: Record<string, any> = {}
       if (q) params.q = q
       if (includeDeleted) params.includeDeleted = true
       if (limit) params.limit = limit
+      // 阶段 4: 管理列表默认包含停用项 (可查看/恢复); 传 false 只看启用项
+      if (!includeDisabled) params.includeDisabled = false
       return http.get('/admin/dict/machines', { params }).then((r) => r.data)
+    },
+    // 阶段 4: 正式 OEM 机型启停 (可逆, 停用记录保留)
+    //   停用后公开机型树/联想/目录立即不再展示 (后端清缓存)
+    setOemEnabled(id: number, enabled: boolean): Promise<MachineItem> {
+      const action = enabled ? 'enable' : 'disable'
+      return http.post(`/admin/dict/machines/${id}/${action}`).then((r) => r.data)
     },
     typeahead(q?: string, limit = 20): Promise<{ count: number; items: MachineTypeaheadItem[] }> {
       const params: Record<string, any> = { limit }

@@ -106,7 +106,8 @@ public class PublicTypeaheadService
         // 缓存键: 字段 + 小写查询 + 限数 (大小写不敏感场景)
         // 🔧 fix(2026-10-01 遗留 P2): 拼入快照世代号 — typeahead_dict 重建切换后自动补全
         //   不必再等 5 分钟 TTL 自然过期 (旧键不再被查询到, 新键首次访问即写最新候选)。
-        var cacheKey = $"typeahead:v{TypeaheadDictRebuildService.CacheGeneration}:{field}:{q.ToLowerInvariant()}:{limit}";
+        // 阶段 4: 再拼入目录可见性版本号 — 品牌/机型启停后旧候选立即失效, 无需等待 TTL。
+        var cacheKey = $"typeahead:v{TypeaheadDictRebuildService.CacheGeneration}:g{OemCatalogCacheKeys.VisibilityGeneration}:{field}:{q.ToLowerInvariant()}:{limit}";
         if (_cache.TryGetValue(cacheKey, out List<string>? cached) && cached is not null)
         {
             return cached;
@@ -189,10 +190,22 @@ public class PublicTypeaheadService
     /// </summary>
     private async Task<List<string>> QueryAsync(string field, string pattern, string? escape, int limit, CancellationToken ct)
     {
-        return await _db.TypeaheadDict.AsNoTracking()
+        var query = _db.TypeaheadDict.AsNoTracking()
             .Where(x => x.Field == field && (escape == null
                 ? EF.Functions.ILike(x.Value, pattern)
-                : EF.Functions.ILike(x.Value, pattern, escape)))
+                : EF.Functions.ILike(x.Value, pattern, escape)));
+
+        // 阶段 4: OEM 品牌字典中已软删除 (停用) 的品牌不再出现在公开联想。
+        // WHY 双条件: 若同品牌存在未删除行 (重新启用/重复数据), 仍应保留; 仅"只有停用行"时过滤。
+        //   NOT EXISTS(deleted) OR EXISTS(active) 语义 = 无停用行 或 有启用行。
+        if (field == "oem-brand")
+        {
+            query = query.Where(x =>
+                !_db.XrefOemBrands.Any(b => b.Brand == x.Value && b.DeletedAt != null)
+                || _db.XrefOemBrands.Any(b => b.Brand == x.Value && b.DeletedAt == null));
+        }
+
+        return await query
             .OrderBy(x => x.Value)
             .Take(limit)
             .Select(x => x.Value)

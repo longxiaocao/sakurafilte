@@ -759,15 +759,23 @@ public static class DictionaryEndpoints
 
     // -------------------- Machine (3 字段) --------------------
 
+    /// <summary>取当前操作者标识用于审计字段 (JWT NameIdentifier / sub, 兜底 admin)</summary>
+    private static string GetOperator(HttpContext ctx) =>
+        ctx.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+        ?? ctx.User.FindFirst("sub")?.Value
+        ?? "admin";
+
     private static void MapMachineEndpoints(IEndpointRouteBuilder group)
     {
         var g = group.MapGroup("/machines");
         g.MapGet("/", async (
             [FromQuery] string? q, [FromQuery] bool? includeDeleted, [FromQuery] int? limit,
-            MachineDictService svc, CancellationToken ct) =>
+            [FromQuery] bool? includeDisabled, MachineDictService svc, CancellationToken ct) =>
         {
-            var items = await svc.ListMachinesAsync(q, includeDeleted ?? false, limit, ct);
-            var total = await svc.CountAsync(q, includeDeleted ?? false, ct);
+            // 阶段 4: 管理列表默认包含停用项并返回 isEnabled 状态, 便于查看/恢复; 公开入口默认过滤。
+            var include = includeDisabled ?? true;
+            var items = await svc.ListMachinesAsync(q, includeDeleted ?? false, limit, ct, include);
+            var total = await svc.CountMachinesAsync(q, includeDeleted ?? false, ct, include);
             return Results.Ok(new { total, count = items.Count, items });
         }).WithName("AdminListMachines").RequireAuthorization("ReadOnly");
         g.MapGet("/typeahead", async (
@@ -790,7 +798,7 @@ public static class DictionaryEndpoints
         //   数字安全: 纯数字字段 ="..." 包裹 (Excel 防前导零丢失), 导入剥离 (同 OemBrand/泛型)
         g.MapGet("/export", async (MachineDictService svc, CancellationToken ct) =>
         {
-            var items = await svc.ListMachinesAsync(null, true, 100000, ct);
+            var items = await svc.ListMachinesAsync(null, true, 100000, ct, includeDisabled: true);
             var sb = new StringBuilder("brand,model,name,category,sortOrder,deleted\n");
             foreach (var it in items)
             {
@@ -801,7 +809,7 @@ public static class DictionaryEndpoints
         // 🔧 fix(审查): 机型字典 XLSX 导出 (双格式)
         g.MapGet("/export-xlsx", async (MachineDictService svc, CancellationToken ct) =>
         {
-            var items = await svc.ListMachinesAsync(null, true, 100000, ct);
+            var items = await svc.ListMachinesAsync(null, true, 100000, ct, includeDisabled: true);
             return ExportDictXlsx(items, new[] { "brand", "model", "name", "category", "sortOrder", "deleted" },
                 x => new object?[] { x.MachineBrand, x.MachineModel, x.MachineName, x.MachineCategory, x.SortOrder, x.DeletedAt == null ? 0 : 1 });
         }).WithName("AdminExportMachinesXlsx").RequireAuthorization("ReadOnly");
@@ -837,6 +845,17 @@ public static class DictionaryEndpoints
             catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
             catch (InvalidOperationException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
         }).WithName("AdminRestoreMachine").RequireAuthorization("Operator");
+        // 阶段 4: 正式 OEM 机型启停 (可逆, 不删除历史记录; 停用后公开树/联想/目录不再展示)
+        g.MapPost("/{id:long}/disable", async (long id, MachineDictService svc, HttpContext ctx, CancellationToken ct) =>
+        {
+            try { return Results.Ok(await svc.SetOemMachineEnabledAsync(id, false, GetOperator(ctx), ct)); }
+            catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
+        }).WithName("AdminDisableOemMachine").RequireAuthorization("Operator");
+        g.MapPost("/{id:long}/enable", async (long id, MachineDictService svc, HttpContext ctx, CancellationToken ct) =>
+        {
+            try { return Results.Ok(await svc.SetOemMachineEnabledAsync(id, true, GetOperator(ctx), ct)); }
+            catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
+        }).WithName("AdminEnableOemMachine").RequireAuthorization("Operator");
         g.MapPost("/reorder", async (
             MachineReorderRequest body, MachineDictService svc, HttpContext ctx, CancellationToken ct) =>
         {

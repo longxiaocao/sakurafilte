@@ -58,6 +58,7 @@
 <!-- #44 对比(compare)子系统统一为公开页实现, 弃用分支重复实现 | frontend/src/composables/useCompareStore.ts + components/CompareFloatingBar.vue | 状态: 有效 -->
 <!-- #45 行尾伪冲突: 以三方 LF 归一流水线解合并冲突 | .gitattributes(缺) / 合并工具链 | 状态: 有效 -->
 <!-- #46 目录高级筛选: 统一联想入口 + 尺寸范围前置校验 + 清空丢弃返回上下文 | frontend/src/utils/catalog-suggest.ts + Api/Endpoints/AdminOemCatalogEndpoints.cs | 状态: 有效 -->
+<!-- #47 正式 OEM 机型启停: 停用状态落在字典行 + 公开侧默认过滤 | backend/migrations/047_oem_machine_enabled.sql + Api/Services/MachineDictService.cs | 状态: 有效 -->
 
 ---
 
@@ -847,3 +848,14 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 清空仅重置表单不清 sessionStorage: 进入详情再返回会恢复旧条件
 约束: 联想字段清单与特殊字符规约记录在 docs/audits/2026-10-21-oem-catalog-field-mapping-audit.md；Typeahead 仍复用 NormalizeManagementSearch，特殊字符在进入 LIKE 前剥离。
 关联文件: frontend/src/utils/catalog-suggest.ts, frontend/src/utils/admin-product-list-state.ts, frontend/src/views/admin/AdminProductsView.vue, frontend/tests/unit/catalog-suggest.test.ts, frontend/tests/e2e/admin-products-advanced-filter.spec.ts, backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs
+
+#47 正式 OEM 机型启停: 停用状态落在字典行 + 公开侧默认过滤 (2026-10-21)
+决策: 机型启停以 `catalog.oem_machine_dictionary.is_enabled`（+ `disabled_at`/`disabled_by`）承载，不做物理删除；新增 `POST /api/admin/dict/machines/{id}/disable|enable`（`Operator` 策略），管理查询默认包含停用项并回显状态，公开机型树/品牌聚合/联想默认只取 `is_enabled`；写操作同步清 `machine_tree`、`machine_tree:include_disabled`、`machine-catalog-dto` 三处缓存并自增 `OemCatalogCacheKeys.BumpVisibility()`（typeahead 缓存键拼入世代号）。
+理由: 该字典由 ETL 批次整体刷新（`refresh_oem_machine_dictionary` 会按批次 DELETE 重建），物理删除既无法表达"人工下架"语义，也会被下次导入静默复活；把停用状态放在行上并用临时表在刷新时按 (brand, model) 继承，可跨批次保留人工决策。公开侧若不默认过滤，停用机型仍会经品牌聚合与联想暴露；管理侧若不默认包含，则停用后无法再恢复。
+排除方案:
+  - 物理删除字典行: 下次 ETL 刷新复活，且无审计留痕
+  - 独立停用表（(brand, model) → disabled）: 需与批次主键解耦，查询要多一次 JOIN，且与现有缓存键粒度不匹配
+  - 仅在查询层过滤、不改 refresh 函数: 重新导入后停用状态丢失
+  - 把启停开关并入管理页主列表: 主列表走 legacy `public.dict_machine` CRUD，id 空间与 catalog 不同，混用会误改数据 → 改为独立"正式机型启停"对话框
+约束: 「全部停用」与「表未迁移」语义必须区分——所有正式字典查询在结果为空时额外 `HasOemDictionaryRowsAsync` 判断，仅当表内无任何行时才回退 legacy / `machine_applications`，避免停用机型经兜底泄漏。迁移 047 含回滚说明；`refresh_oem_machine_dictionary` 重建后需重启 API 或手动清缓存（函数本身不碰应用缓存）。
+关联文件: backend/migrations/047_oem_machine_enabled.sql, backend/src/SakuraFilter.Core/Entities/Product.cs, backend/src/SakuraFilter.Infrastructure/Data/ProductDbContext.cs, backend/src/SakuraFilter.Infrastructure/Data/Configurations/OemMachineDictionaryConfiguration.cs, backend/src/SakuraFilter.Api/Services/OemCatalogCacheKeys.cs, backend/src/SakuraFilter.Api/Services/MachineDictService.cs, backend/src/SakuraFilter.Api/Services/PublicTypeaheadService.cs, backend/src/SakuraFilter.Api/Services/OemBrandDictService.cs, backend/src/SakuraFilter.Api/Controllers/PublicMachineBrandsController.cs, backend/src/SakuraFilter.Api/Endpoints/DictionaryEndpoints.cs, backend/src/SakuraFilter.Api/Endpoints/AdminMachineTreeEndpoints.cs, frontend/src/api/index.ts, frontend/src/views/admin/AdminMachinesView.vue, frontend/tests/e2e/admin-machine-visibility.spec.ts

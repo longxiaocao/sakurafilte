@@ -511,6 +511,20 @@ export default {
       btn: {
         view_tree: 'View 3-Level Tree',
         batch_bind_mr1: 'Batch Bind MR.1',
+        // Phase 4: official machine enable/disable entry
+        oem_toggle: 'Machine Availability',
+      },
+      // Phase 4: official OEM machine enable/disable dialog
+      oem_toggle: {
+        title: 'Machine Availability (Catalog Visibility)',
+        hint: 'Disabled machines disappear from the public catalog, filters and typeahead. Records are kept and can be restored anytime.',
+        search_placeholder: 'Search brand / model / name',
+        enabled: 'Enabled',
+        disabled: 'Disabled',
+        enable: 'Enable',
+        disable: 'Disable',
+        enabled_tip: 'Enabled, visible on public pages immediately',
+        disabled_tip: 'Disabled, hidden from public pages immediately',
       },
       // P1 Task 3: tree dialog labels
       tree_dialog: {

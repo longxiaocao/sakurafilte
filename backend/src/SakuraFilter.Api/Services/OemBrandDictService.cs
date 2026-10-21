@@ -114,6 +114,8 @@ public class OemBrandDictService : BaseDictService<XrefOemBrand>
         {
             await ApplyChangeAsync(brandValue, isDeleted: true, ct);
         }
+        // 阶段 4: 品牌停用后公开 typeahead 缓存需立即失效
+        OemCatalogCacheKeys.BumpVisibility();
     }
 
     public async Task<OemBrandItem> RestoreOemBrandAsync(
@@ -123,6 +125,8 @@ public class OemBrandDictService : BaseDictService<XrefOemBrand>
         var cnt = await GetXrefCountAsync(b.Brand, ct);
         // V24-F51: 恢复后 BrandSortOrder 从 null 恢复为实际值, 受影响产品需重建索引
         await ApplyChangeAsync(b.Brand, isDeleted: false, ct);
+        // 阶段 4: 品牌恢复后公开 typeahead 缓存需立即失效
+        OemCatalogCacheKeys.BumpVisibility();
         return new OemBrandItem(b.Id, b.Brand, b.SortOrder,
             b.CreatedAt, b.UpdatedAt, b.DeletedAt, cnt);
     }

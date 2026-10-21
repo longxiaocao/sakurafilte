@@ -460,6 +460,31 @@ public class DictMachine
 }
 
 /// <summary>
+/// 正式 OEM 机型字典 (catalog.oem_machine_dictionary)
+/// 用途: 前台机型树 / 联想 / 后台机型启停管理的数据源
+/// 设计:
+///   - 由 ETL 按批次刷新, 非管理员手工 CRUD
+///   - is_enabled 停用标记: 停用记录保留, 公开接口过滤, 管理列表可查看并恢复
+///   - disabled_at / disabled_by 为审计字段, 启用时清空
+/// </summary>
+public class OemMachineDictionary
+{
+    public long Id { get; set; }
+    [Column("source_batch_id")] public long SourceBatchId { get; set; }
+    [Column("machine_brand")] public string MachineBrand { get; set; } = "";
+    [Column("machine_model")] public string? MachineModel { get; set; }
+    [Column("machine_name")] public string? MachineName { get; set; }
+    [Column("machine_category")] public string MachineCategory { get; set; } = "others";
+    [Column("oem_product_count")] public int OemProductCount { get; set; }
+    [Column("application_row_count")] public int ApplicationRowCount { get; set; }
+    [Column("first_seen_at")] public DateTime FirstSeenAt { get; set; }
+    [Column("last_seen_at")] public DateTime LastSeenAt { get; set; }
+    [Column("is_enabled")] public bool IsEnabled { get; set; } = true;
+    [Column("disabled_at")] public DateTime? DisabledAt { get; set; }
+    [Column("disabled_by")] public string? DisabledBy { get; set; }
+}
+
+/// <summary>
 /// Engine 字典 (Day 10+ P2.2) - 2 字段: engine_brand + engine_type
 /// 用途: 后台产品表单分区 7 engine_brand/type 自动补全 (二合一)
 /// 设计: 主值字段 engine_brand, UNIQUE (engine_brand, engine_type), ExtraSearchProperties=[EngineType]

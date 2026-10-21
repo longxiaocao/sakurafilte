@@ -114,7 +114,8 @@ public class AdminProductImageServiceIntegrationTests : PgIntegrationTestBase
             NullLogger<AdminProductService>.Instance,
             CreateCursorHmac(),
             CreateStorageMock().Object);
-        var form = CreateForm(mr1, "OEM001", xrefs: new() { CreateXref("Bosch", oem3, 0) });
+        // WHY 用 oem3 作为 OEM NO 1: 锚点已改为 OEM NO 1 (MR.1 可空), 多个测试产品不能共用同一锚点
+        var form = CreateForm(mr1, oem3, xrefs: new() { CreateXref("Bosch", oem3, 0) });
         var result = await adminSvc.CreateAsync(form, "test-user", default);
         return (result.Id, mr1, oem3);
     }
