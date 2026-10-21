@@ -57,5 +57,12 @@ describe('产品管理路由契约', () => {
       expect(currentColumnIndex, `列表列顺序应包含 ${column}`).toBeGreaterThan(lastColumnIndex)
       lastColumnIndex = currentColumnIndex
     }
+    // 尺寸列统一走格式化函数：有值带 mm 单位，无值显示 '—'，不留空白单元格
+    for (const field of ['d1Mm', 'd2Mm', 'd3Mm', 'd4Mm', 'h1Mm', 'h2Mm', 'h3Mm', 'h4Mm']) {
+      expect(view, `${field} 应使用尺寸格式化`).toContain(`formatDimensionMm(row.${field})`)
+    }
+    for (const field of ['d7Thread', 'd8Thread', 'media', 'mediaModel']) {
+      expect(view, `${field} 无值时应显示明确空状态`).toContain(`row.${field} || '—'`)
+    }
   })
 })

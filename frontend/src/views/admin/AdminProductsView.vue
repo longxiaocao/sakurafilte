@@ -11,6 +11,7 @@ import { ElMessage } from 'element-plus'
 import { adminProductApi, oemCatalogApi } from '@/api'
 import type { AdminSearchRequest, ProductListItem, ProductHistoryItem } from '@/api/types'
 import { buildProductUrl } from '@/utils/build-product-url'
+import { formatDimensionMm } from '@/utils/format-dimension'
 import { consumeAdminProductListState, saveAdminProductListState } from '@/utils/admin-product-list-state'
 
 const { t } = useI18n()
@@ -592,18 +593,44 @@ onBeforeUnmount(() => {
           </template>
         </el-table-column>
         <el-table-column prop="type" :label="t('common.action.type')" width="60" />
-        <el-table-column prop="h1Mm" label="H1" width="50" align="right" />
-        <el-table-column prop="h2Mm" label="H2" width="50" align="right" />
-        <el-table-column prop="h3Mm" label="H3" width="50" align="right" />
-        <el-table-column prop="h4Mm" label="H4" width="50" align="right" />
-        <el-table-column prop="d1Mm" label="D1" width="50" align="right" />
-        <el-table-column prop="d2Mm" label="D2" width="50" align="right" />
-        <el-table-column prop="d3Mm" label="D3" width="50" align="right" />
-        <el-table-column prop="d4Mm" label="D4" width="50" align="right" />
-        <el-table-column prop="d7Thread" label="D7" width="70" />
-        <el-table-column prop="d8Thread" label="D8" width="70" />
-        <el-table-column prop="media" label="Media" width="100" show-overflow-tooltip />
-        <el-table-column prop="mediaModel" label="MediaModel" width="100" show-overflow-tooltip />
+        <el-table-column prop="h1Mm" label="H1" width="76" align="right">
+          <template #default="{ row }">{{ formatDimensionMm(row.h1Mm) }}</template>
+        </el-table-column>
+        <el-table-column prop="h2Mm" label="H2" width="76" align="right">
+          <template #default="{ row }">{{ formatDimensionMm(row.h2Mm) }}</template>
+        </el-table-column>
+        <el-table-column prop="h3Mm" label="H3" width="76" align="right">
+          <template #default="{ row }">{{ formatDimensionMm(row.h3Mm) }}</template>
+        </el-table-column>
+        <el-table-column prop="h4Mm" label="H4" width="76" align="right">
+          <template #default="{ row }">{{ formatDimensionMm(row.h4Mm) }}</template>
+        </el-table-column>
+        <el-table-column prop="d1Mm" label="D1" width="76" align="right">
+          <template #default="{ row }">{{ formatDimensionMm(row.d1Mm) }}</template>
+        </el-table-column>
+        <el-table-column prop="d2Mm" label="D2" width="76" align="right">
+          <template #default="{ row }">{{ formatDimensionMm(row.d2Mm) }}</template>
+        </el-table-column>
+        <el-table-column prop="d3Mm" label="D3" width="76" align="right">
+          <template #default="{ row }">{{ formatDimensionMm(row.d3Mm) }}</template>
+        </el-table-column>
+        <el-table-column prop="d4Mm" label="D4" width="76" align="right">
+          <template #default="{ row }">{{ formatDimensionMm(row.d4Mm) }}</template>
+        </el-table-column>
+        <el-table-column prop="d7Thread" label="D7" width="80">
+          <template #default="{ row }">{{ row.d7Thread || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="d8Thread" label="D8" width="80">
+          <template #default="{ row }">{{ row.d8Thread || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="media" label="Media" width="100" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.media || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="mediaModel" label="MediaModel" width="110" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span :title="row.mediaModel ? '' : '原始三张表均未提供 MediaModel，仅可通过目录编辑补充'">{{ row.mediaModel || '—' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column v-if="showAllColumns" prop="qtyPerCarton" :label="t('common.action.carton_per_pcs')" width="60" align="right" />
         <el-table-column v-if="showAllColumns" prop="weightKgs" label="kg" width="60" align="right" />
         <el-table-column :label="t('admin.productsview.label.update')" width="120">
