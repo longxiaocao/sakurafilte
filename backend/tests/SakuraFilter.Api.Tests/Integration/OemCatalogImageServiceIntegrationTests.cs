@@ -44,7 +44,7 @@ public sealed class OemCatalogImageServiceIntegrationTests
         {
             await using var first = new MemoryStream(PngSignature());
             var uploaded = await sut.UploadAsync($"{oemNo1[..4]} {oemNo1[4..]}", 1, first, "image/png", "tester", default);
-            uploaded.ImageKey.Should().StartWith($"catalog-products/{oemNo1}/1.png");
+            uploaded.ImageKey.Should().StartWith($"catalog-products/{oemNo1.ToUpperInvariant()}/1.png");
 
             await using var replacement = new MemoryStream(PngSignature().Concat(new byte[] { 1, 2, 3 }).ToArray());
             var replaced = await sut.UploadAsync(oemNo1, 1, replacement, "image/png", "tester-2", default);
