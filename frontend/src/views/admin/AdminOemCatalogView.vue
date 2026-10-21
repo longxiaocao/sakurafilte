@@ -15,9 +15,6 @@ const pageSize = 50
 const query = ref('')
 const drawerOpen = ref(false)
 const detail = ref<OemCatalogProductDetail | null>(null)
-const mr1Input = ref('')
-const changeReason = ref('')
-const savingMr1 = ref(false)
 const detailTab = ref('xrefs')
 const xrefRows = ref<OemCatalogCrossReference[]>([])
 const xrefTotal = ref(0)
@@ -70,8 +67,6 @@ async function openDetail(oemNo1: string) {
   detailLoading.value = true
   try {
     detail.value = await oemCatalogApi.detail(oemNo1)
-    mr1Input.value = detail.value.activeMr1 ?? ''
-    changeReason.value = ''
     xrefTotal.value = detail.value.crossReferenceCount
     applicationTotal.value = detail.value.machineApplicationCount
     await loadXrefs()
@@ -109,19 +104,6 @@ function closeDetail() {
   detail.value = null
   xrefRows.value = []
   applicationRows.value = []
-}
-async function saveMr1() {
-  if (!detail.value) return
-  savingMr1.value = true
-  try {
-    await oemCatalogApi.setMr1(detail.value.oemNo1, { mr1: mr1Input.value.trim() || null, changeReason: changeReason.value.trim() || null })
-    const oemNo1 = detail.value.oemNo1
-    detail.value = await oemCatalogApi.detail(oemNo1)
-    mr1Input.value = detail.value.activeMr1 ?? ''
-    await Promise.all([load(), detailTab.value === 'xrefs' ? loadXrefs() : loadApplications()])
-    ElMessage.success('MR.1 映射已更新')
-  } catch (error: unknown) { ElMessage.error(errorDetail(error, 'MR.1 映射更新失败')) }
-  finally { savingMr1.value = false }
 }
 
 onMounted(load)

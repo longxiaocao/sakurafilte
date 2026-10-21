@@ -41,7 +41,10 @@ async function loadMissing() {
   } catch (e) { error.value = detailOf(e); ElMessage.error(error.value) } finally { loading.value = false }
 }
 
-function loadActive() { activeTab.value === 'conflicts' ? loadConflicts() : loadMissing() }
+function loadActive() {
+  if (activeTab.value === 'conflicts') loadConflicts()
+  else loadMissing()
+}
 function resetAndLoad() { conflictPage.value = 1; missingPage.value = 1; loadActive() }
 function payloadPreview(payload: Record<string, unknown> | null) {
   if (!payload) return '-'
