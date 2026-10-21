@@ -51,6 +51,8 @@ public sealed class OemCatalogImageService
             "image/webp" => "webp",
             _ => throw new InvalidOperationException($"不支持的图片类型: {contentType}")
         };
+        if (!await HasMatchingSignatureAsync(stream, contentType, ct))
+            throw new InvalidOperationException("图片内容与声明的类型不匹配");
         var key = $"catalog-products/{anchor}/{slot}.{ext}";
         var productId = await ResolveIdAsync(anchor, ct) ?? throw new KeyNotFoundException($"OEM NO 1 不存在: {oemNo1}");
         await _storage.UploadAsync(key, stream, contentType, ct);
@@ -100,6 +102,34 @@ public sealed class OemCatalogImageService
 
     private async Task<OemCatalogImageInfo> ToInfoAsync(short slot, string key, string contentType, long sizeBytes, string? uploadedBy, DateTime uploadedAt, CancellationToken ct)
         => new(slot, key, _storage.GetPublicUrl(key) ?? _storage.GetUrl(key), contentType, sizeBytes, uploadedBy, uploadedAt);
+
+    private static async Task<bool> HasMatchingSignatureAsync(Stream stream, string contentType, CancellationToken ct)
+    {
+        var position = stream.Position;
+        var header = new byte[12];
+        var length = 0;
+        try
+        {
+            while (length < header.Length)
+            {
+                var read = await stream.ReadAsync(header.AsMemory(length), ct);
+                if (read == 0) break;
+                length += read;
+            }
+        }
+        finally
+        {
+            stream.Position = position;
+        }
+
+        return contentType.ToLowerInvariant() switch
+        {
+            "image/png" => length >= 8 && header.AsSpan(0, 8).SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }),
+            "image/jpeg" or "image/jpg" => length >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF,
+            "image/webp" => length >= 12 && header.AsSpan(0, 4).SequenceEqual("RIFF"u8) && header.AsSpan(8, 4).SequenceEqual("WEBP"u8),
+            _ => false
+        };
+    }
 
     private static string Normalize(string value)
     {
