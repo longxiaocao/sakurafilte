@@ -65,4 +65,31 @@ describe('产品管理路由契约', () => {
       expect(view, `${field} 无值时应显示明确空状态`).toContain(`row.${field} || '—'`)
     }
   })
+
+  it('高级筛选：联想统一、应用保活、清空重置', () => {
+    // 覆盖: AC-5/AC-6/AC-7 高级筛选交互
+    const view = fs.readFileSync(path.resolve(__dirname, '../../src/views/admin/AdminProductsView.vue'), 'utf8')
+    const suggestFields = [
+      'productName1', 'productName2', 'oemBrand', 'oemNo3', 'media', 'mediaModel', 'sealingMaterial',
+      'efficiency1', 'd7Thread', 'd8Thread', 'machineBrand', 'machineModel', 'modelName', 'engineBrand', 'engineType'
+    ]
+    for (const field of suggestFields) {
+      expect(view, `${field} 应走统一联想入口`).toContain(`catalogSuggest('${field}')`)
+    }
+    expect(view).toContain(':fetch-suggestions="suggestOemNo1"')
+    // 联想请求统一 debounce，避免逐字符触发
+    expect(view).toContain(':debounce="300"')
+
+    const applyBlock = view.slice(view.indexOf('function applyAdv'), view.indexOf('function newProduct'))
+    expect(applyBlock).not.toContain('drawerOpen.value = false')
+
+    const clearBlock = view.slice(view.indexOf('function clearFilters'), view.indexOf('function newProduct'))
+    expect(clearBlock).toContain('clearAdminProductListState()')
+    expect(clearBlock).toContain('catalogOemNo3.value = \'\'')
+    expect(clearBlock).toContain('page.value = 1')
+    expect(view).toContain('data-testid="admin-filter-clear"')
+    expect(view).toContain('data-testid="admin-filter-apply"')
+    // 后端返回的可读错误优先展示
+    expect(view).toContain('e?.response?.data?.detail')
+  })
 })

@@ -94,3 +94,40 @@ dotnet test backend/tests/SakuraFilter.Api.Tests/SakuraFilter.Api.Tests.csproj -
 # 前端契约与格式化
 cd frontend; npx vitest run tests/unit/admin-products-route-contract.test.ts tests/unit/format-dimension.test.ts
 ```
+
+---
+
+## 阶段 2：高级筛选字段清单（2026-10-21）
+
+| 类别 | 字段 | 控件 | 联想/取值 | 空值与非法规约 |
+| --- | --- | --- | --- | --- |
+| 快速搜索 | OEM NO 1 / OEM NO 3 | `el-autocomplete` | `field=oemNo1` | 少于 2 个字母数字不发请求 |
+| 文本 | MR.1 | 禁用输入 | 无 | 当前批次结构性为空，不参与查询 |
+| 文本 | Product Name 1 / Product Name 2 | `el-autocomplete` | `productName1` / `productName2` | 特殊字符剥离后 LIKE |
+| 文本 | OEM NO 3 | `el-autocomplete` | `oemNo3` | 同上；单独映射为 `oem3Batch` |
+| 文本 | OEM Brand | `el-autocomplete` | `oemBrand` | 同上 |
+| 文本 | Media / MediaModel | `el-autocomplete` | `media` / `mediaModel` | MediaModel 原始无值，联想仅来自目录编辑 |
+| 文本 | Sealing Material / Efficiency | `el-autocomplete` | `sealingMaterial` / `efficiency1` | 同上 |
+| 文本 | D7 / D8 | `el-autocomplete` | `d7Thread` / `d8Thread` | 螺纹/特殊尺寸原文匹配 |
+| 文本 | Machine Brand / Model / Name | `el-autocomplete` | `machineBrand` / `machineModel` / `modelName` | 机型适配子查询 |
+| 文本 | Engine Brand / Type | `el-autocomplete` | `engineBrand` / `engineType` | 同上 |
+| 枚举 | Type | `el-select` | `air/oil/fuel/hydraulic/cabin/others` | 必须短码，空值不限 |
+| 数值范围 | D1–D4、H1–H4 | `el-input-number` × 16 | 最小值/最大值，容差 1/5/10 mm | 单边输入合法；最小值 > 最大值返回 `SIZE_RANGE_INVALID`；尺寸缺失不命中 |
+
+统一交互规约：
+
+- 有效字符定义为字母或数字；空白、`%`、`_`、`/`、`-` 均不计入，连续 2 个以上才发请求。
+- 所有联想统一 300ms debounce；同字段新请求取消旧请求，跨字段并行。
+- 联想失败返回空建议，并最多 10 秒提示一次；输入框继续支持手动筛选。
+- 应用筛选后高级筛选面板保持展开；取消不改变已应用条件。
+- 清空同时重置条件、`catalogOemNo3`、页码，并丢弃详情返回上下文。
+
+尺寸范围 SQL 只读验证（生产 `catalog.oem_products`，容差 5）：
+
+| 条件 | 命中数 |
+| --- | ---: |
+| 仅 D1 最小值 400 | 158 |
+| 仅 D1 最大值 100 | 4,744 |
+| D1 90–100 | 1,307 |
+| D1 缺失（不参与范围过滤） | 41,379 |
+

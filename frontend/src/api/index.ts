@@ -1149,8 +1149,8 @@ export const oemCatalogApi = {
   productManagement(params: OemCatalogManagementRequest, signal?: AbortSignal): Promise<OemCatalogManagementPage> {
     return http.get('/admin/oem-catalog/product-management', { params, signal }).then((r) => r.data)
   },
-  productManagementTypeahead(field: 'oemNo1' | 'productName1' | 'productName2' | 'oemBrand' | 'oemNo3' | 'machineBrand' | 'machineModel' | 'modelName' | 'engineBrand' | 'engineType' | 'media' | 'mediaModel' | 'sealingMaterial' | 'efficiency1' | 'd7Thread' | 'd8Thread', q: string): Promise<{ items: string[] }> {
-    return http.get('/admin/oem-catalog/product-management/typeahead', { params: { field, q } }).then((r) => r.data)
+  productManagementTypeahead(field: 'oemNo1' | 'productName1' | 'productName2' | 'oemBrand' | 'oemNo3' | 'machineBrand' | 'machineModel' | 'modelName' | 'engineBrand' | 'engineType' | 'media' | 'mediaModel' | 'sealingMaterial' | 'efficiency1' | 'd7Thread' | 'd8Thread', q: string, signal?: AbortSignal): Promise<{ items: string[] }> {
+    return http.get('/admin/oem-catalog/product-management/typeahead', { params: { field, q }, signal }).then((r) => r.data)
   },
   detail(oemNo1: string): Promise<OemCatalogProductDetail> {
     return http.get(`/admin/oem-catalog/products/${encodeURIComponent(oemNo1)}`).then((r) => r.data)

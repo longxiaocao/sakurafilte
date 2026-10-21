@@ -244,6 +244,17 @@ public static class AdminOemCatalogEndpoints
             var d8Filter = NormalizeManagementSearch(d8Thread);
             var category = string.IsNullOrWhiteSpace(type) ? null : type.Trim().ToLowerInvariant();
             var tolerance = sizeTolerance is 1 or 5 or 10 ? sizeTolerance.Value : 5;
+            string? invalidRange =
+                IsInvalidSizeRange(d1Min, d1Max) ? "D1" :
+                IsInvalidSizeRange(d2Min, d2Max) ? "D2" :
+                IsInvalidSizeRange(d3Min, d3Max) ? "D3" :
+                IsInvalidSizeRange(d4Min, d4Max) ? "D4" :
+                IsInvalidSizeRange(h1Min, h1Max) ? "H1" :
+                IsInvalidSizeRange(h2Min, h2Max) ? "H2" :
+                IsInvalidSizeRange(h3Min, h3Max) ? "H3" :
+                IsInvalidSizeRange(h4Min, h4Max) ? "H4" : null;
+            if (invalidRange is not null)
+                return Results.BadRequest(new { code = "SIZE_RANGE_INVALID", detail = $"尺寸范围无效：{invalidRange} 最小值不能大于最大值" });
             const string whereSql = """
                 WHERE (@query IS NULL OR regexp_replace(lower(p.oem_no_1_display), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
                     OR regexp_replace(lower(p.oem_no_1_normalized), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
@@ -733,7 +744,15 @@ public static class AdminOemCatalogEndpoints
         LIMIT 20;
         """;
 
-    private static string? NormalizeManagementSearch(string? value)
+    /// <summary>
+    /// 仅当两端都给出且最小值大于最大值时才视为无效范围；单边范围是合法查询条件。
+    /// 公开供契约测试直接验证。
+    /// </summary>
+    public static bool IsInvalidSizeRange(decimal? min, decimal? max) =>
+        min.HasValue && max.HasValue && min.Value > max.Value;
+
+    // 公开供契约测试直接验证：特殊字符必须在进入 LIKE 模式前被剥离。
+    public static string? NormalizeManagementSearch(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
         var normalized = new string(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());

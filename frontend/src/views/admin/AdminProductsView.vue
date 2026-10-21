@@ -12,7 +12,8 @@ import { adminProductApi, oemCatalogApi } from '@/api'
 import type { AdminSearchRequest, ProductListItem, ProductHistoryItem } from '@/api/types'
 import { buildProductUrl } from '@/utils/build-product-url'
 import { formatDimensionMm } from '@/utils/format-dimension'
-import { consumeAdminProductListState, saveAdminProductListState } from '@/utils/admin-product-list-state'
+import { consumeAdminProductListState, saveAdminProductListState, clearAdminProductListState } from '@/utils/admin-product-list-state'
+import { createCatalogSuggester } from '@/utils/catalog-suggest'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -180,7 +181,7 @@ async function load() {
     if (e?.code === 'ERR_CANCELED' || e?.name === 'CanceledError') return
     if (requestId !== requestSequence) return
     // V24-F101 (P2-2, 规则 8): 显式记录 loadError, 让表格上方显示重试 UI
-    loadError.value = e?.response?.data?.message || e?.message || '产品列表加载失败'
+    loadError.value = e?.response?.data?.detail || e?.response?.data?.message || e?.message || '产品列表加载失败'
   } finally {
     // P2-8.1: 仅当前请求未被新请求取代时才重置 loading, 避免旧请求 finally 覆盖新请求的 loading 状态
     if (loadAbort === myAbort) loading.value = false
@@ -194,26 +195,31 @@ function quickSearch() {
 
 type CatalogTypeaheadField = Parameters<typeof oemCatalogApi.productManagementTypeahead>[0]
 
-async function fetchCatalogSuggestions(field: CatalogTypeaheadField, query: string, callback: (items: { value: string }[]) => void) {
-  const value = query.trim()
-  if (value.length < 2) {
-    callback([])
-    return
-  }
-  try {
-    const result = await oemCatalogApi.productManagementTypeahead(field, value)
-    callback(result.items.map((item) => ({ value: item })))
-  } catch {
-    callback([])
-  }
+// 联想失败只提示一次，避免快速输入时连续弹窗；输入框仍可继续手动提交筛选。
+let lastSuggestErrorAt = 0
+function notifySuggestError() {
+  const now = Date.now()
+  if (now - lastSuggestErrorAt < 10_000) return
+  lastSuggestErrorAt = now
+  ElMessage.warning('联想加载失败，可继续手动输入并筛选')
 }
 
-const suggestProductName1 = (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions('productName1', query, callback)
-const suggestProductName2 = (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions('productName2', query, callback)
-const suggestOemBrand = (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions('oemBrand', query, callback)
-const suggestOemNo3 = (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions('oemNo3', query, callback)
-const suggestOemNo1 = (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions('oemNo1', query, callback)
-const catalogSuggest = (field: CatalogTypeaheadField) => (query: string, callback: (items: { value: string }[]) => void) => fetchCatalogSuggestions(field, query, callback)
+const suggestCatalogField = createCatalogSuggester(
+  (field, query, signal) => oemCatalogApi.productManagementTypeahead(field as CatalogTypeaheadField, query, signal).then((result) => result.items),
+  { onError: notifySuggestError }
+)
+
+// 模板内按字段取缓存函数，保证 el-autocomplete 拿到的回调引用稳定。
+const suggestCache = new Map<CatalogTypeaheadField, ReturnType<typeof suggestCatalogField>>()
+function catalogSuggest(field: CatalogTypeaheadField) {
+  const cached = suggestCache.get(field)
+  if (cached) return cached
+  const suggest = suggestCatalogField(field)
+  suggestCache.set(field, suggest)
+  return suggest
+}
+
+const suggestOemNo1 = catalogSuggest('oemNo1')
 
 function openAdv() {
   Object.assign(advFilter, filter)
@@ -227,6 +233,25 @@ function applyAdv() {
   filter.oem3Batch = catalogOemNo3.value
   page.value = 1
   // 应用筛选后保留面板展开，便于连续调整条件并观察结果。
+  load()
+}
+
+// 清空 = 恢复默认条件并立即刷新，同时丢弃可能残留的详情返回上下文。
+function clearFilters() {
+  for (const key of Object.keys(filter)) delete (filter as Record<string, unknown>)[key]
+  Object.assign(filter, {
+    page: 1,
+    pageSize: pageSize.value,
+    countMode: 'exact',
+    pagingMode: 'offset',
+    sizeTolerance: 5,
+    sortBy: 'updated_at',
+    sortDesc: true
+  })
+  for (const key of Object.keys(advFilter)) delete (advFilter as Record<string, unknown>)[key]
+  catalogOemNo3.value = ''
+  page.value = 1
+  clearAdminProductListState()
   load()
 }
 
@@ -466,7 +491,7 @@ onBeforeUnmount(() => {
     <!-- 顶部工具条 -->
     <!-- P1-4 修复: 工具条移动端折叠 - 次要控件 (countMode 标签, t('common.field.all')列 switch) 在 sm 以下隐藏 -->
     <div class="flex items-center gap-2 mb-3 flex-wrap">
-      <el-autocomplete v-model="filter.oem2" :fetch-suggestions="suggestOemNo1" placeholder="OEM NO 1 / OEM NO 3" clearable size="small" style="width: 180px" :aria-label="t('admin.productsview.aria.oem_search')" data-testid="admin-search-oem2" @keyup.enter="quickSearch" />
+      <el-autocomplete v-model="filter.oem2" :fetch-suggestions="suggestOemNo1" :debounce="300" placeholder="OEM NO 1 / OEM NO 3" clearable size="small" style="width: 180px" :aria-label="t('admin.productsview.aria.oem_search')" data-testid="admin-search-oem2" @keyup.enter="quickSearch" />
       <el-input model-value="" placeholder="MR.1（待客户定义）" disabled size="small" style="width: 150px" :aria-label="t('admin.productsview.aria.mr_search')" />
       <el-input v-model="filter.productName1" :placeholder="t('common.field.product_name')" clearable size="small" style="width: 160px" :aria-label="t('admin.productsview.aria.product_name_search')" @keyup.enter="quickSearch" />
       <el-select v-model="filter.type" :placeholder="t('common.action.type')" clearable size="small" style="width: 100px" :aria-label="t('admin.productsview.aria.filter_by_type')">
@@ -494,17 +519,17 @@ onBeforeUnmount(() => {
       <div class="space-y-2">
         <div class="text-sm font-medium">文本字段</div>
         <div class="grid grid-cols-2 gap-1">
-          <el-autocomplete v-model="advFilter.productName1" :fetch-suggestions="suggestProductName1" :placeholder="t('common.action.product_name_1')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.productName2" :fetch-suggestions="suggestProductName2" :placeholder="t('common.action.product_name_2')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.productName1" :fetch-suggestions="catalogSuggest('productName1')" :debounce="300" :placeholder="t('common.action.product_name_1')" size="small" clearable data-testid="admin-filter-productName1" />
+          <el-autocomplete v-model="advFilter.productName2" :fetch-suggestions="catalogSuggest('productName2')" :debounce="300" :placeholder="t('common.action.product_name_2')" size="small" clearable />
           <el-input model-value="" placeholder="MR.1（待客户定义）" size="small" disabled />
-          <el-autocomplete v-model="catalogOemNo3" :fetch-suggestions="suggestOemNo3" placeholder="OEM NO 3" size="small" clearable />
-          <el-autocomplete v-model="advFilter.oemBrand" :fetch-suggestions="suggestOemBrand" :placeholder="t('common.field.oem_brand')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.mediaName" :fetch-suggestions="catalogSuggest('media')" placeholder="Media" size="small" clearable />
-          <el-autocomplete v-model="advFilter.mediaModel" :fetch-suggestions="catalogSuggest('mediaModel')" placeholder="MediaModel" size="small" clearable />
-          <el-autocomplete v-model="advFilter.sealingMaterial" :fetch-suggestions="catalogSuggest('sealingMaterial')" :placeholder="t('common.action.seal_material')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.efficiency1" :fetch-suggestions="catalogSuggest('efficiency1')" :placeholder="t('admin.productsview.placeholder.efficiency')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.d7Thread" :fetch-suggestions="catalogSuggest('d7Thread')" placeholder="D7" size="small" clearable />
-          <el-autocomplete v-model="advFilter.d8Thread" :fetch-suggestions="catalogSuggest('d8Thread')" placeholder="D8" size="small" clearable />
+          <el-autocomplete v-model="catalogOemNo3" :fetch-suggestions="catalogSuggest('oemNo3')" :debounce="300" placeholder="OEM NO 3" size="small" clearable />
+          <el-autocomplete v-model="advFilter.oemBrand" :fetch-suggestions="catalogSuggest('oemBrand')" :debounce="300" :placeholder="t('common.field.oem_brand')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.mediaName" :fetch-suggestions="catalogSuggest('media')" :debounce="300" placeholder="Media" size="small" clearable />
+          <el-autocomplete v-model="advFilter.mediaModel" :fetch-suggestions="catalogSuggest('mediaModel')" :debounce="300" placeholder="MediaModel" size="small" clearable />
+          <el-autocomplete v-model="advFilter.sealingMaterial" :fetch-suggestions="catalogSuggest('sealingMaterial')" :debounce="300" :placeholder="t('common.action.seal_material')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.efficiency1" :fetch-suggestions="catalogSuggest('efficiency1')" :debounce="300" :placeholder="t('admin.productsview.placeholder.efficiency')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.d7Thread" :fetch-suggestions="catalogSuggest('d7Thread')" :debounce="300" placeholder="D7" size="small" clearable />
+          <el-autocomplete v-model="advFilter.d8Thread" :fetch-suggestions="catalogSuggest('d8Thread')" :debounce="300" placeholder="D8" size="small" clearable />
         </div>
 
         <div class="text-sm font-medium">尺寸范围 (mm)</div>
@@ -537,16 +562,17 @@ onBeforeUnmount(() => {
 
         <div class="text-sm font-medium">车型适配</div>
         <div class="grid grid-cols-2 gap-1">
-          <el-autocomplete v-model="advFilter.machineBrand" :fetch-suggestions="catalogSuggest('machineBrand')" :placeholder="t('common.action.brand')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.machineModel" :fetch-suggestions="catalogSuggest('machineModel')" :placeholder="t('common.action.model')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.modelName" :fetch-suggestions="catalogSuggest('modelName')" :placeholder="t('common.action.name')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.engineBrand" :fetch-suggestions="catalogSuggest('engineBrand')" :placeholder="t('common.field.engine_brand')" size="small" clearable />
-          <el-autocomplete v-model="advFilter.engineType" :fetch-suggestions="catalogSuggest('engineType')" placeholder="Engine Type" size="small" clearable />
+          <el-autocomplete v-model="advFilter.machineBrand" :fetch-suggestions="catalogSuggest('machineBrand')" :debounce="300" :placeholder="t('common.action.brand')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.machineModel" :fetch-suggestions="catalogSuggest('machineModel')" :debounce="300" :placeholder="t('common.action.model')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.modelName" :fetch-suggestions="catalogSuggest('modelName')" :debounce="300" :placeholder="t('common.action.name')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.engineBrand" :fetch-suggestions="catalogSuggest('engineBrand')" :debounce="300" :placeholder="t('common.field.engine_brand')" size="small" clearable />
+          <el-autocomplete v-model="advFilter.engineType" :fetch-suggestions="catalogSuggest('engineType')" :debounce="300" placeholder="Engine Type" size="small" clearable />
         </div>
 
         <div class="flex justify-end gap-1 pt-2">
-          <el-button @click="drawerOpen = false">取消</el-button>
-          <el-button type="primary" @click="applyAdv">应用</el-button>
+          <el-button size="small" data-testid="admin-filter-clear" @click="clearFilters">清空</el-button>
+          <el-button size="small" @click="drawerOpen = false">取消</el-button>
+          <el-button type="primary" size="small" data-testid="admin-filter-apply" @click="applyAdv">应用</el-button>
         </div>
       </div>
     </div>

@@ -57,6 +57,7 @@
 <!-- #43 ETL 端点授权保留 per-endpoint 粒度(拒绝 group 级 Admin) | Api/Endpoints/AdminEtlEndpoints.cs | 状态: 有效 -->
 <!-- #44 对比(compare)子系统统一为公开页实现, 弃用分支重复实现 | frontend/src/composables/useCompareStore.ts + components/CompareFloatingBar.vue | 状态: 有效 -->
 <!-- #45 行尾伪冲突: 以三方 LF 归一流水线解合并冲突 | .gitattributes(缺) / 合并工具链 | 状态: 有效 -->
+<!-- #46 目录高级筛选: 统一联想入口 + 尺寸范围前置校验 + 清空丢弃返回上下文 | frontend/src/utils/catalog-suggest.ts + Api/Endpoints/AdminOemCatalogEndpoints.cs | 状态: 有效 -->
 
 ---
 
@@ -836,3 +837,13 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 本次顺手新增 `.gitattributes`(`* text=auto eol=lf`): 会改变全仓后续检出的行尾, 产生大面积"无内容变更"的 diff, 需单独评估与统一提交, 本次不做(见 suggestions.md P2)
 约束: 该流水线(`C:\Users\C\AppData\Local\Temp\m3`)是一次性临时工具, 不纳入仓库; 根治手段是补 `.gitattributes` 并统一一次行尾, 待单独任务处理。
 关联文件: .gitattributes(缺失), frontend/src/i18n/locales/en-US.ts, frontend/src/i18n/locales/zh-CN.ts
+
+#46 目录高级筛选: 统一联想入口 + 尺寸范围前置校验 + 清空丢弃返回上下文 (2026-10-21)
+决策: ① 15 个文本筛选字段改用 createCatalogSuggester 单一入口，统一 2 个有效字母数字门槛、300ms debounce、同字段 AbortController 取消与序号守卫、失败 10 秒最多提示一次；② product-management 在查询前校验尺寸范围，min > max 返回 400 SIZE_RANGE_INVALID，单边范围与空值保持既有语义；③ 清空筛选同时重置条件、catalogOemNo3、页码并 clearAdminProductListState()。
+理由: 各字段各自实现 debounce/取消时，快速输入会被旧响应覆盖；非法范围若下发到 SQL 只会返回空集，用户无法判断是数据缺失还是条件写反；返回上下文若在清空后残留，会把旧条件重新带回列表。
+排除方案:
+  - 每字段独立 debounce + 请求序号: 15 份重复实现，行为漂移风险高
+  - 后端静默忽略非法范围: 用户无法区分空结果原因，且掩盖前端校验缺失
+  - 清空仅重置表单不清 sessionStorage: 进入详情再返回会恢复旧条件
+约束: 联想字段清单与特殊字符规约记录在 docs/audits/2026-10-21-oem-catalog-field-mapping-audit.md；Typeahead 仍复用 NormalizeManagementSearch，特殊字符在进入 LIKE 前剥离。
+关联文件: frontend/src/utils/catalog-suggest.ts, frontend/src/utils/admin-product-list-state.ts, frontend/src/views/admin/AdminProductsView.vue, frontend/tests/unit/catalog-suggest.test.ts, frontend/tests/e2e/admin-products-advanced-filter.spec.ts, backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { consumeAdminProductListState, saveAdminProductListState } from '../../src/utils/admin-product-list-state'
+import { clearAdminProductListState, consumeAdminProductListState, saveAdminProductListState } from '../../src/utils/admin-product-list-state'
 
 describe('admin product list return state', () => {
   afterEach(() => sessionStorage.clear())
@@ -29,5 +29,20 @@ describe('admin product list return state', () => {
     expect(consumeAdminProductListState()).toEqual({
       filter: { oem2: 'SH56212' }, page: 1, pageSize: 50, drawerOpen: false, catalogOemNo3: ''
     })
+  })
+
+  it('清空筛选时同时丢弃待恢复的返回上下文', () => {
+    // 覆盖: AC-7 清空筛选后不得再把旧条件带回列表
+    saveAdminProductListState({
+      filter: { oem2: 'SH 56212', productName1: 'Hydraulic' },
+      page: 3,
+      pageSize: 25,
+      drawerOpen: true,
+      catalogOemNo3: 'HF-001'
+    })
+
+    clearAdminProductListState()
+
+    expect(consumeAdminProductListState()).toBeNull()
   })
 })

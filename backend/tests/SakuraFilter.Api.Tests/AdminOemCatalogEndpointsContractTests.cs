@@ -1,4 +1,5 @@
 using FluentAssertions;
+using SakuraFilter.Api.Endpoints;
 using Xunit;
 
 namespace SakuraFilter.Api.Tests;
@@ -115,6 +116,58 @@ public class AdminOemCatalogEndpointsContractTests
             current.Should().BeGreaterThan(lastIndex, $"{field} 应按契约顺序返回");
             lastIndex = current;
         }
+    }
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData(10d, null, false)]
+    [InlineData(null, 10d, false)]
+    [InlineData(10d, 10d, false)]
+    [InlineData(10d, 5d, true)]
+    public void SizeRange_IsInvalidOnlyWhenMinExceedsMax(double? min, double? max, bool expected)
+    {
+        // 覆盖: AC-6 尺寸范围最小值大于最大值时返回可读错误，单边范围照常放行
+        AdminOemCatalogEndpoints.IsInvalidSizeRange((decimal?)min, (decimal?)max).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("A/B 100%", "ab100")]
+    [InlineData("  %_/ - ", null)]
+    [InlineData("", null)]
+    [InlineData("OEM NO 1", "oemno1")]
+    public void ManagementSearch_NormalizesToLettersAndDigitsOnly(string? raw, string? expected)
+    {
+        // 覆盖: AC-5 特殊字符输入不得进入 LIKE 模式，仅保留字母数字
+        AdminOemCatalogEndpoints.NormalizeManagementSearch(raw).Should().Be(expected);
+    }
+
+    [Fact]
+    public void ProductManagement_RejectsInvertedSizeRangeBeforeQuerying()
+    {
+        var endpoint = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));
+        var route = endpoint.Substring(endpoint.IndexOf("MapGet(\"/product-management\"", StringComparison.Ordinal));
+        route = route[..route.IndexOf("MapGet(\"/quality/conflicts\"", StringComparison.Ordinal)];
+
+        route.Should().Contain("SIZE_RANGE_INVALID");
+        route.Should().Contain("IsInvalidSizeRange(d1Min, d1Max)");
+        route.Should().Contain("IsInvalidSizeRange(h4Min, h4Max)");
+    }
+
+    [Fact]
+    public void ProductManagement_SizeRangeSqlHandlesOneSidedNullAndTolerance()
+    {
+        var endpoint = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));
+        var route = endpoint.Substring(endpoint.IndexOf("MapGet(\"/product-management\"", StringComparison.Ordinal));
+        route = route[..route.IndexOf("MapGet(\"/quality/conflicts\"", StringComparison.Ordinal)];
+
+        // 覆盖: AC-6 最小值/最大值/仅一侧/空值语义
+        // 仅一侧有值时另一侧条件必须为 NULL 短路，缺失尺寸的记录不参与范围过滤。
+        route.Should().Contain("(@d1_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd1') >= @d1_min - @tolerance)");
+        route.Should().Contain("(@d1_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd1') <= @d1_max + @tolerance)");
+        route.Should().Contain("(@h4_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h4') >= @h4_min - @tolerance)");
+        route.Should().Contain("(@h4_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h4') <= @h4_max + @tolerance)");
+        // 容差仅接受 1/5/10，其余回退 5，避免异常容差放大查询范围。
+        route.Should().Contain("sizeTolerance is 1 or 5 or 10 ? sizeTolerance.Value : 5");
     }
 
     private static string FindRepoFile(params string[] parts)

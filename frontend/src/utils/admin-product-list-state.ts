@@ -36,3 +36,12 @@ export function consumeAdminProductListState(): AdminProductListState | null {
     return null
   }
 }
+
+// 清空筛选时一并丢弃待恢复的返回上下文，避免之后进入列表又套用旧条件。
+export function clearAdminProductListState(): void {
+  try {
+    sessionStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // WHY: 存储不可用时清空本就无副作用，保持与写入一致的静默降级。
+  }
+}
