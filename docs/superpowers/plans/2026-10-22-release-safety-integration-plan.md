@@ -73,4 +73,5 @@
 - [x] `dotnet test backend/tests/SakuraFilter.Api.Tests/SakuraFilter.Api.Tests.csproj --no-build --filter "Category!=Integration"`
 - [x] `frontend`: `npm run type-check`, `npm run lint`, `npm run build`, `npx vitest run tests/unit/ tests/contract/`
 - [x] `git diff --check` 与 `git status --short`
-- [x] 仅在确认测试库连接串后运行 `scripts/test-integration.ps1`；本轮未配置测试库，因此按安全规则未执行。
+- [x] 使用独立压力测试 PostgreSQL 容器中的 `sakurafilter_int_tests` 运行 `scripts/test-integration.ps1`；API 集成测试 59 项通过，ETL 集成测试 1 项通过。未连接生产数据库。
+- [x] 为 ETL staging 导入增加真实 PostgreSQL 集成覆盖：三源表原始行写入、OEM NO 1 锚点计数、车型重复去重、空 OEM 行问题记录和批次完成状态。
