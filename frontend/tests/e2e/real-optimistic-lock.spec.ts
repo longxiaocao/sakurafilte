@@ -155,6 +155,42 @@ async function findProductWithOem3(
   throw new Error('未找到带 crossReference (oemNo3) 的产品, 主图上传用例无法执行')
 }
 
+// 失败清理也走正式更新 API，始终读取最新 rowVersion，避免留下测试写入值。
+async function restoreOriginalOem2(request: APIRequestContext, token: string, id: number, oem2: string) {
+  const getResp = await request.get(`${BACKEND}/api/admin/products/${id}`, {
+    headers: { Authorization: `Bearer ${token}` }, timeout: 15000
+  })
+  if (!getResp.ok()) return
+  const p = await getResp.json()
+  const payload = {
+    oemNo1: p.oemNoDisplay || null,
+    oem2,
+    productName1: p.productName1, productName2: p.productName2, type: p.type,
+    mr1: p.mr1, isPublished: p.isPublished, remark: p.remark, rowVersion: p.rowVersion,
+    d1Mm: p.d1Mm, d2Mm: p.d2Mm, d3Mm: p.d3Mm, d4Mm: p.d4Mm,
+    h1Mm: p.h1Mm, h2Mm: p.h2Mm, h3Mm: p.h3Mm, h4Mm: p.h4Mm,
+    d7Thread: p.d7Thread, d8Thread: p.d8Thread,
+    noCheckValves: p.noCheckValves, noBypassValves: p.noBypassValves,
+    noCheckValvesRaw: p.noCheckValvesRaw, noBypassValvesRaw: p.noBypassValvesRaw,
+    media: p.media, mediaModel: p.mediaModel, bypassValveLr: p.bypassValveLr,
+    bypassValveHr: p.bypassValveHr, efficiency1: p.efficiency1, efficiency2: p.efficiency2,
+    bypassPressure: p.bypassPressure, collapsePressureBar: p.collapsePressureBar,
+    bypassValveLrRaw: p.bypassValveLrRaw, bypassValveHrRaw: p.bypassValveHrRaw,
+    bypassPressureRaw: p.bypassPressureRaw, collapsePressureBarRaw: p.collapsePressureBarRaw,
+    sealingMaterial: p.sealingMaterial, tempRange: p.tempRange,
+    qtyPerCarton: p.qtyPerCarton, weightKgs: p.weightKgs,
+    cartonLengthMm: p.cartonLengthMm, cartonWidthMm: p.cartonWidthMm, cartonHeightMm: p.cartonHeightMm,
+    masterBoxQty: p.masterBoxQty, masterBoxWeightKgs: p.masterBoxWeightKgs,
+    masterBoxLengthMm: p.masterBoxLengthMm, masterBoxWidthMm: p.masterBoxWidthMm,
+    masterBoxHeightMm: p.masterBoxHeightMm,
+    crossReferences: p.crossReferences || [], machineApplications: p.machineApplications || []
+  }
+  const putResp = await request.put(`${BACKEND}/api/admin/products/${id}`, {
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, data: payload, timeout: 20000
+  })
+  if (!putResp.ok()) console.warn(`[cleanup] 恢复产品 ${id} OEM2 失败: ${putResp.status()} ${await putResp.text()}`)
+}
+
 // 展开 el-tab-pane name="8" (图片区, 默认不激活)
 //   复用 admin-product-image-upload.spec.ts 模式
 async function expandImageSection(page: Page) {
@@ -256,6 +292,10 @@ test.describe.serial('产品乐观锁并发冲突 E2E (SakuraFilter)', () => {
     // 最终清理: 确保主图已删除 (用例 4 可能残留)
     if (adminLogin && testMr1) {
       await cleanupPrimaryImage(request, adminLogin.accessToken, testMr1)
+    }
+    // 即使并发断言中途失败，也必须清理用例写入的 OEM2，避免污染正式数据。
+    if (adminLogin && testProductId) {
+      await restoreOriginalOem2(request, adminLogin.accessToken, testProductId, originalOem2)
     }
   })
 

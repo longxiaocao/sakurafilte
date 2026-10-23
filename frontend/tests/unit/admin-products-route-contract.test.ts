@@ -91,6 +91,20 @@ describe('产品管理路由契约', () => {
     expect(view).toContain('data-testid="admin-filter-apply"')
     // 后端返回的可读错误优先展示
     expect(view).toContain('e?.response?.data?.detail')
+    expect(view).toContain('watch(advFilter')
+    expect(view).toContain('admin-products-advanced-filter-compact')
+  })
+
+  it('OEM 目录批量对比必须走目录编号，而不是旧 products id', () => {
+    const view = fs.readFileSync(path.resolve(__dirname, '../../src/views/admin/AdminProductsView.vue'), 'utf8')
+    const api = fs.readFileSync(path.resolve(__dirname, '../../src/api/index.ts'), 'utf8')
+    const compareView = fs.readFileSync(path.resolve(__dirname, '../../src/views/admin/AdminOemCatalogCompareView.vue'), 'utf8')
+    const router = fs.readFileSync(path.resolve(__dirname, '../../src/router/index.ts'), 'utf8')
+    expect(view).not.toContain('batchCompareUnavailable')
+    expect(router).toContain("path: '/admin/oem-compare'")
+    expect(compareView).toContain('oemCatalogApi.compare')
+    expect(view).toContain('oemNoDisplay')
+    expect(api).toContain("/admin/oem-catalog/products/compare")
   })
 
   it('OEM 目录编辑：单表单跨分区、MR.1 不写入、失败与并发可恢复', () => {

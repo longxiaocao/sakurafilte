@@ -377,6 +377,89 @@ public static class AdminOemCatalogEndpoints
             return Results.Ok(new { page = normalizedPage, pageSize = normalizedPageSize, total, items });
         }).WithName("AdminOemCatalogProductManagement").WithOpenApi();
 
+        group.MapPost("/products/compare", async (
+            CatalogCompareRequest body,
+            NpgsqlDataSource dataSource,
+            CancellationToken ct) =>
+        {
+            var requested = body.OemNo1?
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Select(value => NormalizeCatalogOemKey(value))
+                .Where(value => value is not null)
+                .Select(value => value!)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray() ?? [];
+            if (requested.Length > 6)
+                return Results.BadRequest(new { code = "OEM_COMPARE_MAX_ITEMS", detail = "最多提供 6 个不同的 OEM NO 1" });
+            if (requested.Length < 2)
+                return Results.BadRequest(new { code = "OEM_COMPARE_MIN_ITEMS", detail = "至少提供 2 个 OEM NO 1，最多 6 个" });
+
+            const string sql = """
+                WITH requested AS (
+                    SELECT value AS oem_key, ordinality
+                    FROM unnest(@oem_no_1::text[]) WITH ORDINALITY AS input(value, ordinality)
+                )
+                SELECT p.oem_no_1_normalized, p.oem_no_1_display,
+                       (SELECT string_agg(DISTINCT x.oem_brand, ', ' ORDER BY x.oem_brand)
+                        FROM catalog.oem_cross_references x WHERE x.oem_product_id = p.id AND x.oem_brand IS NOT NULL),
+                       (SELECT string_agg(DISTINCT x.oem_no_3, ', ' ORDER BY x.oem_no_3)
+                        FROM catalog.oem_cross_references x WHERE x.oem_product_id = p.id AND x.oem_no_3 IS NOT NULL),
+                       COALESCE(o.override_values->>'productName1', p.product_name_candidates->>0),
+                       p.product_category,
+                       catalog.spec_number(e.effective_spec_payload, 'd1'), catalog.spec_number(e.effective_spec_payload, 'd2'),
+                       catalog.spec_number(e.effective_spec_payload, 'd3'), catalog.spec_number(e.effective_spec_payload, 'd4'),
+                       catalog.spec_number(e.effective_spec_payload, 'h1'), catalog.spec_number(e.effective_spec_payload, 'h2'),
+                       catalog.spec_number(e.effective_spec_payload, 'h3'), catalog.spec_number(e.effective_spec_payload, 'h4'),
+                       e.effective_spec_payload->>'d7', e.effective_spec_payload->>'d8',
+                       e.effective_spec_payload->>'media', e.effective_spec_payload->>'media_model',
+                       COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                           'productName1', x.product_name_1, 'oemBrand', x.oem_brand, 'oemNo3', x.oem_no_3,
+                           'sourceRowNos', x.source_row_nos, 'mergedSourceRowCount', x.merged_source_row_count)
+                           ORDER BY x.oem_brand_key, x.oem_no_3_key)
+                        FROM catalog.oem_cross_references x WHERE x.oem_product_id = p.id), '[]'::jsonb),
+                       COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                           'machineBrand', a.machine_brand, 'machineModel', a.machine_model, 'modelName', a.model_name,
+                           'engineBrand', a.engine_brand, 'engineModel', a.engine_model, 'productionDate', a.production_date,
+                           'power', a.power, 'sourceRowNo', a.source_row_no) ORDER BY a.source_row_no)
+                        FROM catalog.oem_machine_applications a WHERE a.oem_product_id = p.id), '[]'::jsonb)
+                FROM requested r
+                JOIN catalog.oem_products p ON p.oem_key = r.oem_key
+                LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
+                CROSS JOIN LATERAL (
+                    SELECT p.spec_payload || jsonb_strip_nulls(jsonb_build_object(
+                        'd1', o.override_values->'d1', 'd2', o.override_values->'d2',
+                        'd3', o.override_values->'d3', 'd4', o.override_values->'d4',
+                        'h1', o.override_values->'h1', 'h2', o.override_values->'h2',
+                        'h3', o.override_values->'h3', 'h4', o.override_values->'h4',
+                        'd7', o.override_values->'d7', 'd8', o.override_values->'d8',
+                        'media', o.override_values->'media', 'media_model', o.override_values->'mediaModel')) AS effective_spec_payload
+                ) e
+                ORDER BY r.ordinality;
+                """;
+            await using var command = dataSource.CreateCommand(sql);
+            command.Parameters.AddWithValue("oem_no_1", NpgsqlDbType.Array | NpgsqlDbType.Text, requested);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var items = new List<object>();
+            while (await reader.ReadAsync(ct))
+            {
+                items.Add(new
+                {
+                    oemNo1 = reader.GetString(0), oemNo1Display = reader.GetString(1),
+                    oemBrand = reader.IsDBNull(2) ? null : reader.GetString(2),
+                    oemNo3 = reader.IsDBNull(3) ? null : reader.GetString(3),
+                    productName1 = reader.IsDBNull(4) ? null : reader.GetString(4),
+                    type = reader.IsDBNull(5) ? null : reader.GetString(5),
+                    mr1 = (string?)null, oem2 = (string?)null,
+                    d1Mm = ReadDecimal(reader, 6), d2Mm = ReadDecimal(reader, 7), d3Mm = ReadDecimal(reader, 8), d4Mm = ReadDecimal(reader, 9),
+                    h1Mm = ReadDecimal(reader, 10), h2Mm = ReadDecimal(reader, 11), h3Mm = ReadDecimal(reader, 12), h4Mm = ReadDecimal(reader, 13),
+                    d7Thread = reader.IsDBNull(14) ? null : reader.GetString(14), d8Thread = reader.IsDBNull(15) ? null : reader.GetString(15),
+                    media = reader.IsDBNull(16) ? null : reader.GetString(16), mediaModel = reader.IsDBNull(17) ? null : reader.GetString(17),
+                    crossReferences = ReadJson(reader, 18), machineApplications = ReadJson(reader, 19)
+                });
+            }
+            return Results.Ok(new { count = items.Count, items });
+        }).WithName("AdminOemCatalogBatchCompare").WithOpenApi();
+
         group.MapGet("/quality/conflicts", async (
             long? batchId,
             string? classification,
@@ -759,6 +842,17 @@ public static class AdminOemCatalogEndpoints
         return normalized.Length == 0 ? null : normalized;
     }
 
+    /// <summary>
+    /// 与 catalog.normalize_oem_no1 保持一致：仅去除空白并统一大写，保留编号中的标点。
+    /// WHY 连字符和斜线可能是 OEM 编号本身的一部分，删除它们会把不同产品映射到同一个结果。
+    /// </summary>
+    private static string? NormalizeCatalogOemKey(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var chars = value.Where(character => !char.IsWhiteSpace(character)).ToArray();
+        return chars.Length == 0 ? null : new string(chars).ToUpperInvariant();
+    }
+
     private static void AddManagementFilters(
         NpgsqlCommand command, string? query, string? productName, string? productName2, string? brand, string? no3,
         string? machineBrand, string? machineModel, string? modelName, string? engineBrand, string? engineType,
@@ -812,3 +906,5 @@ public sealed record CatalogProductOverrideRequest(
     JsonElement Values,
     string? RowVersion,
     string? ChangeReason);
+
+public sealed record CatalogCompareRequest(IReadOnlyList<string> OemNo1);

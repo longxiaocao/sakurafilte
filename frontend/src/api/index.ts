@@ -1169,6 +1169,9 @@ export const oemCatalogApi = {
   productManagementTypeahead(field: 'oemNo1' | 'productName1' | 'productName2' | 'oemBrand' | 'oemNo3' | 'machineBrand' | 'machineModel' | 'modelName' | 'engineBrand' | 'engineType' | 'media' | 'mediaModel' | 'sealingMaterial' | 'efficiency1' | 'd7Thread' | 'd8Thread', q: string, signal?: AbortSignal): Promise<{ items: string[] }> {
     return http.get('/admin/oem-catalog/product-management/typeahead', { params: { field, q }, signal }).then((r) => r.data)
   },
+  compare(oemNo1: string[]): Promise<import('./types').OemCatalogCompareResponse> {
+    return http.post('/admin/oem-catalog/products/compare', { oemNo1 }).then((r) => r.data)
+  },
   detail(oemNo1: string): Promise<OemCatalogProductDetail> {
     return http.get(`/admin/oem-catalog/products/${encodeURIComponent(oemNo1)}`).then((r) => r.data)
   },

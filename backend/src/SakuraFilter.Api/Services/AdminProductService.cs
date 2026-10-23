@@ -276,13 +276,19 @@ public class AdminProductService
             Track(nameof(product.Mr1), product.Mr1, form.Mr1?.Trim());
             product.Mr1 = form.Mr1?.Trim();
             // OEM NO 1 是当前锚点；MR.1 仅作为可选客户编码，不覆盖 OEM NO 1 索引。
-            var oemNo1 = string.IsNullOrWhiteSpace(form.OemNo1) ? form.Oem2 : form.OemNo1;
+            // 更新时允许仅清空 OEM2；若旧数据本身没有 OEM NO 1，则保留现有锚点字段，
+            // 不应因为清空第二 OEM 号而把主锚点归一化为 null/空值。
+            var oemNo1 = string.IsNullOrWhiteSpace(form.OemNo1)
+                ? (string.IsNullOrWhiteSpace(form.Oem2) ? product.OemNoDisplay : form.Oem2)
+                : form.OemNo1;
             var oemAnchor = NormalizeOemAnchor(oemNo1);
             Track(nameof(product.OemNoNormalized), product.OemNoNormalized, oemAnchor);
             product.OemNoNormalized = oemAnchor;
             Track(nameof(product.OemNoDisplay), product.OemNoDisplay, oemNo1?.Trim());
             product.OemNoDisplay = oemNo1?.Trim() ?? product.OemNoDisplay;
-            if (!string.IsNullOrWhiteSpace(form.Oem2))
+            // Oem2 允许显式清空：前端编辑表单会提交空字符串表示删除旧值。
+            // 仅在 null（字段未提交）时保留旧值，避免兼容旧客户端时误清空。
+            if (form.Oem2 is not null)
             {
                 Track(nameof(product.Oem2), product.Oem2, form.Oem2.Trim());
                 product.Oem2 = form.Oem2.Trim();

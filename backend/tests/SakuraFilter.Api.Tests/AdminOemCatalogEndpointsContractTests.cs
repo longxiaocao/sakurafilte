@@ -68,6 +68,26 @@ public class AdminOemCatalogEndpointsContractTests
     }
 
     [Fact]
+    public void EndpointModule_ProvidesCatalogBatchCompareRouteUsingOemNo1()
+    {
+        var endpoint = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));
+
+        endpoint.Should().Contain("MapPost(\"/products/compare\"");
+        endpoint.Should().Contain("IReadOnlyList<string> OemNo1");
+        endpoint.Should().Contain("requested.Length > 6");
+        endpoint.Should().Contain("catalog.normalize_oem_no1");
+        endpoint.Should().Contain("catalog.oem_products");
+        endpoint.Should().Contain("catalog.oem_cross_references");
+        endpoint.Should().Contain("catalog.oem_machine_applications");
+        endpoint.Should().Contain("NormalizeCatalogOemKey(value)");
+        var keyNormalizer = endpoint.Substring(endpoint.IndexOf("private static string? NormalizeCatalogOemKey", StringComparison.Ordinal));
+        keyNormalizer = keyNormalizer[..keyNormalizer.IndexOf("private static void AddManagementFilters", StringComparison.Ordinal)];
+        keyNormalizer.Should().Contain("!char.IsWhiteSpace(character)", "OEM 键必须与数据库去空白而非去标点的规则一致");
+        keyNormalizer.Should().NotContain("char.IsLetterOrDigit");
+        endpoint.Should().NotContain("AdminProductService");
+    }
+
+    [Fact]
     public void ProductManagement_ItemFieldsKeepContractOrderAndOemNo1FromDisplayColumn()
     {
         var endpoint = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));

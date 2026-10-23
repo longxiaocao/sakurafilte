@@ -47,6 +47,10 @@ const filter = reactive<AdminSearchRequest>({
 const drawerOpen = ref(false)
 const advFilter = reactive<AdminSearchRequest>({})
 const catalogOemNo3 = ref('')
+const advTextKeys = ['productName1', 'productName2', 'oemBrand', 'machineBrand', 'machineModel', 'modelName', 'engineBrand', 'engineType', 'mediaName', 'mediaModel', 'sealingMaterial', 'efficiency1', 'd7Thread', 'd8Thread'] as const
+let advTextTimer: ReturnType<typeof setTimeout> | null = null
+let suppressAdvTextWatch = false
+let lastAdvTextSnapshot = ''
 
 const catalogEditOpen = ref(false)
 const catalogEditLoading = ref(false)
@@ -229,15 +233,34 @@ function openAdv() {
 }
 
 function applyAdv() {
+  suppressAdvTextWatch = true
   Object.assign(filter, advFilter)
   filter.oem3Batch = catalogOemNo3.value
   page.value = 1
+  lastAdvTextSnapshot = JSON.stringify(advTextKeys.map((key) => advFilter[key] || ''))
   // 应用筛选后保留面板展开，便于连续调整条件并观察结果。
   load()
+  queueMicrotask(() => { suppressAdvTextWatch = false })
 }
+
+// 文字条件即时搜索；尺寸和车型范围等复杂条件仍由“应用”统一提交，避免输入数字时连续请求。
+watch(advFilter, () => {
+  if (!drawerOpen.value || suppressAdvTextWatch) return
+  const snapshot = JSON.stringify(advTextKeys.map((key) => advFilter[key] || ''))
+  if (snapshot === lastAdvTextSnapshot) return
+  lastAdvTextSnapshot = snapshot
+  if (advTextTimer) clearTimeout(advTextTimer)
+  advTextTimer = setTimeout(() => {
+    for (const key of advTextKeys) filter[key] = advFilter[key]
+    filter.oem3Batch = catalogOemNo3.value
+    page.value = 1
+    load()
+  }, 300)
+}, { deep: true })
 
 // 清空 = 恢复默认条件并立即刷新，同时丢弃可能残留的详情返回上下文。
 function clearFilters() {
+  if (advTextTimer) clearTimeout(advTextTimer)
   for (const key of Object.keys(filter)) delete (filter as Record<string, unknown>)[key]
   Object.assign(filter, {
     page: 1,
@@ -421,8 +444,17 @@ async function loadMoreHistory() {
   await loadHistory(currentHistoryProductId.value, true)
 }
 
-function batchCompareUnavailable() {
-  ElMessage.info('OEM 目录记录暂不支持旧产品表的批量对比。')
+function batchCompare() {
+  const oemNo1 = selected.value.filter((row) => row.isCatalog).map((row) => row.oemNoDisplay).filter(Boolean)
+  if (oemNo1.length < 2) {
+    ElMessage.warning('请至少选择 2 个 OEM 目录记录进行对比')
+    return
+  }
+  if (oemNo1.length > 6) {
+    ElMessage.warning('最多只能对比 6 个 OEM 目录记录')
+    return
+  }
+  void router.push({ path: '/admin/oem-compare', query: { oemNo1 } })
 }
 
 function parseChangedFields(raw?: string): { key: string; oldVal: any; newVal: any }[] {
@@ -508,17 +540,17 @@ onBeforeUnmount(() => {
       <div class="flex-1" />
       <!-- E2E UI.1 修复: 列设置开关 — 默认隐藏次要列, 点击显示全部 24 列 -->
       <el-switch v-model="showAllColumns" size="small" :active-text="t('admin.productsview.string.all_columns')" :inactive-text="t('admin.productsview.string.columns')" inline-prompt class="hidden sm:inline-flex" />
-      <el-button size="small" @click="batchCompareUnavailable">{{ t('dict.pageTitles.products.batch_compare') }}</el-button>
+      <el-button size="small" :disabled="selected.length < 2" @click="batchCompare">{{ t('dict.pageTitles.products.batch_compare') }}</el-button>
       <el-button type="primary" size="small" @click="newProduct">{{ t('dict.pageTitles.products.new_product') }}</el-button>
     </div>
 
     <!-- 🔧 fix(审查): 高级筛选页内展开区块 (原 el-drawer 侧边栏; 用户反馈: 筛选应在列表界面直接展示) -->
     <!-- V24-F105: 紧凑布局优化 - 减少留白, 更合理利用页面空间 -->
-    <div v-show="drawerOpen" class="hairline p-2 mb-2">
+    <div v-show="drawerOpen" class="hairline p-2 mb-2 admin-products-advanced-filter-compact" data-testid="admin-products-advanced-filter-compact">
       <div class="text-sm font-medium mb-1">{{ t('admin.productsview.title.filter') }}</div>
       <div class="space-y-2">
         <div class="text-sm font-medium">文本字段</div>
-        <div class="grid grid-cols-2 gap-1">
+        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-1">
           <el-autocomplete v-model="advFilter.productName1" :fetch-suggestions="catalogSuggest('productName1')" :debounce="300" :placeholder="t('common.action.product_name_1')" size="small" clearable data-testid="admin-filter-productName1" />
           <el-autocomplete v-model="advFilter.productName2" :fetch-suggestions="catalogSuggest('productName2')" :debounce="300" :placeholder="t('common.action.product_name_2')" size="small" clearable />
           <el-input model-value="" placeholder="MR.1（待客户定义）" size="small" disabled />
@@ -561,7 +593,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="text-sm font-medium">车型适配</div>
-        <div class="grid grid-cols-2 gap-1">
+        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-1">
           <el-autocomplete v-model="advFilter.machineBrand" :fetch-suggestions="catalogSuggest('machineBrand')" :debounce="300" :placeholder="t('common.action.brand')" size="small" clearable />
           <el-autocomplete v-model="advFilter.machineModel" :fetch-suggestions="catalogSuggest('machineModel')" :debounce="300" :placeholder="t('common.action.model')" size="small" clearable />
           <el-autocomplete v-model="advFilter.modelName" :fetch-suggestions="catalogSuggest('modelName')" :debounce="300" :placeholder="t('common.action.name')" size="small" clearable />

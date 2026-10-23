@@ -342,10 +342,10 @@ test.describe.serial('SakuraFilter 真实鉴权安全 E2E', () => {
       }
     })
 
-    // 步骤 4: 用 page.route 拦截 /api/admin/products/search
+    // 步骤 4: 拦截当前产品管理页面实际调用的 OEM 目录接口。
     //   第一次返回 401 (模拟 token 过期), 后续放行 (refresh 后重试走真实后端)
     let adminProductsCallCount = 0
-    await page.route('**/api/admin/products/search**', async (route) => {
+    await page.route('**/api/admin/oem-catalog/product-management**', async (route) => {
       adminProductsCallCount++
       if (adminProductsCallCount === 1) {
         // 第一次: 返回 401 (触发 axios 拦截器 doRefresh)
@@ -409,8 +409,8 @@ test.describe.serial('SakuraFilter 真实鉴权安全 E2E', () => {
       }
     })
 
-    // 步骤 4: page.route 拦截 /api/admin/products/search 返回 401 (触发 refresh)
-    await page.route('**/api/admin/products/search**', async (route) => {
+    // 步骤 4: 拦截当前产品管理页面实际调用的 OEM 目录接口，返回 401 (触发 refresh)
+    await page.route('**/api/admin/oem-catalog/product-management**', async (route) => {
       await route.fulfill({
         status: 401,
         contentType: 'application/json',

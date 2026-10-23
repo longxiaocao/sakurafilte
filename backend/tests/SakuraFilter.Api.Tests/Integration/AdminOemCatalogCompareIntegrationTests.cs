@@ -1,0 +1,145 @@
+using System.Net;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
+using System.Text.Encodings.Web;
+using FluentAssertions;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Npgsql;
+using SakuraFilter.Api.Endpoints;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace SakuraFilter.Api.Tests.Integration;
+
+[Trait("Category", "Integration")]
+[Collection("PgSequential")]
+public sealed class AdminOemCatalogCompareIntegrationTests
+{
+    private readonly ITestOutputHelper _output;
+    private readonly string? _connectionString;
+
+    public AdminOemCatalogCompareIntegrationTests(ITestOutputHelper output)
+    {
+        _output = output;
+        var configured = Environment.GetEnvironmentVariable("PG_TEST_CONNECTION_STRING");
+        if (!string.IsNullOrWhiteSpace(configured)
+            && new NpgsqlConnectionStringBuilder(configured).Database == "sakurafilter_int_tests")
+            _connectionString = configured;
+    }
+
+    [Fact]
+    public async Task BatchCompare_IgnoresWhitespaceButPreservesOemPunctuation()
+    {
+        if (_connectionString is null)
+        {
+            _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests");
+            return;
+        }
+
+        var oemNo1 = $"E2E-{Guid.NewGuid():N}"[..16];
+        var batchId = await CreateCatalogProductAsync(oemNo1);
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        try
+        {
+            using var host = await CreateHostAsync(dataSource);
+            using var content = new StringContent(
+                JsonSerializer.Serialize(new { oemNo1 = new[] { oemNo1.Insert(7, " "), oemNo1.Replace("-", "") } }),
+                Encoding.UTF8,
+                "application/json");
+
+            var response = await host.GetTestClient().PostAsync("/api/admin/oem-catalog/products/compare", content);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            body.RootElement.GetProperty("count").GetInt32().Should().Be(1);
+            body.RootElement.GetProperty("items")[0].GetProperty("oemNo1").GetString().Should().Be(oemNo1);
+        }
+        finally
+        {
+            await DeleteCatalogProductAsync(oemNo1, batchId);
+        }
+    }
+
+    private static async Task<IHost> CreateHostAsync(NpgsqlDataSource dataSource)
+    {
+        return await new HostBuilder()
+            .ConfigureWebHost(webBuilder =>
+            {
+                webBuilder.UseTestServer();
+                webBuilder.ConfigureServices(services =>
+                {
+                    services.AddRouting();
+                    services.AddAuthentication("AuthenticatedTest")
+                        .AddScheme<AuthenticationSchemeOptions, AuthenticatedAuthHandler>("AuthenticatedTest", _ => { });
+                    services.AddAuthorization(options => options.AddPolicy("Admin", policy => policy.RequireAuthenticatedUser()));
+                    services.AddSingleton(dataSource);
+                });
+                webBuilder.Configure(app =>
+                {
+                    app.UseRouting();
+                    app.UseAuthentication();
+                    app.UseAuthorization();
+                    app.UseEndpoints(endpoints => endpoints.MapAdminOemCatalogEndpoints());
+                });
+            })
+            .StartAsync();
+    }
+
+    private async Task<long> CreateCatalogProductAsync(string oemNo1)
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var batch = new NpgsqlCommand(
+            "INSERT INTO staging.import_batches (status) VALUES ('completed') RETURNING id", connection, transaction);
+        var batchId = (long)(await batch.ExecuteScalarAsync())!;
+        await using var product = new NpgsqlCommand("""
+            INSERT INTO catalog.oem_products (oem_no_1_normalized, oem_no_1_display, source_batch_id)
+            VALUES (@oem, @oem, @batch_id)
+            """, connection, transaction);
+        product.Parameters.AddWithValue("oem", oemNo1);
+        product.Parameters.AddWithValue("batch_id", batchId);
+        await product.ExecuteNonQueryAsync();
+        await transaction.CommitAsync();
+        return batchId;
+    }
+
+    private async Task DeleteCatalogProductAsync(string oemNo1, long batchId)
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var product = new NpgsqlCommand(
+            "DELETE FROM catalog.oem_products WHERE oem_no_1_normalized = @oem", connection, transaction);
+        product.Parameters.AddWithValue("oem", oemNo1);
+        await product.ExecuteNonQueryAsync();
+        await using var batch = new NpgsqlCommand(
+            "DELETE FROM staging.import_batches WHERE id = @id", connection, transaction);
+        batch.Parameters.AddWithValue("id", batchId);
+        await batch.ExecuteNonQueryAsync();
+        await transaction.CommitAsync();
+    }
+
+    private sealed class AuthenticatedAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
+    {
+        public AuthenticatedAuthHandler(
+            IOptionsMonitor<AuthenticationSchemeOptions> options,
+            ILoggerFactory logger,
+            UrlEncoder encoder) : base(options, logger, encoder) { }
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, "test")], Scheme.Name);
+            var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name);
+            return Task.FromResult(AuthenticateResult.Success(ticket));
+        }
+    }
+}

@@ -212,6 +212,30 @@ export interface OemCatalogManagementPage extends PageResp<OemCatalogManagementI
   pageSize: number
 }
 
+export interface OemCatalogCompareItem {
+  oemNo1: string
+  oemNo1Display: string
+  oemBrand: string | null
+  oemNo3: string | null
+  productName1: string | null
+  type: string | null
+  mr1: null
+  oem2: null
+  d1Mm: number | null; d2Mm: number | null; d3Mm: number | null; d4Mm: number | null
+  h1Mm: number | null; h2Mm: number | null; h3Mm: number | null; h4Mm: number | null
+  d7Thread: string | null
+  d8Thread: string | null
+  media: string | null
+  mediaModel: string | null
+  crossReferences: OemCatalogCrossReference[]
+  machineApplications: OemCatalogApplication[]
+}
+
+export interface OemCatalogCompareResponse {
+  count: number
+  items: OemCatalogCompareItem[]
+}
+
 export interface OemCatalogCrossReference {
   productName1: string | null
   oemBrand: string | null
