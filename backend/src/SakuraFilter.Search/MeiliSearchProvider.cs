@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SakuraFilter.Core.DTOs;
 using SakuraFilter.Core.Entities;
+using SakuraFilter.Core.Extensions;
 using SakuraFilter.Infrastructure.Data;
 
 namespace SakuraFilter.Search;
@@ -739,13 +740,18 @@ public class MeiliSearchProvider : ISearchProvider
     {
         try
         {
-            // ILIKE 通配符转义 (用户输入含 %/_ 时按字面匹配)
-            string likePattern = "%" + EscapeLikePattern(queryLower) + "%";
+            var normalizedQuery = OemSearchNormalizer.Normalize(queryLower);
+            if (normalizedQuery.Length == 0) return new List<AggregateSearchHit>();
+            string likePattern = "%" + normalizedQuery + "%";
             // V3(2026-08-25): Join Products 取真实 ProductName1/Type/Mr1 — 之前误用 xrefs 冗余字段
             //   (xrefs.product_name_1 是 ETL 导入时的冗余列, 与 products 不一致, 如 MR00839317 真实是 OIL FILTER
             //    但 xrefs 里出现 FUEL/AIR/PETROL/WATER SEPARATOR 等多种值)
-            var rows = await _db.CrossReferences.AsNoTracking()
-                .Where(x => !x.IsDiscontinued && EF.Functions.ILike(x.OemNo3, likePattern))
+            var rows = await _db.CrossReferences.FromSqlRaw(@"
+                    SELECT x.*, x.xmin FROM cross_references x
+                    WHERE is_discontinued = false
+                      AND upper(regexp_replace(oem_no_3, '[^A-Za-z0-9]', '', 'g')) LIKE @normalizedPattern",
+                    new NpgsqlParameter("@normalizedPattern", NpgsqlDbType.Text) { Value = likePattern })
+                .AsNoTracking()
                 .OrderBy(x => x.SortOrder)
                 .Take(30)  // 精确子串匹配上限 30, 防极端输入扫全表
                 .Join(_db.Products.AsNoTracking(), x => x.ProductId, p => p.Id, (x, p) => new

@@ -203,6 +203,21 @@ public class PostgresSearchProvider : ISearchProvider
             var escaped = token.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
             var paramName = $"@q{i}";
             qParams.Add(new NpgsqlParameter(paramName, NpgsqlDbType.Text) { Value = escaped });
+            var normalizedToken = OemSearchNormalizer.Normalize(token);
+            var normalizedProductMatch = string.Empty;
+            var normalizedXrefMatch = string.Empty;
+            if (normalizedToken.Length > 0)
+            {
+                var normalizedParamName = $"@qn{i}";
+                qParams.Add(new NpgsqlParameter(normalizedParamName, NpgsqlDbType.Text) { Value = normalizedToken });
+                normalizedProductMatch = $@"
+        OR upper(regexp_replace(p.oem_no_display, '[^A-Za-z0-9]', '', 'g')) LIKE '%' || {normalizedParamName} || '%'
+        OR upper(regexp_replace(p.oem_2, '[^A-Za-z0-9]', '', 'g')) LIKE '%' || {normalizedParamName} || '%'
+        OR upper(regexp_replace(p.mr_1, '[^A-Za-z0-9]', '', 'g')) LIKE '%' || {normalizedParamName} || '%'";
+                normalizedXrefMatch = $@"
+        OR upper(regexp_replace(x.oem_no_3, '[^A-Za-z0-9]', '', 'g')) LIKE '%' || {normalizedParamName} || '%'
+        OR upper(regexp_replace(x.oem_2, '[^A-Za-z0-9]', '', 'g')) LIKE '%' || {normalizedParamName} || '%'";
+            }
 
             var cteName = tokens.Length == 1 ? "q_match" : $"q_match_{i}";
             // 单 token 用 q_match, 多 token 用 q_match_{i} (最终 INTERSECT 到 q_match)
@@ -215,6 +230,7 @@ public class PostgresSearchProvider : ISearchProvider
         p.oem_2 ILIKE '%' || {paramName} || '%' ESCAPE '\' OR
         p.mr_1 ILIKE '%' || {paramName} || '%' ESCAPE '\' OR
         p.remark ILIKE '%' || {paramName} || '%' ESCAPE '\'
+        {normalizedProductMatch}
     )
     UNION
     SELECT DISTINCT x.product_id
@@ -223,6 +239,7 @@ public class PostgresSearchProvider : ISearchProvider
         x.oem_brand ILIKE '%' || {paramName} || '%' ESCAPE '\' OR
         x.oem_no_3 ILIKE '%' || {paramName} || '%' ESCAPE '\' OR
         x.oem_2 ILIKE '%' || {paramName} || '%' ESCAPE '\'
+        {normalizedXrefMatch}
     )
     UNION
     SELECT DISTINCT m.product_id
@@ -543,9 +560,22 @@ SELECT COUNT(*) FROM sort_cte";
         //     合并为 1 个 EXISTS 可避免同表多次扫描 (与 EightField 的合并 EXISTS 同模式)。
         if (!string.IsNullOrWhiteSpace(req.OemNo2))
         {
-            baseWhereSql += @" AND p.oem_2 IS NOT NULL AND p.oem_2 ILIKE '%' || @fOemNo2 || '%' ESCAPE '\'";
-            baseParams.Add(new NpgsqlParameter("@fOemNo2", NpgsqlDbType.Text)
-            { Value = req.OemNo2.Trim().EscapeLikePattern() });
+            var normalized = OemSearchNormalizer.Normalize(req.OemNo2);
+            if (normalized.Length == 0)
+            {
+                baseWhereSql += " AND FALSE";
+            }
+            else
+            {
+                baseWhereSql += @" AND (
+                    upper(regexp_replace(p.oem_2, '[^A-Za-z0-9]', '', 'g')) LIKE '%' || @fOemNo2 || '%'
+                    OR EXISTS (
+                        SELECT 1 FROM cross_references xo
+                        WHERE xo.product_id = p.id
+                          AND upper(regexp_replace(xo.oem_2, '[^A-Za-z0-9]', '', 'g')) LIKE '%' || @fOemNo2 || '%'
+                    ))";
+                baseParams.Add(new NpgsqlParameter("@fOemNo2", NpgsqlDbType.Text) { Value = normalized });
+            }
         }
         if (!string.IsNullOrWhiteSpace(req.OemBrand) || !string.IsNullOrWhiteSpace(req.OemNo3))
         {
@@ -558,9 +588,16 @@ SELECT COUNT(*) FROM sort_cte";
             }
             if (!string.IsNullOrWhiteSpace(req.OemNo3))
             {
-                conds.Add(@"x.oem_no_3 IS NOT NULL AND x.oem_no_3 ILIKE '%' || @fOemNo3 || '%' ESCAPE '\'");
-                baseParams.Add(new NpgsqlParameter("@fOemNo3", NpgsqlDbType.Text)
-                { Value = req.OemNo3.Trim().EscapeLikePattern() });
+                var normalized = OemSearchNormalizer.Normalize(req.OemNo3);
+                if (normalized.Length == 0)
+                {
+                    conds.Add("FALSE");
+                }
+                else
+                {
+                    conds.Add(@"x.oem_no_3 IS NOT NULL AND upper(regexp_replace(x.oem_no_3, '[^A-Za-z0-9]', '', 'g')) LIKE '%' || @fOemNo3 || '%'");
+                    baseParams.Add(new NpgsqlParameter("@fOemNo3", NpgsqlDbType.Text) { Value = normalized });
+                }
             }
             baseWhereSql += $" AND EXISTS (SELECT 1 FROM cross_references x WHERE {string.Join(" AND ", conds)})";
         }

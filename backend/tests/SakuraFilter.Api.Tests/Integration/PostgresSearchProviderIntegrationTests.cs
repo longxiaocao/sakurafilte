@@ -1,4 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.EntityFrameworkCore;
+using SakuraFilter.Api.Controllers;
 using SakuraFilter.Core.DTOs;
 using SakuraFilter.Core.Entities;
 using SakuraFilter.Infrastructure.Data;
@@ -318,6 +321,167 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
         Assert.Equal(1, result.Total);
         Assert.Single(result.Hits);
         Assert.Equal("MR10001", result.Hits[0].Mr1);
+    }
+
+    [Fact]
+    public async Task SearchAsync_OemNumberQuery_IgnoresSeparatorsAndKeepsOriginalDisplayValue()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        var provider = new PostgresSearchProvider(db, NullLogger<PostgresSearchProvider>.Instance);
+
+        var result = await provider.SearchAsync(new SearchRequest(
+            Q: "BOSCH001", Type: null,
+            D1: null, D2: null, D3: null,
+            H1: null, H2: null, H3: null,
+            D7Thread: null, D8Thread: null,
+            Tolerance: 5m, IncludeDiscontinued: false,
+            Page: 1, PageSize: 20));
+
+        Assert.Contains(result.Items, item => item.OemNoDisplay == "MR10001");
+    }
+
+    [Fact]
+    public async Task AggregateSearchAsync_OemNo3Filter_IgnoresSeparators()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        var provider = new PostgresSearchProvider(db, NullLogger<PostgresSearchProvider>.Instance);
+
+        var result = await provider.AggregateSearchAsync(new AggregateSearchRequest(
+            Q: null, Page: 1, PageSize: 20, OemNo3: "BOSCH001"));
+
+        Assert.Single(result.Hits);
+        Assert.Equal("MR10001", result.Hits[0].Mr1);
+        Assert.Equal("BOSCH-001", result.Hits[0].OemList.Single().OemNo3);
+    }
+
+    [Fact]
+    public async Task PublicBatchOem_AcceptsSeparatorVariants_AndPreservesInputAndStoredValue()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        var controller = new PublicSearchController(
+            db,
+            NullLogger<PublicSearchController>.Instance,
+            meili: null!,
+            pg: null!,
+            new MemoryCache(new MemoryCacheOptions()));
+
+        var action = await controller.BatchOem(
+            new BatchOemRequest(new List<string> { "BOSCH001", "BOSCH 001", "BOSCH-001" }),
+            CancellationToken.None);
+
+        var ok = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(action);
+        var response = Assert.IsType<BatchOemResponse>(ok.Value);
+        Assert.Equal(3, response.Hits);
+        Assert.All(response.Results, item => Assert.True(item.Hit));
+        Assert.Equal(new[] { "BOSCH001", "BOSCH 001", "BOSCH-001" }, response.Results.Select(x => x.Oem));
+        Assert.All(response.Results, item => Assert.Equal("OEM-X", item.Oem2));
+        Assert.Single(response.Results.Select(x => x.ProductId).Distinct());
+    }
+
+    [Fact]
+    public async Task PublicEightFieldSearch_OemNo3AcceptsAlternateSeparators()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        var controller = new PublicSearchController(
+            db,
+            NullLogger<PublicSearchController>.Instance,
+            meili: null!,
+            pg: null!,
+            new MemoryCache(new MemoryCacheOptions()));
+
+        var action = await controller.EightField(
+            oemBrand: null, oemNo2: null, oemNo3: "BOSCH001",
+            machineBrand: null, machineModel: null, modelName: null,
+            engineBrand: null, engineType: null, fuzzy: null,
+            page: 1, pageSize: 20, ct: CancellationToken.None);
+
+        var ok = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(action);
+        var response = Assert.IsType<PublicEightResponse>(ok.Value);
+        Assert.Equal(1, response.Total);
+        Assert.Equal("BOSCH-001", Assert.Single(response.Items).OemNoDisplay);
+    }
+
+    [Fact]
+    public async Task PublicEightFieldSearch_OemNo2AcceptsAlternateSeparators()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        var controller = new PublicSearchController(
+            db,
+            NullLogger<PublicSearchController>.Instance,
+            meili: null!,
+            pg: null!,
+            new MemoryCache(new MemoryCacheOptions()));
+
+        var action = await controller.EightField(
+            oemBrand: null, oemNo2: "OEMX", oemNo3: null,
+            machineBrand: null, machineModel: null, modelName: null,
+            engineBrand: null, engineType: null, fuzzy: null,
+            page: 1, pageSize: 20, ct: CancellationToken.None);
+
+        var response = Assert.IsType<PublicEightResponse>(Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(action).Value);
+        Assert.Equal(1, response.Total);
+        var hit = Assert.Single(response.Items);
+        Assert.Equal("MR10001", await db.Products.Where(p => p.Id == hit.Id).Select(p => p.Mr1).SingleAsync());
+    }
+
+    [Fact]
+    public async Task PublicEightFieldFuzzy_OemNumberAcceptsAlternateSeparators()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        var controller = new PublicSearchController(
+            db,
+            NullLogger<PublicSearchController>.Instance,
+            meili: null!,
+            pg: null!,
+            new MemoryCache(new MemoryCacheOptions()));
+
+        var action = await controller.EightField(
+            oemBrand: null, oemNo2: null, oemNo3: null,
+            machineBrand: null, machineModel: null, modelName: null,
+            engineBrand: null, engineType: null, fuzzy: "BOSCH001",
+            page: 1, pageSize: 20, ct: CancellationToken.None);
+
+        var response = Assert.IsType<PublicEightResponse>(Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(action).Value);
+        Assert.Equal(1, response.Total);
+        Assert.Equal("BOSCH-001", Assert.Single(response.Items).OemNoDisplay);
+    }
+
+    [Fact]
+    public async Task SearchAsync_OemOnlySeparatorQuery_DoesNotMatchEveryRecord()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        var provider = new PostgresSearchProvider(db, NullLogger<PostgresSearchProvider>.Instance);
+
+        var result = await provider.SearchAsync(new SearchRequest(
+            Q: "---", Type: null,
+            D1: null, D2: null, D3: null,
+            H1: null, H2: null, H3: null,
+            D7Thread: null, D8Thread: null,
+            Tolerance: 5m, IncludeDiscontinued: false,
+            Page: 1, PageSize: 20));
+
+        Assert.Equal(0, result.Total);
     }
 
     [Fact]

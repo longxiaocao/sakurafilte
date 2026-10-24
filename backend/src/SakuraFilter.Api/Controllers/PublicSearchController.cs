@@ -2,10 +2,13 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Npgsql;
+using NpgsqlTypes;
 using SakuraFilter.Api.Extensions;
 using SakuraFilter.Api.Services;
 using SakuraFilter.Core.DTOs;
 using SakuraFilter.Core.Extensions;
+using SakuraFilter.Core.Entities;
 using SakuraFilter.Infrastructure.Data;
 using SakuraFilter.Search;
 
@@ -92,28 +95,31 @@ public class PublicSearchController : ControllerBase
         if (distinctOems.Count == 0)
             return Ok(new BatchOemResponse(0, 0, 0, new List<BatchOemResult>()));
 
+        var normalizedOems = distinctOems
+            .Select(OemSearchNormalizer.Normalize)
+            .Where(value => value.Length > 0)
+            .Distinct()
+            .ToArray();
+
         // 🔧 fix(2026-08-23 走查实测): 批量 API 仅查 products.Oem2 一个字段 (旧实现),
         //   走查 U0000014 等真实 OEM 在 xrefs.oem_no_3 命中但批量 miss。
         //   对齐单条 GetByOemAsync (V2-251aaa5 拆段索引查询), 分 3 段走索引,
         //   优先级: xrefs.OemNo3 → products.OemNoDisplay → products.Oem2 (BitmapOr 走单列索引)。
         //   每段 ANY(oems) 走单列索引, 总耗时约 3× 段查询 + 1 详情查询, 500 OEM 实测 < 100ms。
         // 第 1 段: xrefs.oem_no_3 (用户最常贴的 OEM 主表, ix_xrefs_oem_no_3_trgm 索引)
-        var xrefHits = await _db.CrossReferences.AsNoTracking()
-            .Where(x => x.OemNo3 != null && distinctOems.Contains(x.OemNo3))
-            .Select(x => new
-            {
-                x.OemNo3,
-                x.ProductId,
-                x.OemBrand,
-                x.ProductName1,
-                x.Oem2
-            })
+        var xrefHits = normalizedOems.Length == 0
+            ? new List<CrossReference>()
+            : await _db.CrossReferences.FromSqlRaw(@"
+                SELECT x.*, x.xmin FROM cross_references x
+                WHERE upper(regexp_replace(oem_no_3, '[^A-Za-z0-9]', '', 'g')) = ANY (@normalizedOems)",
+                    new NpgsqlParameter("@normalizedOems", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = normalizedOems })
+            .AsNoTracking()
             .ToListAsync(ct);
         var xrefByOem = xrefHits
-            .GroupBy(x => x.OemNo3!)
+            .GroupBy(x => OemSearchNormalizer.Normalize(x.OemNo3))
             .ToDictionary(g => g.Key, g => g.OrderBy(x => x.ProductId).First());
         var remaining = distinctOems
-            .Where(o => !xrefByOem.ContainsKey(o))
+            .Where(o => !xrefByOem.ContainsKey(OemSearchNormalizer.Normalize(o)))
             .ToList();
 
         // 第 2 段: products.oem_no_display (主 OEM, 走单列索引)
@@ -121,17 +127,22 @@ public class PublicSearchController : ControllerBase
         var remaining2 = new List<string>();
         if (remaining.Count > 0)
         {
-            var pByDisplay = await _db.Products.AsNoTracking()
+            var pByDisplay = normalizedOems.Length == 0
+                ? new List<Product>()
+                : await _db.Products.FromSqlRaw(@"
+                    SELECT p.*, p.xmin FROM products p
+                    WHERE upper(regexp_replace(oem_no_display, '[^A-Za-z0-9]', '', 'g')) = ANY (@normalizedOems)",
+                        new NpgsqlParameter("@normalizedOems", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = normalizedOems })
+                .AsNoTracking()
                 .Where(p => p.IsPublished && !p.IsDiscontinued
-                    && p.OemNoDisplay != null && remaining.Contains(p.OemNoDisplay))
-                .Select(p => new { p.Id, p.OemNoDisplay, p.Oem2, p.ProductName1 })
+                    && p.OemNoDisplay != null)
                 .ToListAsync(ct);
             var pDisplayMap = pByDisplay
-                .GroupBy(x => x.OemNoDisplay!)
+                .GroupBy(x => OemSearchNormalizer.Normalize(x.OemNoDisplay))
                 .ToDictionary(g => g.Key, g => g.OrderBy(x => x.Id).First());
             foreach (var oem in remaining)
             {
-                if (pDisplayMap.TryGetValue(oem, out var hit))
+                if (pDisplayMap.TryGetValue(OemSearchNormalizer.Normalize(oem), out var hit))
                 {
                     productHits2.Add((oem, hit.Id, hit.OemNoDisplay, hit.Oem2, hit.ProductName1));
                 }
@@ -146,17 +157,22 @@ public class PublicSearchController : ControllerBase
         var productHits3 = new List<(string Oem, long Id, string? OemNoDisplay, string? Oem2, string? ProductName1)>();
         if (remaining2.Count > 0)
         {
-            var pByOem2 = await _db.Products.AsNoTracking()
+            var pByOem2 = normalizedOems.Length == 0
+                ? new List<Product>()
+                : await _db.Products.FromSqlRaw(@"
+                    SELECT p.*, p.xmin FROM products p
+                    WHERE upper(regexp_replace(oem_2, '[^A-Za-z0-9]', '', 'g')) = ANY (@normalizedOems)",
+                        new NpgsqlParameter("@normalizedOems", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = normalizedOems })
+                .AsNoTracking()
                 .Where(p => p.IsPublished && !p.IsDiscontinued
-                    && p.Oem2 != null && remaining2.Contains(p.Oem2))
-                .Select(p => new { p.Id, p.OemNoDisplay, p.Oem2, p.ProductName1 })
+                    && p.Oem2 != null)
                 .ToListAsync(ct);
             var pOem2Map = pByOem2
-                .GroupBy(x => x.Oem2!)
+                .GroupBy(x => OemSearchNormalizer.Normalize(x.Oem2))
                 .ToDictionary(g => g.Key, g => g.OrderBy(x => x.Id).First());
             foreach (var oem in remaining2)
             {
-                if (pOem2Map.TryGetValue(oem, out var hit))
+                if (pOem2Map.TryGetValue(OemSearchNormalizer.Normalize(oem), out var hit))
                 {
                     productHits3.Add((oem, hit.Id, hit.OemNoDisplay, hit.Oem2, hit.ProductName1));
                 }
@@ -196,7 +212,7 @@ public class PublicSearchController : ControllerBase
         var product3Map = productHits3.ToDictionary(x => x.Oem, x => x);
         var results = distinctOems.Select(oem =>
         {
-            if (xrefByOem.TryGetValue(oem, out var x))
+            if (xrefByOem.TryGetValue(OemSearchNormalizer.Normalize(oem), out var x))
             {
                 return new BatchOemResult(
                     Oem: oem,
@@ -319,6 +335,31 @@ public class PublicSearchController : ControllerBase
         if (!string.IsNullOrEmpty(fuzzy))
         {
             var f = fuzzy.EscapeLikePattern();
+            var normalizedFuzzy = OemSearchNormalizer.Normalize(fuzzy);
+            var normalizedPattern = "%" + normalizedFuzzy + "%";
+            var normalizedProductIds = normalizedFuzzy.Length == 0
+                ? new List<long>()
+                : await _db.Products.FromSqlRaw(@"
+                    SELECT p.*, p.xmin FROM products p
+                    WHERE upper(regexp_replace(oem_no_display, '[^A-Za-z0-9]', '', 'g')) LIKE @pattern
+                       OR upper(regexp_replace(oem_2, '[^A-Za-z0-9]', '', 'g')) LIKE @pattern",
+                        new NpgsqlParameter("@pattern", NpgsqlDbType.Text) { Value = normalizedPattern })
+                    .AsNoTracking()
+                    .Where(p => p.IsPublished && !p.IsDiscontinued)
+                    .Select(p => p.Id)
+                    .Take(5000)
+                    .ToListAsync(ct);
+            var normalizedXrefIds = normalizedFuzzy.Length == 0
+                ? new List<long>()
+                : await _db.CrossReferences.FromSqlRaw(@"
+                    SELECT x.*, x.xmin FROM cross_references x
+                    WHERE upper(regexp_replace(oem_no_3, '[^A-Za-z0-9]', '', 'g')) LIKE @pattern
+                       OR upper(regexp_replace(oem_2, '[^A-Za-z0-9]', '', 'g')) LIKE @pattern",
+                        new NpgsqlParameter("@pattern", NpgsqlDbType.Text) { Value = normalizedPattern })
+                    .AsNoTracking()
+                    .Select(x => x.ProductId)
+                    .Take(5000)
+                    .ToListAsync(ct);
             // 段1: products 主表 (oem_2 已有 trgm; 025 补 oem_no_display/name1/name2/type)
             var ids1 = await _db.Products.AsNoTracking()
                 .Where(p => p.IsPublished && !p.IsDiscontinued
@@ -348,9 +389,12 @@ public class PublicSearchController : ControllerBase
                 .Select(m => m.ProductId)
                 .Take(5000)
                 .ToListAsync(ct);
-            var fuzzyIds = ids1.Concat(ids2).Concat(ids3.Where(p => p.HasValue).Select(p => p.Value)).Distinct().OrderBy(x => x).Take(5000).ToList();
+            var fuzzyIds = ids1.Concat(normalizedProductIds).Concat(ids2).Concat(normalizedXrefIds)
+                .Concat(ids3.Where(p => p.HasValue).Select(p => p.Value)).Distinct().OrderBy(x => x).Take(5000).ToList();
             // 任一来源达到上限即视为可能截断 (Take 结果最大 5000, ==5000 即命中边界; 保守标记语义 = "可能超限")
-            fuzzyTruncated = ids1.Count >= 5000 || ids2.Count >= 5000 || ids3.Count >= 5000 || fuzzyIds.Count >= 5000;
+            fuzzyTruncated = ids1.Count >= 5000 || normalizedProductIds.Count >= 5000
+                || ids2.Count >= 5000 || normalizedXrefIds.Count >= 5000
+                || ids3.Count >= 5000 || fuzzyIds.Count >= 5000;
             if (fuzzyIds.Count == 0)
             {
                 // 无任何命中 — 提前返回空结果 (不继续 AND 收窄到空)
@@ -368,9 +412,27 @@ public class PublicSearchController : ControllerBase
         //   1) oem_no_2: 产品自身 OEM 2 字段
         if (!string.IsNullOrEmpty(oemNo2))
         {
-            var kw = oemNo2.EscapeLikePattern();
-            query = query.Where(p => p.Oem2 != null
-                && EF.Functions.ILike(p.Oem2, $"%{kw}%", "\\"));
+            var normalized = OemSearchNormalizer.Normalize(oemNo2);
+            if (normalized.Length == 0)
+            {
+                query = query.Where(_ => false);
+            }
+            else
+            {
+                var normalizedPattern = "%" + normalized + "%";
+                var oem2ProductMatches = _db.Products.FromSqlRaw(@"
+                        SELECT p.*, p.xmin FROM products p
+                        WHERE upper(regexp_replace(oem_2, '[^A-Za-z0-9]', '', 'g')) LIKE @pattern",
+                        new NpgsqlParameter("@pattern", NpgsqlDbType.Text) { Value = normalizedPattern })
+                    .AsNoTracking();
+                var oem2XrefMatches = _db.CrossReferences.FromSqlRaw(@"
+                        SELECT x.*, x.xmin FROM cross_references x
+                        WHERE upper(regexp_replace(oem_2, '[^A-Za-z0-9]', '', 'g')) LIKE @pattern",
+                        new NpgsqlParameter("@pattern", NpgsqlDbType.Text) { Value = normalizedPattern })
+                    .AsNoTracking();
+                query = query.Where(p => oem2ProductMatches.Any(match => match.Id == p.Id)
+                    || oem2XrefMatches.Any(match => match.ProductId == p.Id));
+            }
         }
         //   2) oem_brand + oem_no_3: 走 1 个合并 EXISTS (xref 5.27M, 索引覆盖)
         //      与 AdminProductService 638-655 行同样模式, 避免 2 次嵌套扫描
@@ -379,15 +441,29 @@ public class PublicSearchController : ControllerBase
         if (!string.IsNullOrEmpty(brandKw) || !string.IsNullOrEmpty(oem3Kw))
         {
             var brandEsc = brandKw?.EscapeLikePattern();
-            var oem3Esc  = oem3Kw?.EscapeLikePattern();
             // 局部变量提升闭包捕获, EF 翻译成 p.id = ANY (SELECT product_id FROM cross_references WHERE ...)
             var bKw = brandEsc;
-            var o3Kw = oem3Esc;
-            query = query.Where(p => _db.CrossReferences.Any(x =>
-                x.ProductId == p.Id
-                && (bKw == null || (x.OemBrand != null && EF.Functions.ILike(x.OemBrand, $"%{bKw}%", "\\")))
-                && (o3Kw == null || (x.OemNo3 != null && EF.Functions.ILike(x.OemNo3, $"%{o3Kw}%", "\\")))
-            ));
+            var o3Normalized = oemNo3 is null ? null : OemSearchNormalizer.Normalize(oemNo3);
+            if (o3Normalized is { Length: 0 })
+            {
+                query = query.Where(_ => false);
+            }
+            else
+            {
+                var xrefQuery = _db.CrossReferences.AsNoTracking();
+                if (o3Normalized is not null)
+                {
+                    xrefQuery = _db.CrossReferences.FromSqlRaw(@"
+                        SELECT x.*, x.xmin FROM cross_references x
+                        WHERE upper(regexp_replace(oem_no_3, '[^A-Za-z0-9]', '', 'g')) LIKE @pattern",
+                        new NpgsqlParameter("@pattern", NpgsqlDbType.Text) { Value = "%" + o3Normalized + "%" })
+                    .AsNoTracking();
+                }
+                query = query.Where(p => xrefQuery.Any(x =>
+                    x.ProductId == p.Id
+                    && (bKw == null || (x.OemBrand != null && EF.Functions.ILike(x.OemBrand, $"%{bKw}%", "\\")))
+                ));
+            }
         }
         //   3) machine 5 字段: 1 个合并 EXISTS
         //      任一字段空 → 跳过该判断; 全部空 → 整个 EXISTS 不加入 (但已被前面 400 拦掉)
