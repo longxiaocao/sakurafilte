@@ -82,8 +82,7 @@ public class AdminOemCatalogEndpointsContractTests
         endpoint.Should().Contain("NormalizeCatalogOemKey(value)");
         var keyNormalizer = endpoint.Substring(endpoint.IndexOf("private static string? NormalizeCatalogOemKey", StringComparison.Ordinal));
         keyNormalizer = keyNormalizer[..keyNormalizer.IndexOf("private static void AddManagementFilters", StringComparison.Ordinal)];
-        keyNormalizer.Should().Contain("!char.IsWhiteSpace(character)", "OEM 键必须与数据库去空白而非去标点的规则一致");
-        keyNormalizer.Should().NotContain("char.IsLetterOrDigit");
+        keyNormalizer.Should().Contain("char.IsLetterOrDigit", "批量对比输入应忽略空格、连字符等常见分隔符");
         endpoint.Should().NotContain("AdminProductService");
     }
 

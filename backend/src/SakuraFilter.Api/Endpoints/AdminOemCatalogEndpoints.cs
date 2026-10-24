@@ -423,7 +423,10 @@ public static class AdminOemCatalogEndpoints
                            'power', a.power, 'sourceRowNo', a.source_row_no) ORDER BY a.source_row_no)
                         FROM catalog.oem_machine_applications a WHERE a.oem_product_id = p.id), '[]'::jsonb)
                 FROM requested r
-                JOIN catalog.oem_products p ON p.oem_key = r.oem_key
+                -- 批量检索容错仅用于匹配，不改变 oem_key 的存储与唯一性。
+                -- WHY 客户常从不同来源复制，SL5678 / SL 5678 / SL-5678 应定位到同一展示记录。
+                JOIN catalog.oem_products p
+                  ON regexp_replace(upper(p.oem_key), '[^[:alnum:]]', '', 'g') = r.oem_key
                 LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
                 CROSS JOIN LATERAL (
                     SELECT p.spec_payload || jsonb_strip_nulls(jsonb_build_object(
@@ -843,13 +846,14 @@ public static class AdminOemCatalogEndpoints
     }
 
     /// <summary>
-    /// 与 catalog.normalize_oem_no1 保持一致：仅去除空白并统一大写，保留编号中的标点。
-    /// WHY 连字符和斜线可能是 OEM 编号本身的一部分，删除它们会把不同产品映射到同一个结果。
+    /// 批量检索键仅保留字母和数字并统一大写。
+    /// WHY 用户输入中的空格、连字符等分隔符不应影响定位；原始编号展示和数据库唯一键保持不变。
+    /// 若多个原始记录仅分隔符不同，查询会分别返回，绝不在读取路径合并数据。
     /// </summary>
     private static string? NormalizeCatalogOemKey(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
-        var chars = value.Where(character => !char.IsWhiteSpace(character)).ToArray();
+        var chars = value.Where(char.IsLetterOrDigit).ToArray();
         return chars.Length == 0 ? null : new string(chars).ToUpperInvariant();
     }
 

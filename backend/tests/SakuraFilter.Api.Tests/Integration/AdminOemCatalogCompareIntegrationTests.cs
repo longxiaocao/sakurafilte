@@ -35,8 +35,11 @@ public sealed class AdminOemCatalogCompareIntegrationTests
             _connectionString = configured;
     }
 
-    [Fact]
-    public async Task BatchCompare_IgnoresWhitespaceButPreservesOemPunctuation()
+    [Theory]
+    [InlineData("SL5678")]
+    [InlineData("SL 5678")]
+    [InlineData("SL-5678")]
+    public async Task BatchCompare_IgnoresCommonSeparatorsWithoutChangingDisplayedOem(string requestedOemNo1)
     {
         if (_connectionString is null)
         {
@@ -44,14 +47,16 @@ public sealed class AdminOemCatalogCompareIntegrationTests
             return;
         }
 
-        var oemNo1 = $"E2E-{Guid.NewGuid():N}"[..16];
+        const string oemNo1 = "SL-5678";
+        const string secondOemNo1 = "AB-123";
         var batchId = await CreateCatalogProductAsync(oemNo1);
+        var secondBatchId = await CreateCatalogProductAsync(secondOemNo1);
         await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
         try
         {
             using var host = await CreateHostAsync(dataSource);
             using var content = new StringContent(
-                JsonSerializer.Serialize(new { oemNo1 = new[] { oemNo1.Insert(7, " "), oemNo1.Replace("-", "") } }),
+                JsonSerializer.Serialize(new { oemNo1 = new[] { requestedOemNo1, "AB123" } }),
                 Encoding.UTF8,
                 "application/json");
 
@@ -59,12 +64,14 @@ public sealed class AdminOemCatalogCompareIntegrationTests
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            body.RootElement.GetProperty("count").GetInt32().Should().Be(1);
+            body.RootElement.GetProperty("count").GetInt32().Should().Be(2);
             body.RootElement.GetProperty("items")[0].GetProperty("oemNo1").GetString().Should().Be(oemNo1);
+            body.RootElement.GetProperty("items")[1].GetProperty("oemNo1").GetString().Should().Be(secondOemNo1);
         }
         finally
         {
             await DeleteCatalogProductAsync(oemNo1, batchId);
+            await DeleteCatalogProductAsync(secondOemNo1, secondBatchId);
         }
     }
 
