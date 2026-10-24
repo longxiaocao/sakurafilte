@@ -113,9 +113,9 @@ const treeNodes = computed<TreeDisplayNode[]>(() =>
       id: `brand-${cat.category}-${b.brand}`,
       label: b.brand,
       children: b.models.map((m) => ({
-        id: `model-${m.machineId}`,
-        label: `${m.modelName} (#${m.machineId})`,
-        machineId: m.machineId,
+        id: `model-${m.machine_id}`,
+        label: `${m.model_name} (#${m.machine_id})`,
+        machineId: m.machine_id,
         isLeaf: true,
       })),
     })),

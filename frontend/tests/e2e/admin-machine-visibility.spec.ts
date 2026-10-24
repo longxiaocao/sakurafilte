@@ -90,4 +90,29 @@ test.describe('正式 OEM 机型启停', () => {
     await expect(toggleBtn).toHaveText('停用')
     expect(toggleActions).toEqual(['disable', 'enable'])
   })
+
+  test('三级机型树正确展示后端 snake_case 机型叶子字段', async ({ page }) => {
+    await page.route('**/api/admin/dict/machines**', async (route) => {
+      await route.fulfill({ json: { total: 0, count: 0, items: [] } })
+    })
+    await page.route('**/api/admin/machine-tree', async (route) => {
+      await route.fulfill({
+        json: [{
+          category: 'Construction',
+          brands: [{
+            brand: 'CATERPILLAR',
+            models: [{ machine_id: 321, model_name: '320D' }]
+          }]
+        }]
+      })
+    })
+
+    await page.goto(`${BASE}/admin/dict/machines`, { waitUntil: 'domcontentloaded', timeout: 15000 })
+    await page.getByText('查看三级树', { exact: true }).click()
+    const dialog = page.locator('.el-dialog:visible')
+    await expect(dialog).toContainText('共 1 个机型')
+    await dialog.locator('.el-tree-node__content').filter({ hasText: 'Construction' }).click()
+    await dialog.locator('.el-tree-node__content').filter({ hasText: 'CATERPILLAR' }).click()
+    await expect(dialog.locator('.el-tree-node__content').filter({ hasText: '320D (#321)' })).toBeVisible()
+  })
 })

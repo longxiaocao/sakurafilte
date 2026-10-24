@@ -888,8 +888,8 @@ export interface MachineCatalogResponse {
 //   POST /api/admin/machine-apps/batch-bind → BatchBindResponse
 //   字段命名遵循项目惯例 (camelCase, 与后端 System.Text.Json camelCase 序列化一致)
 export interface MachineModelNode {
-  machineId: number
-  modelName: string
+  machine_id: number
+  model_name: string
 }
 export interface MachineBrandNode {
   brand: string
