@@ -11,15 +11,18 @@
 //     7. 帮助页 (/admin/help) 能加载
 //     8. 对比页 (/admin/compare) 能加载
 import { test, expect } from '@playwright/test'
+import { loginAsAdmin, injectAdminAuth, type AdminAuth } from '../e2e/helpers/auth'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5173'
-const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C'
+let adminAuth: AdminAuth
+
+test.beforeAll(async ({ request }) => {
+  adminAuth = await loginAsAdmin(request)
+})
 
 // 注入 admin token 的辅助函数
 async function injectAdminToken(page: import('@playwright/test').Page) {
-  await page.addInitScript((token) => {
-    localStorage.setItem('sakura_admin_token', token)
-  }, ADMIN_TOKEN)
+  await injectAdminAuth(page, adminAuth)
 }
 
 test.describe('P0-E2E-2 功能性 smoke (CI 空库友好)', () => {

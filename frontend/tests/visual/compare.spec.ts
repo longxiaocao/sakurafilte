@@ -12,19 +12,22 @@
 import { test, expect } from '@playwright/test'
 import path, { dirname } from 'path'
 import { fileURLToPath } from 'url'
+import { loginAsAdmin, injectAdminAuth, type AdminAuth } from '../e2e/helpers/auth'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 
 const BASE = process.env.BASE_URL || 'http://localhost:5173'
-const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C'
+let adminAuth: AdminAuth
+
+test.beforeAll(async ({ request }) => {
+  adminAuth = await loginAsAdmin(request)
+})
 
 test.describe('P3.5 产品对比 UI', () => {
   test('6 列 grid 布局 + 差异高亮 + 列调序', async ({ page }) => {
     // 设 admin token
-    await page.addInitScript((token) => {
-      localStorage.setItem('sakura_admin_token', token)
-    }, ADMIN_TOKEN)
+    await injectAdminAuth(page, adminAuth)
 
     // 1. 直接打开对比页 (取前 6 个产品 ID 从 search)
     await page.goto(`${BASE}/search`)
@@ -62,9 +65,7 @@ test.describe('P3.5 产品对比 UI', () => {
   })
 
   test('加入/移除产品', async ({ page }) => {
-    await page.addInitScript((token) => {
-      localStorage.setItem('sakura_admin_token', token)
-    }, ADMIN_TOKEN)
+    await injectAdminAuth(page, adminAuth)
 
     await page.goto(`${BASE}/admin/compare?ids=1`)
 

@@ -4,6 +4,7 @@ import { test, expect } from '@playwright/test'
 import path, { dirname } from 'path'
 import { fileURLToPath } from 'url'
 import fs from 'fs'
+import { loginAsAdmin, injectAdminAuth, type AdminAuth } from '../e2e/helpers/auth'
 import pixelmatch from 'pixelmatch'
 import { PNG } from 'pngjs'
 
@@ -11,8 +12,12 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 
 const BASE = process.env.BASE_URL || 'http://localhost:5173'
-const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C'
 const DIFF_THRESHOLD = 0.05
+let adminAuth: AdminAuth
+
+test.beforeAll(async ({ request }) => {
+  adminAuth = await loginAsAdmin(request)
+})
 
 const BASELINE_DIR = path.join(__dirname, '__screenshots__', 'baselines')
 const CURRENT_DIR = path.join(__dirname, '__screenshots__', 'current')
@@ -21,9 +26,7 @@ test('P4.3 产品对比页 (P3.5) 视觉回归', async ({ page }) => {
   if (!fs.existsSync(BASELINE_DIR)) fs.mkdirSync(BASELINE_DIR, { recursive: true })
   if (!fs.existsSync(CURRENT_DIR)) fs.mkdirSync(CURRENT_DIR, { recursive: true })
 
-  await page.addInitScript((token) => {
-    localStorage.setItem('sakura_admin_token', token)
-  }, ADMIN_TOKEN)
+  await injectAdminAuth(page, adminAuth)
 
   // 6 个产品 ID (需后端已导入 ≥ 6 个产品)
   await page.goto(`${BASE}/admin/compare?ids=1,2,3,4,5,6`, { waitUntil: 'domcontentloaded', timeout: 15000 })

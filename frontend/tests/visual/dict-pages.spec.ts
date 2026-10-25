@@ -19,13 +19,18 @@ import { fileURLToPath } from 'url'
 import fs from 'fs'
 import pixelmatch from 'pixelmatch'
 import { PNG } from 'pngjs'
+import { loginAsAdmin, injectAdminAuth, type AdminAuth } from '../e2e/helpers/auth'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 
 const BASE = process.env.BASE_URL || 'http://localhost:5173'
-const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C'
 const DIFF_THRESHOLD = 0.05  // 5% 像素差 视为视觉退化
+let adminAuth: AdminAuth
+
+test.beforeAll(async ({ request }) => {
+  adminAuth = await loginAsAdmin(request)
+})
 
 // 8 个字典 (P1.3 OEM 品牌 + P2.2 7 个新字典)
 // P0-E2E-1 修复: 路径与 router/index.ts 对齐 (7 个字典用复数 s)
@@ -50,9 +55,7 @@ for (const dict of DICTS) {
     if (!fs.existsSync(CURRENT_DIR)) fs.mkdirSync(CURRENT_DIR, { recursive: true })
 
     // 1. 注入 admin token (走 useAdminAuth composable, key: sakura_admin_token)
-    await page.addInitScript((token) => {
-      localStorage.setItem('sakura_admin_token', token)
-    }, ADMIN_TOKEN)
+    await injectAdminAuth(page, adminAuth)
 
     // 2. 打开页面
     await page.goto(`${BASE}${dict.path}`, { waitUntil: 'domcontentloaded', timeout: 15000 })
