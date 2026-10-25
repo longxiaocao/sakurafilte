@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using SakuraFilter.Api.Extensions;
+using SakuraFilter.Core.Extensions;
 using SakuraFilter.Core.DTOs;
 using SakuraFilter.Infrastructure.Data;
 
@@ -129,6 +130,47 @@ public class ProductDetailService : IProductDetailService
             {
                 matchedId = pMatch.Id;
                 priority = pMatch.Priority;
+            }
+        }
+
+        if (matchedId == null || matchedId == 0)
+        {
+            // OEM 录入习惯可能不同（空格、连字符等）；精确匹配失败后按搜索侧同一规则回退。
+            // 必须先收集所有候选并拒绝歧义，不能因输入格式差异误打开另一产品。
+            var normalizedOem = OemSearchNormalizer.Normalize(oem);
+            if (normalizedOem.Length > 0)
+            {
+                var candidates = await _db.Database.SqlQuery<long>($"""
+                    SELECT DISTINCT candidate.product_id AS "Value"
+                    FROM (
+                        SELECT x.product_id
+                        FROM cross_references x
+                        JOIN products p ON p.id = x.product_id
+                        WHERE x.is_published = true AND x.is_discontinued = false
+                          AND p.is_published = true AND p.is_discontinued = false
+                          AND upper(regexp_replace(x.oem_no_3, '[^A-Za-z0-9]', '', 'g')) = {normalizedOem}
+                        UNION
+                        SELECT p.id AS product_id
+                        FROM products p
+                        WHERE p.is_published = true AND p.is_discontinued = false
+                          AND (
+                            upper(regexp_replace(p.oem_no_display, '[^A-Za-z0-9]', '', 'g')) = {normalizedOem}
+                            OR upper(regexp_replace(p.oem_2, '[^A-Za-z0-9]', '', 'g')) = {normalizedOem}
+                            OR upper(regexp_replace(p.mr_1, '[^A-Za-z0-9]', '', 'g')) = {normalizedOem}
+                          )
+                    ) candidate
+                    LIMIT 2
+                    """).ToListAsync(ct);
+
+                if (candidates.Count == 1)
+                {
+                    matchedId = candidates[0];
+                }
+                else if (candidates.Count > 1)
+                {
+                    _logger.LogWarning("GetByOemAsync: 规范化 OEM 匹配存在歧义 oem={Oem}", oem);
+                    return null;
+                }
             }
         }
 
