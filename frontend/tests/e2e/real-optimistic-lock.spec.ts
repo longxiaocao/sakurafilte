@@ -2,8 +2,8 @@
 //   覆盖 4 个场景: 并发编辑触发 409 / 冲突后自动 reload+弹窗 / 还原数据 / 并发上传图片触发 23505
 //
 // 依赖:
-//   - 后端 5148 运行 + 前端 5175 运行 + 数据库有 admin 用户 (admin/Admin@2026)
-//   - 数据库至少有一个带 crossReference (oemNo3) 的产品 (供主图上传用例使用)
+//   - 隔离后端/前端运行 + 数据库有 admin 用户 (admin/Admin@2026)
+//   - 若隔离库没有可用产品，测试会创建唯一标记的 MR.1 为空的临时产品并在结束时软删除
 //   - 凭据来源: .github/workflows/e2e.yml (INITIAL_ADMIN_PASSWORD=Admin@2026)
 //
 // 409 处理逻辑 (Grep 验证 AdminProductFormView.vue L299-343 + http.ts):
@@ -31,6 +31,7 @@
 //   npx playwright test tests/e2e/real-optimistic-lock.spec.ts --headed  # 调试时观察 UI
 //   TEST_PRODUCT_ID=123 npx playwright test tests/e2e/real-optimistic-lock.spec.ts  # 指定产品 ID
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
+import { requireIsolatedMutationEnv } from './helpers/isolated-env'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:5148'
@@ -103,12 +104,12 @@ async function injectAuthState(page: Page, login: {
 }
 
 // 查找一个带 crossReference (oemNo3) 的产品 (主图上传需要 OEM 3)
-//   如指定 TEST_PRODUCT_ID 则直接用, 否则从搜索结果中查找
+//   如指定 TEST_PRODUCT_ID 则优先使用；否则从搜索结果中查找，无可用样本时返回 null
 async function findProductWithOem3(
   request: APIRequestContext,
   token: string,
   preferredId: number
-): Promise<{ id: number; mr1: string; oem2: string }> {
+): Promise<{ id: number; imageAnchor: string; mr1: string; oem2: string } | null> {
   // 如指定了产品 ID, 直接获取并验证
   if (preferredId > 0) {
     const resp = await request.get(`${BACKEND}/api/admin/products/${preferredId}`, {
@@ -119,7 +120,7 @@ async function findProductWithOem3(
       const p = await resp.json()
       // 验证有 crossReference (oemNo3), 否则主图上传用例无法执行
       if (p.crossReferences && p.crossReferences.some((x: any) => x.oemNo3)) {
-        return { id: p.id, mr1: p.mr1, oem2: p.oem2 || '' }
+        return { id: p.id, imageAnchor: p.oemNoDisplay || p.mr1 || '', mr1: p.mr1 || '', oem2: p.oem2 || '' }
       }
     }
     // 指定 ID 无效或无 oemNo3, 继续动态查找
@@ -136,9 +137,7 @@ async function findProductWithOem3(
   }
   const searchBody = await searchResp.json()
   const items = searchBody.items || []
-  if (items.length === 0) {
-    throw new Error('数据库无产品, 无法执行乐观锁 E2E 测试')
-  }
+  if (items.length === 0) return null
 
   // 遍历产品, 找带 crossReference (oemNo3) 的
   for (const item of items) {
@@ -149,10 +148,33 @@ async function findProductWithOem3(
     if (!detailResp.ok()) continue
     const p = await detailResp.json()
     if (p.crossReferences && p.crossReferences.some((x: any) => x.oemNo3)) {
-      return { id: p.id, mr1: p.mr1, oem2: p.oem2 || '' }
+      return { id: p.id, imageAnchor: p.oemNoDisplay || p.mr1 || '', mr1: p.mr1 || '', oem2: p.oem2 || '' }
     }
   }
-  throw new Error('未找到带 crossReference (oemNo3) 的产品, 主图上传用例无法执行')
+  return null
+}
+
+// 隔离库无样本时创建短生命周期产品，专门覆盖 MR.1 为空、OEM NO 1 可用的真实表单和图片路径。
+async function createTemporaryProduct(request: APIRequestContext, token: string) {
+  const runId = Date.now().toString(36).toUpperCase()
+  const oemNo1 = `E2E-LOCK-${runId}`
+  const oemNo3 = `E2E-OEM3-${runId}`
+  const response = await request.post(`${BACKEND}/api/admin/products/`, {
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    data: {
+      oemNo1,
+      oem2: `E2E-SECOND-${runId}`,
+      mr1: null,
+      productName1: '隔离并发图片测试产品',
+      isPublished: true,
+      crossReferences: [{ oemBrand: 'E2E-TEST', oemNo3, machineType: 'others', isPublished: true, sortOrder: 0 }],
+      machineApplications: []
+    },
+    timeout: 20000
+  })
+  if (!response.ok()) throw new Error(`创建隔离临时产品失败: ${response.status()} ${await response.text()}`)
+  const product = await response.json()
+  return { id: product.id as number, imageAnchor: (product.oemNoDisplay || oemNo1) as string, mr1: '', oem2: product.oem2 || '' }
 }
 
 // 失败清理也走正式更新 API，始终读取最新 rowVersion，避免留下测试写入值。
@@ -201,9 +223,9 @@ async function expandImageSection(page: Page) {
 }
 
 // 确保产品没有主图 (如有则删除), 为并发上传主图用例准备干净状态
-async function ensureNoPrimaryImage(request: APIRequestContext, token: string, mr1: string) {
+async function ensureNoPrimaryImage(request: APIRequestContext, token: string, imageAnchor: string) {
   // GET 产品图片列表 (imageApi.list)
-  const listResp = await request.get(`${BACKEND}/api/admin/products/${encodeURIComponent(mr1)}/images`, {
+  const listResp = await request.get(`${BACKEND}/api/admin/products/${encodeURIComponent(imageAnchor)}/images`, {
     headers: { Authorization: `Bearer ${token}` },
     timeout: 10000
   })
@@ -213,7 +235,7 @@ async function ensureNoPrimaryImage(request: APIRequestContext, token: string, m
   const hasPrimary = (images as any[]).some((img) => img.slot === 1 || img.imageRole === 'primary')
   if (hasPrimary) {
     // DELETE 主图 (imageApi.remove)
-    await request.delete(`${BACKEND}/api/admin/products/${encodeURIComponent(mr1)}/images/primary/1`, {
+    await request.delete(`${BACKEND}/api/admin/products/${encodeURIComponent(imageAnchor)}/images/primary/1`, {
       headers: { Authorization: `Bearer ${token}` },
       timeout: 10000
     })
@@ -221,9 +243,9 @@ async function ensureNoPrimaryImage(request: APIRequestContext, token: string, m
 }
 
 // 清理主图 (删除 slot=1 主图, 失败不阻塞)
-async function cleanupPrimaryImage(request: APIRequestContext, token: string, mr1: string) {
+async function cleanupPrimaryImage(request: APIRequestContext, token: string, imageAnchor: string) {
   try {
-    await request.delete(`${BACKEND}/api/admin/products/${encodeURIComponent(mr1)}/images/primary/1`, {
+    await request.delete(`${BACKEND}/api/admin/products/${encodeURIComponent(imageAnchor)}/images/primary/1`, {
       headers: { Authorization: `Bearer ${token}` },
       timeout: 10000
     })
@@ -253,48 +275,60 @@ function locateSaveButton(page: Page) {
 //   修复: 等待 GET 响应完成且 mr1 输入框有值 (load() 已将后端 mr1 赋给 form.mr1)
 async function waitEditFormLoaded(page: Page, productId: number) {
   const editUrl = `${BASE}/admin/products/${productId}/edit`
-  //   🔧 fix(2026-09-13 webkit): 原 waitForResponse 在 goto 前注册, timeout 含导航时间 —
-  //     webkit 慢渲染下导航可达 60s, 30s 的 waitForResponse 在 GET 发出前就超时
-  //     改为 goto 后等 MR.1 输入框有值 (load() 完成 GET 后赋值的可靠信号), 超时窗口从导航后开始
+  // MR.1 允许为空，因此以详情 GET 完成作为表单数据加载信号，不能依赖 MR.1 输入框非空。
+  const detailLoaded = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return response.request().method() === 'GET' && url.pathname.endsWith(`/api/admin/products/${productId}`)
+  }, { timeout: 60000 })
   await page.goto(editUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await detailLoaded
   // 等 oem2 输入框可见 (form 已渲染)
   await expect(locateOem2Input(page)).toBeVisible({ timeout: 10000 })
-  // 等 MR.1 输入框有值 (load() 已完成, form.mr1 已从后端赋值)
-  //   WHY 必须等有值: 表单校验 mr1Rules.required, 空 mr1 会让 save() 在 validate 处 return
-  await expect(page.locator('.el-form-item')
-    .filter({ has: page.locator('.el-form-item__label', { hasText: 'MR.1' }) })
-    .locator('input'))
-    .not.toHaveValue('', { timeout: 30000 })
 }
 
 // ===== 测试套件 (serial: 共享 testProductId/originalOem2, 串行执行) =====
 
 test.describe.serial('产品乐观锁并发冲突 E2E (SakuraFilter)', () => {
+  test.beforeAll(() => requireIsolatedMutationEnv('real-optimistic-lock'))
   // 模块级共享状态: beforeAll 登录 + 找产品, 各用例复用
   let adminLogin: { accessToken: string; refreshToken: string; user: { username: string; role: string }; expiresIn: number } | null = null
   let testProductId: number = 0
-  let testMr1: string = ''
+  let testImageAnchor: string = ''
   let originalOem2: string = ''
+  let createdTemporaryProduct = false
 
   test.beforeAll(async ({ request }) => {
+    requireIsolatedMutationEnv('real-optimistic-lock')
     // 登录获取 admin JWT token
     adminLogin = await loginViaApi(request, ADMIN_USER, ADMIN_PWD)
     // 找一个带 crossReference (oemNo3) 的产品 (主图上传用例需要)
-    const product = await findProductWithOem3(request, adminLogin!.accessToken, TEST_PRODUCT_ID)
+    let product = await findProductWithOem3(request, adminLogin!.accessToken, TEST_PRODUCT_ID)
+    if (!product) {
+      product = await createTemporaryProduct(request, adminLogin!.accessToken)
+      createdTemporaryProduct = true
+    }
     testProductId = product.id
-    testMr1 = product.mr1
+    testImageAnchor = product.imageAnchor
+    if (!testImageAnchor) test.skip(true, '隔离测试产品缺少 OEM NO 1 图片锚点')
     originalOem2 = product.oem2
     // 确保产品没有主图 (为用例 4 准备干净状态)
-    await ensureNoPrimaryImage(request, adminLogin!.accessToken, testMr1)
+    await ensureNoPrimaryImage(request, adminLogin!.accessToken, testImageAnchor)
   })
 
   test.afterAll(async ({ request }) => {
+    if (!adminLogin) return
     // 最终清理: 确保主图已删除 (用例 4 可能残留)
-    if (adminLogin && testMr1) {
-      await cleanupPrimaryImage(request, adminLogin.accessToken, testMr1)
+    if (adminLogin && testImageAnchor) {
+      await cleanupPrimaryImage(request, adminLogin.accessToken, testImageAnchor)
     }
-    // 即使并发断言中途失败，也必须清理用例写入的 OEM2，避免污染正式数据。
-    if (adminLogin && testProductId) {
+    // 测试产品只创建于隔离库；保留软删除痕迹，避免清理流程触碰真实客户数据。
+    if (adminLogin && testProductId && createdTemporaryProduct) {
+      const response = await request.delete(`${BACKEND}/api/admin/products/${testProductId}`, {
+        headers: { Authorization: `Bearer ${adminLogin.accessToken}` }, timeout: 15000
+      })
+      if (!response.ok()) console.warn(`[cleanup] 软删除隔离临时产品失败: ${response.status()} ${await response.text()}`)
+    } else if (adminLogin && testProductId) {
+      // 复用现有样本时恢复被测试改写的 OEM2。
       await restoreOriginalOem2(request, adminLogin.accessToken, testProductId, originalOem2)
     }
   })
@@ -515,7 +549,7 @@ test.describe.serial('产品乐观锁并发冲突 E2E (SakuraFilter)', () => {
     const token = adminLogin!.accessToken
 
     // 确保产品没有主图 (干净状态, 避免已有的主图干扰并发上传)
-    await ensureNoPrimaryImage(request, token, testMr1)
+    await ensureNoPrimaryImage(request, token, testImageAnchor)
 
     const ctxA = await browser.newContext()
     const ctxB = await browser.newContext()
@@ -540,7 +574,7 @@ test.describe.serial('产品乐观锁并发冲突 E2E (SakuraFilter)', () => {
       await expandImageSection(pageA)
       await expandImageSection(pageB)
 
-      // 监听两个 context 的主图上传响应 (POST /api/admin/products/{mr1}/images/primary)
+      // 监听两个 context 的主图上传响应 (POST /api/admin/products/{OEM NO 1}/images/primary)
       //   两个 context 的 network 独立, 分别监听各自的请求
       const respAPromise = pageA.waitForResponse(
         (resp) => resp.url().includes('/images/primary') && resp.request().method() === 'POST',
@@ -599,7 +633,7 @@ test.describe.serial('产品乐观锁并发冲突 E2E (SakuraFilter)', () => {
 
       // 清理: 删除成功上传的主图 (避免污染)
       //   afterAll 也会兜底清理, 这里显式删除确保用例间状态干净
-      await cleanupPrimaryImage(request, token, testMr1)
+      await cleanupPrimaryImage(request, token, testImageAnchor)
     } finally {
       await ctxA.close()
       await ctxB.close()

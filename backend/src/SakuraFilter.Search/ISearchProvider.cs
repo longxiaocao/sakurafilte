@@ -10,9 +10,9 @@ namespace SakuraFilter.Search;
 /// - ResilientSearchProvider: 包装,Polly 熔断,主失败自动切兜底
 ///
 /// V2 改造 (Task 0.4):
-/// - 索引文档主键从 long Id 改为 string Mr1 (1-10 位字母数字)
+/// - 索引文档内部主键使用数据库 Product.Id；MR.1 保持业务可空字段
 /// - ProductIndexDoc record 重写为 Mr1IndexDoc 嵌套结构 (oem_list + machine_list 数组)
-/// - DeleteAsync 签名从 IEnumerable&lt;long&gt; ids 改为 IEnumerable&lt;string&gt; mr1s (修复 S19)
+/// - DeleteAsync 接收 Meilisearch 文档 id（Product.Id 的字符串形式）
 /// - 新增扁平化冗余字段 (OemListPublishedBrands/OemBrandsStr 等) 修复 S3-7/S3-8/S3-21
 /// </summary>
 public interface ISearchProvider
@@ -33,11 +33,10 @@ public interface ISearchProvider
     Task IndexAsync(IEnumerable<Mr1IndexDoc> docs, CancellationToken ct = default);
 
     /// <summary>
-    /// 按 MR.1 删除 (后台编辑产品时同步)
-    /// V2: 签名从 IEnumerable&lt;long&gt; ids 改为 IEnumerable&lt;string&gt; mr1s (修复 S19)
-    /// WHY: V2 主键改为 mr_1 (字符串),删除按主键更准确,避免 id 映射错误
+    /// 按 Meilisearch 文档 id 删除 (文档 id 为 Product.Id 的字符串形式)
+    /// WHY: MR.1 允许为空，不能再把 MR.1 当作索引主键；保留字符串签名兼容现有 provider。
     /// </summary>
-    Task DeleteAsync(IEnumerable<string> mr1s, CancellationToken ct = default);
+    Task DeleteAsync(IEnumerable<string> productIds, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -54,7 +53,10 @@ public interface ISearchProvider
 /// </summary>
 public record Mr1IndexDoc(
     // ===== 主键 + 顶层字段 =====
-    [property: JsonPropertyName("mr_1")] string Mr1,                              // V2 主键 (1-10 位字母数字)
+    [property: JsonPropertyName("id")] long ProductId,
+    // OEM NO 1 是业务锚点；MR.1 尚未编码时仍必须可检索。
+    [property: JsonPropertyName("oem_no_1")] string? OemNo1,
+    [property: JsonPropertyName("mr_1")] string? Mr1,
     [property: JsonPropertyName("product_name_1")] string? ProductName1,
     [property: JsonPropertyName("product_name_2")] string? ProductName2,
     [property: JsonPropertyName("oem_2")] string? Oem2,

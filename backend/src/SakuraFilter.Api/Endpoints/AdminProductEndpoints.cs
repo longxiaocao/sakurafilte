@@ -120,8 +120,11 @@ public static class AdminProductEndpoints
             try
             {
                 var p = await svc.GetByIdAsync(id, ct);
-                // V2: imgSvc.ListAsync 改为按 mr1 查询 (Task 3.2.1 签名变更)
-                var imgs = string.IsNullOrEmpty(p.Mr1) ? new List<ProductImageInfo>() : await imgSvc.ListAsync(p.Mr1, ct);
+                // MR.1 尚未确定编码时以 OEM NO 1 为产品锚点，详情页仍须返回已关联图片。
+                var imageAnchor = string.IsNullOrWhiteSpace(p.Mr1) ? p.OemNoDisplay : p.Mr1;
+                var imgs = string.IsNullOrWhiteSpace(imageAnchor)
+                    ? new List<ProductImageInfo>()
+                    : await imgSvc.ListAsync(imageAnchor, ct);
                 return Results.Ok(p with { Images = imgs });
             }
             catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }

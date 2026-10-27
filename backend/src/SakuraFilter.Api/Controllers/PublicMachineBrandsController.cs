@@ -198,13 +198,18 @@ public class PublicMachineBrandsController : ControllerBase
             var result = new List<MachineBrandRow>();
             while (await reader.ReadAsync(ct))
                 result.Add(new MachineBrandRow(reader.GetString(0), reader.GetString(1)));
-            if (result.Count > 0 || await HasOemDictionaryRowsAsync(ct))
+            if (result.Count > 0)
                 return result;
         }
         catch (DbException ex)
         {
             _logger.LogWarning(ex, "正式 OEM 机型字典不可用，回退旧字典");
+            return null;
         }
+
+        // reader 已释放，才能安全复用同一连接区分“全部停用”与“尚未迁移”。
+        if (await HasOemDictionaryRowsAsync(ct))
+            return [];
         return null;
     }
 
@@ -226,13 +231,17 @@ public class PublicMachineBrandsController : ControllerBase
             var result = new List<MachineCatalogRow>();
             while (await reader.ReadAsync(ct))
                 result.Add(new MachineCatalogRow(reader.GetString(0), reader.GetString(1), reader.GetString(2)));
-            if (result.Count > 0 || await HasOemDictionaryRowsAsync(ct))
+            if (result.Count > 0)
                 return result;
         }
         catch (DbException ex)
         {
             _logger.LogWarning(ex, "正式 OEM 机型字典不可用，回退旧字典");
+            return null;
         }
+
+        if (await HasOemDictionaryRowsAsync(ct))
+            return [];
         return null;
     }
 

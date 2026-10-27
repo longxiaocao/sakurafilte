@@ -205,7 +205,7 @@ public class ResilientSearchProvider : ISearchProvider
             docsToIndex = new List<Mr1IndexDoc>();
             foreach (var doc in docs)
             {
-                var cacheKey = $"index_dedup_{doc.Mr1}";
+                var cacheKey = $"index_dedup_{doc.ProductId}";
                 try
                 {
                     if (_cache.TryGetValue(cacheKey, out _))
@@ -240,13 +240,14 @@ public class ResilientSearchProvider : ISearchProvider
     }
 
     /// <summary>
-    /// V2: DeleteAsync 签名从 IEnumerable&lt;long&gt; ids 改为 IEnumerable&lt;string&gt; mr1s
+    /// DeleteAsync 接收 Product.Id 的字符串形式；保留字符串签名兼容 provider 抽象。
     /// WHY: V2 主键改为 mr_1 (字符串),按主键删除更准确
     /// </summary>
-    public async Task DeleteAsync(IEnumerable<string> mr1s, CancellationToken ct = default)
+    public async Task DeleteAsync(IEnumerable<string> productIds, CancellationToken ct = default)
     {
-        var primaryTask = SafeDeleteAsync(_primary, mr1s, ct);
-        var fallbackTask = SafeDeleteAsync(_fallback, mr1s, ct);
+        var ids = productIds.ToList();
+        var primaryTask = SafeDeleteAsync(_primary, ids, ct);
+        var fallbackTask = SafeDeleteAsync(_fallback, ids, ct);
         await Task.WhenAll(primaryTask, fallbackTask);
     }
 
@@ -256,10 +257,10 @@ public class ResilientSearchProvider : ISearchProvider
         catch (Exception ex) { _logger.LogWarning(ex, "{Provider} 索引失败(将由后台 worker 补偿)", p.Name); }
     }
 
-    /// <summary>V2: SafeDeleteAsync 签名同步改为 IEnumerable&lt;string&gt; mr1s</summary>
-    private async Task SafeDeleteAsync(ISearchProvider p, IEnumerable<string> mr1s, CancellationToken ct)
+    /// <summary>SafeDeleteAsync 接收 Product.Id 字符串。</summary>
+    private async Task SafeDeleteAsync(ISearchProvider p, IEnumerable<string> productIds, CancellationToken ct)
     {
-        try { await p.DeleteAsync(mr1s, ct); }
+        try { await p.DeleteAsync(productIds, ct); }
         catch (Exception ex) { _logger.LogWarning(ex, "{Provider} 删除失败(将由后台 worker 补偿)", p.Name); }
     }
 }

@@ -1,0 +1,64 @@
+# 写入型专项 E2E 隔离栈
+# 启动: docker compose -p sakurafilter-e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d --build
+# 停止: docker compose -p sakurafilter-e2e -f docker-compose.yml -f docker-compose.e2e.yml down
+# WHY: 通过独立项目名、端口和卷，避免误连生产栈或复用生产数据。
+services:
+  e2e-migrate:
+    image: postgres:16-alpine
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend/migrations:/migrations:ro
+    environment:
+      PGPASSWORD: e2e-only-password
+      POSTGRES_USER: postgres
+      POSTGRES_DB: sakurafilter_int_tests
+    command: ["sh", "/migrations/run-migrations.sh"]
+
+  postgres:
+    ports: !override
+      - "55432:5432"
+    environment:
+      POSTGRES_DB: sakurafilter_int_tests
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: e2e-only-password
+
+  minio:
+    ports: !override
+      - "59000:9000"
+      - "59001:9001"
+
+  meilisearch:
+    ports: !override
+      - "57700:7700"
+
+  backend:
+    image: sakurafilter-e2e-backend:latest
+    ports: !override
+      - "55148:5148"
+    environment:
+      ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=sakurafilter_int_tests;Username=postgres;Password=e2e-only-password
+      RateLimit__Enabled: "false"
+      RateLimit__AuthPermitsPerMinute: "999"
+      Cors__AllowedOrigins__0: http://localhost:58080
+      Cors__AllowedOrigins__1: http://localhost:5175
+      Auth__DevStaticToken: e2e-isolated-static-token-please-change-32-chars
+      Jwt__SigningKey: e2e-isolated-jwt-signing-key-please-change-32-chars
+      Search__CursorHmacKey: e2e-isolated-cursor-hmac-key-please-change
+      INITIAL_ADMIN_PASSWORD: Admin@2026
+      INITIAL_OPERATOR_PASSWORD: Operator@2026
+
+    depends_on:
+      e2e-migrate:
+        condition: service_completed_successfully
+
+  frontend:
+    ports: !override
+      - "58080:80"
+
+  grafana:
+    container_name: sakurafilter-e2e-grafana
+    ports: !override
+      - "53000:3000"

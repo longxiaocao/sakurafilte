@@ -24,18 +24,18 @@ public class MeiliSearchOptions
 {
     public string Endpoint { get; set; } = "http://localhost:7700";
     public string? ApiKey { get; set; }
-    public string IndexName { get; set; } = "products";
+    public string IndexName { get; set; } = "products_v3";
     /// <summary>V2 (S4-9/D4-6): 写入目标列表,默认 ["products"],灰度期 ["products", "products_v2"]</summary>
-    public List<string> WriteTargets { get; set; } = new() { "products" };
+    public List<string> WriteTargets { get; set; } = new() { "products_v3" };
     public int TimeoutMs { get; set; } = 1000;
 }
 
 /// <summary>
 /// MeiliSearch 搜索提供者 (主,支持 typo 容错 + facet)
 /// V2 改造 (Task 0.4):
-/// - 主键从 id (long) 改为 mr_1 (string)
+/// - 主键使用 Product.Id（序列化为字符串/数字 id），MR.1 可为空
 /// - 索引文档从 ProductIndexDoc 改为 Mr1IndexDoc (嵌套结构)
-/// - DeleteAsync 签名从 IEnumerable&lt;long&gt; 改为 IEnumerable&lt;string&gt; mr1s
+/// - DeleteAsync 接收 Product.Id 的字符串形式
 /// - 新增 BuildMr1DocumentAsync 方法构建嵌套文档
 /// - XSS 防御: BMP 私用区占位符 + 递归 SanitizeFormatted
 /// - 双索引灰度: WriteTargets 列表 + DeleteAsync 遍历全部删除
@@ -227,7 +227,8 @@ public class MeiliSearchProvider : ISearchProvider
                 SanitizeFormatted(formattedObj);
             }
             // 提取展示字段 (优先从 _formatted 取高亮版本,降级用原始字段)
-            var mr1 = hit.TryGetPropertyValue("mr_1", out var mr1Node) ? mr1Node?.GetValue<string>() : null;
+            var productId = hit.TryGetPropertyValue("id", out var idNode) ? idNode?.GetValue<long>() ?? 0 : 0;
+            var mr1 = hit.TryGetPropertyValue("mr_1", out var mr1Node) && mr1Node is not null ? mr1Node.GetValue<string>() : null;
             var productName1 = ExtractFieldValue(hit, formatted, "product_name_1");
             var type = ExtractFieldValue(hit, formatted, "type") ?? "UNKNOWN";
             var remark = ExtractFieldValue(hit, formatted, "remark");
@@ -237,7 +238,7 @@ public class MeiliSearchProvider : ISearchProvider
             var isDiscontinued = hit.TryGetPropertyValue("is_discontinued", out var discNode) && discNode?.GetValue<bool>() == true;
 
             items.Add(new SearchResultItem(
-                0,  // V2: Id 不再使用,前端用 mr_1 定位;此处保留 0 占位 (SearchResultItem.Id 字段后续 Phase 1 改 mr1)
+                productId,
                 productName1 ?? mr1 ?? "",  // 展示用 product_name_1,降级 mr_1
                 remark, type, d1Mm, d2Mm, h1Mm, null, isDiscontinued
             ));
@@ -345,7 +346,7 @@ public class MeiliSearchProvider : ISearchProvider
         //   产生大量误匹配 (如 '1002390' 71 命中, 精确产品 MR00839317 排 71 位). 
         //   从 PG 按 oem_no_3 ILIKE %q% 精确子串匹配, 强制排最前 (精确 OEM 优先于 typo)
         var boostHits = new List<AggregateSearchHit>();
-        var boostMr1s = new HashSet<string>();
+        var boostProductIds = new HashSet<long>();
         if (!string.IsNullOrWhiteSpace(query))
         {
             var qLower = query.ToLowerInvariant();
@@ -356,23 +357,22 @@ public class MeiliSearchProvider : ISearchProvider
                 var oemExact = await LoadOemExactBoostHitsAsync(qLower, ct);
                 boostHits = boostHits.Concat(oemExact).ToList();
             }
-            boostMr1s = boostHits.Select(h => h.Mr1).ToHashSet();
+            boostProductIds = boostHits.Select(h => h.ProductId).ToHashSet();
         }
 
         // ① P0 缩索引: oem_list/machine_list 已移出 Meili 索引体, 检索后按 mr_1 从 PG 批量回填 (仅当前页)
-        var pageMr1s = rawResult.Hits
-            .Select(h => h.TryGetPropertyValue("mr_1", out var n) ? n?.GetValue<string>() : null)
-            .Where(m => !string.IsNullOrWhiteSpace(m))
-            .Select(m => m!)
-            .Where(m => !boostMr1s.Contains(m))  // 白名单补位产品不重复回填
+        var pageProductIds = rawResult.Hits
+            .Select(h => h.TryGetPropertyValue("id", out var n) ? n?.GetValue<long>() ?? 0 : 0)
+            .Where(id => id > 0)
+            .Where(id => !boostProductIds.Contains(id))
             .Distinct()
             .ToList();
         // ① P0 缩索引: oem/machine 列表由 PG 回填。PG 不可用时降级为空列表,
         //   不阻断 Meili 检索主流程 (保持 ResilientSearchProvider 的韧性设计: 搜索不依赖 PG 在线)。
-        Dictionary<string, (List<AggregateOemItem> OemList, List<AggregateMachineItem> MachineList)> enrichMap = new();
+        Dictionary<long, (List<AggregateOemItem> OemList, List<AggregateMachineItem> MachineList)> enrichMap = new();
         try
         {
-            enrichMap = await EnrichFromPgAsync(pageMr1s, ct);
+            enrichMap = await EnrichFromPgAsync(pageProductIds, ct);
         }
         catch (Exception ex)
         {
@@ -385,7 +385,7 @@ public class MeiliSearchProvider : ISearchProvider
         foreach (var hit in rawResult.Hits)
         {
             // V3: 跳过已由白名单补位覆盖的产品 (避免重复)
-            if (hit.TryGetPropertyValue("mr_1", out var hitMr1) && hitMr1?.GetValue<string>() is string hm1 && boostMr1s.Contains(hm1))
+            if (hit.TryGetPropertyValue("id", out var hitId) && hitId?.GetValue<long>() is long hid && boostProductIds.Contains(hid))
                 continue;
 
             // XSS 防御: 递归处理 _formatted
@@ -396,7 +396,8 @@ public class MeiliSearchProvider : ISearchProvider
             }
 
             // 提取顶层字段 (优先 _formatted 高亮版本)
-            var mr1 = hit.TryGetPropertyValue("mr_1", out var mr1Node) ? mr1Node?.GetValue<string>() : null;
+            var productId = hit.TryGetPropertyValue("id", out var idNode) ? idNode?.GetValue<long>() ?? 0 : 0;
+            var mr1 = hit.TryGetPropertyValue("mr_1", out var mr1Node) && mr1Node is not null ? mr1Node.GetValue<string>() : null;
             var productName1 = ExtractFieldValue(hit, formatted, "product_name_1");
             var productName2 = ExtractFieldValue(hit, formatted, "product_name_2");
             var oem2 = ExtractFieldValue(hit, formatted, "oem_2");
@@ -411,7 +412,7 @@ public class MeiliSearchProvider : ISearchProvider
             int? brandSort = TryGetInt(hit, "brand_sort_order_min");
 
             // WHY: 兼容 P0 缩索引上线前已存在的旧文档。旧文档仍带嵌套列表，PG 暂时不可用时不能丢失公开 OEM/机型。
-            enrichMap.TryGetValue(mr1 ?? "", out var enrichPair);
+            enrichMap.TryGetValue(productId, out var enrichPair);
             var oemList = enrichPair.OemList ?? new List<AggregateOemItem>();
             var machineList = enrichPair.MachineList ?? new List<AggregateMachineItem>();
             if (oemList.Count == 0 && hit.TryGetPropertyValue("oem_list", out var legacyOem) && legacyOem != null)
@@ -442,6 +443,7 @@ public class MeiliSearchProvider : ISearchProvider
 
             indexed.Add((
                 new AggregateSearchHit(
+                    ProductId: productId,
                     Mr1: mr1 ?? "",
                     ProductName1: productName1,
                     ProductName2: productName2,
@@ -506,24 +508,24 @@ public class MeiliSearchProvider : ISearchProvider
     ///   仅回填当前页 hits 对应的 mr_1,避免在全量结果上展开大数组。
     ///   聚合口径与 PostgresSearchProvider 的 LATERAL JOIN 一致 (oem_list_json / machine_list_json)。
     /// </summary>
-    private async Task<Dictionary<string, (List<AggregateOemItem> OemList, List<AggregateMachineItem> MachineList)>> EnrichFromPgAsync(
-        IEnumerable<string> mr1s, CancellationToken ct)
+    private async Task<Dictionary<long, (List<AggregateOemItem> OemList, List<AggregateMachineItem> MachineList)>> EnrichFromPgAsync(
+        IEnumerable<long> productIds, CancellationToken ct)
     {
-        var result = new Dictionary<string, (List<AggregateOemItem>, List<AggregateMachineItem>)>();
-        var list = mr1s.Where(m => !string.IsNullOrWhiteSpace(m)).Distinct().ToList();
+        var result = new Dictionary<long, (List<AggregateOemItem>, List<AggregateMachineItem>)>();
+        var list = productIds.Where(id => id > 0).Distinct().ToList();
         if (list.Count == 0) return result;
 
         // 2026-08 性能优化: 先查富化缓存, 命中直取 (高并发 c50/c100 瓶颈 = 每次搜索回 PG 富化)
         //   miss 的 mr1 才走 PG 批量查询; 缓存永不作为正确性依赖 (miss → 原查询逻辑)
-        var missList = new List<string>();
+        var missList = new List<long>();
         if (_enrichCache != null)
         {
-            foreach (var mr1 in list)
+            foreach (var productId in list)
             {
-                if (_enrichCache.TryGet(mr1, out var cached) && cached != null)
-                    result[mr1] = (cached.OemList, cached.MachineList);
+                if (_enrichCache.TryGet(productId.ToString(), out var cached) && cached != null)
+                    result[productId] = (cached.OemList, cached.MachineList);
                 else
-                    missList.Add(mr1);
+                    missList.Add(productId);
             }
         }
         else
@@ -534,7 +536,7 @@ public class MeiliSearchProvider : ISearchProvider
         list = missList;
 
         const string sql = @"
-            SELECT p.mr_1,
+            SELECT p.id,
                 COALESCE((SELECT json_agg(row_to_json(t)) FROM (
                     SELECT x.oem_brand, x.oem_no_3, x.oem_2, x.sort_order, x.machine_type, x.is_published,
                            (SELECT xb.sort_order FROM xref_oem_brand xb WHERE xb.brand = x.oem_brand AND xb.deleted_at IS NULL LIMIT 1) AS brand_sort_order
@@ -549,7 +551,7 @@ public class MeiliSearchProvider : ISearchProvider
                 ORDER BY m.machine_brand, m.machine_model   -- ① P0 缩索引: 对齐旧版 machine_list 展示顺序
                 LIMIT 50) t), '[]'::json) AS machine_list_json
             FROM products p
-            WHERE p.mr_1 = ANY(@mr1s)";
+            WHERE p.id = ANY(@productIds)";
 
         var conn = (NpgsqlConnection)_db.Database.GetDbConnection();
         var opened = false;
@@ -562,18 +564,17 @@ public class MeiliSearchProvider : ISearchProvider
             }
             await using var cmd = new NpgsqlCommand(sql, conn);
             cmd.CommandTimeout = 30;
-            cmd.Parameters.Add(new NpgsqlParameter("@mr1s", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = list.ToArray() });
+            cmd.Parameters.Add(new NpgsqlParameter("@productIds", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = list.ToArray() });
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
-                var mr1 = reader.IsDBNull(reader.GetOrdinal("mr_1")) ? "" : reader.GetString(reader.GetOrdinal("mr_1"));
+                var productId = reader.GetInt64(reader.GetOrdinal("id"));
                 var oemListJson = reader.IsDBNull(reader.GetOrdinal("oem_list_json")) ? "[]" : reader.GetFieldValue<string>(reader.GetOrdinal("oem_list_json"));
                 var machineListJson = reader.IsDBNull(reader.GetOrdinal("machine_list_json")) ? "[]" : reader.GetFieldValue<string>(reader.GetOrdinal("machine_list_json"));
                 var oemList = ParseEnrichedOemList(oemListJson);
                 var machineList = ParseEnrichedMachineList(machineListJson);
-                result[mr1] = (oemList, machineList);
-                // 回填缓存 (仅本批 miss 的 mr1; 缓存内 List 视为只读)
-                _enrichCache?.Set(mr1, oemList, machineList);
+                result[productId] = (oemList, machineList);
+                _enrichCache?.Set(productId.ToString(), oemList, machineList);
             }
         }
         finally
@@ -706,6 +707,7 @@ public class MeiliSearchProvider : ISearchProvider
                     new(r.OemBrand, r.OemNo3, r.Oem2, r.SortOrder, r.MachineType, true, null)
                 };
                 result.Add(new AggregateSearchHit(
+                    ProductId: r.ProductId,
                     Mr1: r.Mr1,
                     ProductName1: r.ProductName1,
                     ProductName2: null,
@@ -775,6 +777,7 @@ public class MeiliSearchProvider : ISearchProvider
                     new(r.OemBrand, r.OemNo3, r.Oem2, r.SortOrder, r.MachineType, true, null)
                 };
                 result.Add(new AggregateSearchHit(
+                    ProductId: r.ProductId,
                     Mr1: r.Mr1,
                     ProductName1: r.ProductName1,
                     ProductName2: null,
@@ -818,14 +821,8 @@ public class MeiliSearchProvider : ISearchProvider
         var batch = docs.ToList();
         if (batch.Count == 0) return;
 
-        // v30-23 P0 修复: 过滤空主键文档, 避免 Meili 拒绝整个批次 (Document identifier "" is invalid)
-        //   根因: 测试数据或旧数据中 mr_1 可能为空, 导致整个 1000 条批次被 Meili 拒绝
-        var validBatch = batch.Where(d => !string.IsNullOrWhiteSpace(d.Mr1)).ToList();
-        if (validBatch.Count < batch.Count)
-        {
-            _logger.LogWarning("过滤空主键文档: 输入={Total}, 有效={Valid}, 跳过={Skipped}",
-                batch.Count, validBatch.Count, batch.Count - validBatch.Count);
-        }
+        // Product.Id 是稳定的 Meili 文档身份，MR.1 允许为空。
+        var validBatch = batch.Where(d => d.ProductId > 0).ToList();
         if (validBatch.Count == 0) return;
 
         // V2 (S4-21): 遍历所有 WriteTargets 双写 (灰度期间同时写 products + products_v2)
@@ -833,8 +830,7 @@ public class MeiliSearchProvider : ISearchProvider
         {
             try
             {
-                // V2: 主键改为 mr_1 (字符串)
-                var task = await target.AddDocumentsAsync(validBatch, primaryKey: "mr_1", cancellationToken: ct);
+                var task = await target.AddDocumentsAsync(validBatch, primaryKey: "id", cancellationToken: ct);
                 _logger.LogInformation("Meili 索引已提交: target={Target}, count={Count}, taskUid={TaskUid}",
                     target.Uid, validBatch.Count, task.TaskUid);
             }
@@ -846,10 +842,10 @@ public class MeiliSearchProvider : ISearchProvider
         }
     }
 
-    public async Task DeleteAsync(IEnumerable<string> mr1s, CancellationToken ct = default)
+    public async Task DeleteAsync(IEnumerable<string> productIds, CancellationToken ct = default)
     {
-        var mr1List = mr1s.ToList();
-        if (mr1List.Count == 0) return;
+        var productIdList = productIds.ToList();
+        if (productIdList.Count == 0) return;
 
         // V2 (S4-21): 遍历所有 WriteTargets 双删 (灰度期间两个索引都需删除)
         foreach (var target in _writeTargets)
@@ -857,9 +853,9 @@ public class MeiliSearchProvider : ISearchProvider
             try
             {
                 // Meili 0.15.4: DeleteDocumentsAsync 接受 IEnumerable<string>
-                var task = await target.DeleteDocumentsAsync(mr1List, cancellationToken: ct);
+                var task = await target.DeleteDocumentsAsync(productIdList, cancellationToken: ct);
                 _logger.LogInformation("Meili 删除已提交: target={Target}, count={Count}, taskUid={TaskUid}",
-                    target.Uid, mr1List.Count, task.TaskUid);
+                    target.Uid, productIdList.Count, task.TaskUid);
             }
             catch (Exception ex)
             {
@@ -983,7 +979,9 @@ public class MeiliSearchProvider : ISearchProvider
             .ToListAsync(ct);
 
         return new Mr1IndexDoc(
-            Mr1: p.Mr1 ?? "",
+            ProductId: p.Id,
+            OemNo1: p.OemNoDisplay,
+            Mr1: p.Mr1,
             ProductName1: p.ProductName1,
             ProductName2: p.ProductName2,
             Oem2: p.Oem2,
@@ -1191,7 +1189,7 @@ public class MeiliSearchProvider : ISearchProvider
                 // FilterableAttributes: 支持范围/等值过滤的字段 (与 SearchAsync.BuildFilter 一致)
                 var filterable = new[]
                 {
-                    "mr_1", "type", "is_published", "is_discontinued",
+                    "id", "mr_1", "type", "is_published", "is_discontinued",
                     "d1_mm", "d2_mm", "d3_mm", "d4_mm",
                     "h1_mm", "h2_mm", "h3_mm", "h4_mm",
                     // v24 修复: 螺纹规格 (文本精确匹配)
@@ -1222,6 +1220,7 @@ public class MeiliSearchProvider : ISearchProvider
                 //   WHY 显式配置: 默认所有字符串字段都参与搜索,但嵌套数组字段会干扰相关性
                 var searchable = new[]
                 {
+                    "oem_no_1",                   // OEM NO 1 业务锚点搜索（MR.1 可为空）
                     "mr_1",                       // MR.1 主键搜索
                     "product_name_1", "product_name_2", "oem_2", "type", "remark", "media",
                     // 扁平化冗余字段 (S4-13: 空格分隔,可被分词器切分)
@@ -1279,7 +1278,7 @@ public class MeiliSearchProvider : ISearchProvider
         }
         catch (MeilisearchApiError ex) when (string.Equals(ex.Code, "index_not_found", StringComparison.OrdinalIgnoreCase))
         {
-            var task = await _client.CreateIndexAsync(target.Uid, "mr_1", ct);
+            var task = await _client.CreateIndexAsync(target.Uid, "id", ct);
             await target.WaitForTaskAsync(task.TaskUid, 30000);
             _logger.LogInformation("Meili 索引已创建: target={Target}, taskUid={TaskUid}", target.Uid, task.TaskUid);
         }

@@ -12,6 +12,7 @@
 //     - test.describe.serial 串行执行 (共享 viewer 用户状态)
 //     - 每个用例有真实断言 (不用 waitForTimeout 代替)
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
+import { requireIsolatedMutationEnv } from './helpers/isolated-env'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:5148'
@@ -147,6 +148,7 @@ async function cleanupViewerUser(request: APIRequestContext, username: string, a
 // ===== 测试套件 (serial: 共享 viewer 用户状态, 串行执行) =====
 
 test.describe.serial('SakuraFilter 真实鉴权安全 E2E', () => {
+  test.beforeAll(() => requireIsolatedMutationEnv('real-auth-security'))
   // 模块级共享状态: beforeAll 创建 viewer 用户, 用例 3/4 用 viewerLogin.accessToken
   let viewerLogin: { accessToken: string; refreshToken: string; user: { username: string; role: string }; expiresIn: number } | null = null
   // 模块级共享 admin token (用例 6 用, 避免 5/min 限流)
@@ -156,6 +158,7 @@ test.describe.serial('SakuraFilter 真实鉴权安全 E2E', () => {
   const viewerUsername = `e2e_viewer_${Date.now()}`
 
   test.beforeAll(async ({ request }) => {
+    requireIsolatedMutationEnv('real-auth-security')
     // 先登录 admin (后续 createViewerUser + 用例 6 复用)
     adminLogin = await loginViaApi(request, ADMIN_USER, ADMIN_PWD)
     // 确保 viewer 用户存在 (已存在则忽略)
@@ -165,6 +168,7 @@ test.describe.serial('SakuraFilter 真实鉴权安全 E2E', () => {
   })
 
   test.afterAll(async ({ request }) => {
+    if (!adminLogin) return
     // 软删除 viewer 用户 (失败不阻塞, 复用 adminLogin 避免重新登录触发限流)
     //   注: 如果 8a 已 refresh, adminLogin.accessToken 仍有效 (access 不随 refresh 失效)
     await cleanupViewerUser(request, viewerUsername, adminLogin?.accessToken)

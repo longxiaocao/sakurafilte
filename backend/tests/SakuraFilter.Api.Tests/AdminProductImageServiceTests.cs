@@ -760,6 +760,27 @@ public class AdminProductImageServiceTests
         result.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task ListAsync_ResolvesOemNo1AnchorWhenMr1IsEmpty()
+    {
+        await using var db = CreateInMemoryDb();
+        var product = CreateProduct(mr1: "");
+        product.OemNoDisplay = "OEM-ANCHOR-1";
+        product.OemNoNormalized = "OEMANCHOR1";
+        db.Products.Add(product);
+        db.ProductImages.Add(new ProductImage
+        {
+            ProductId = 1, Slot = 2, ImageRole = "detail",
+            ImageKey = "detail-2", ContentType = "image/jpeg", UploadedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+        var sut = CreateSut(db);
+
+        var result = await sut.ListAsync("OEM-ANCHOR-1", default);
+
+        result.Should().ContainSingle().Which.ImageKey.Should().Be("detail-2");
+    }
+
     // ==================== GetUrl 异常降级 ====================
 
     /// <summary>

@@ -102,7 +102,8 @@ test.describe.serial('管理员模块串行回归（单次 JWT）', () => {
 
   test('OEM 目录数据加载完成且 MR.1 当前为空', async ({ page }) => {
     const result = await openAsAdmin(page, '/admin/oem-catalog')
-    expect(result.body).toContain('共 48733 条')
-    expect(result.body).toContain('MR.1 当前为空')
+    // 总量随隔离库种子数据变化；验证页面展示真实计数，而不是绑定生产数据规模。
+    expect(result.body).toMatch(/共\s*[\d,]+\s*条/)
+    expect(result.body).toContain('MR.1 尚未定义')
   })
 })

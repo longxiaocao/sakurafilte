@@ -959,6 +959,8 @@ export interface AggregateMachineItem {
 
 export interface AggregateSearchHit {
   key: string
+  /** 后端索引内部身份；MR.1 为空时仍可稳定标识产品 */
+  productId?: number
   productName1?: string | null
   productName2?: string | null
   oem2?: string | null

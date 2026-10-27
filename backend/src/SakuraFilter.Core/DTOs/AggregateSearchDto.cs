@@ -65,7 +65,8 @@ public record AggregateSearchHit(
     /// <summary>Meilisearch 高亮字段 (XSS 已防御,只允许 &lt;mark&gt; 标签)</summary>
     Dictionary<string, object?>? Formatted,
     /// <summary>相关性评分 (Meilisearch 0-1,PG 兜底固定 0.5)</summary>
-    double? RankingScore
+    double? RankingScore,
+    long ProductId = 0
 );
 
 /// <summary>OEM 3 嵌套项 (聚合搜索响应)</summary>

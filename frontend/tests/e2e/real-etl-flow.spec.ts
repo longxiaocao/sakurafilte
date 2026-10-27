@@ -29,6 +29,7 @@
 import { test, expect, type Page } from '@playwright/test'
 // 🔧 fix(2026-09-13): 注入改用真实 JWT (旧 dev token 与后端 DevStaticToken 不匹配 → 401 跳登录)
 import { loginAsAdmin, injectAdminAuth, type AdminAuth } from './helpers/auth'
+import { requireIsolatedMutationEnv } from './helpers/isolated-env'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -52,6 +53,7 @@ const SHOT_DIR = 'test-results'
 
 // ===== 前置准备: 共享 JWT 登录 + 创建占位 xlsx 文件 (供 DataTransfer 拖拽模拟) =====
 test.beforeAll(async ({ request }) => {
+  requireIsolatedMutationEnv('real-etl-flow')
   // 🔧 fix(2026-09-13): 真实 JWT 登录 (旧 dev token 401 导致 ETL 页跳登录)
   adminAuth = await loginAsAdmin(request)
   fs.mkdirSync(FIXTURES_DIR, { recursive: true })

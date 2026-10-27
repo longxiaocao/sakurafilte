@@ -211,6 +211,18 @@ public class AdminProductService
             });
             await _db.SaveChangesAsync(ct);
 
+            // 搜索索引以 Product.Id 为内部身份，写入轻量重建信号，避免 MR.1 为空时丢失新增产品。
+            var indexNow = DateTime.UtcNow;
+            _db.SearchIndexPending.Add(new SearchIndexPending
+            {
+                Operation = "index",
+                Payload = JsonSerializer.Serialize(new { product_id = product.Id, mr1 = product.Mr1, trigger = "admin_create" }),
+                CreatedAt = indexNow,
+                NextRetryAt = indexNow,
+                RetryCount = 0
+            });
+            await _db.SaveChangesAsync(ct);
+
             await tx.CommitAsync(ct);
 
             _logger.LogInformation("产品创建成功 id={Id} oem={Oem} xref={Xref} apps={Apps}",
@@ -451,6 +463,18 @@ public class AdminProductService
 
             await _db.SaveChangesAsync(ct);
 
+            // 产品字段/xref/车型任一变化都通过 Product.Id 触发一次完整索引重建。
+            var indexNow = DateTime.UtcNow;
+            _db.SearchIndexPending.Add(new SearchIndexPending
+            {
+                Operation = "index",
+                Payload = JsonSerializer.Serialize(new { product_id = product.Id, mr1 = product.Mr1, trigger = "admin_update" }),
+                CreatedAt = indexNow,
+                NextRetryAt = indexNow,
+                RetryCount = 0
+            });
+            await _db.SaveChangesAsync(ct);
+
             await tx.CommitAsync(ct);
 
             _logger.LogInformation("产品更新 id={Id} 变更字段 {Count}", id, changed.Count);
@@ -490,6 +514,12 @@ public class AdminProductService
         {
             ProductId = id, ChangeType = "discontinue", ChangedBy = deletedBy, ChangedAt = DateTime.UtcNow
         });
+        var indexNow = DateTime.UtcNow;
+        _db.SearchIndexPending.Add(new SearchIndexPending
+        {
+            Operation = "index", Payload = JsonSerializer.Serialize(new { product_id = id, mr1 = p.Mr1, trigger = "admin_discontinue" }),
+            CreatedAt = indexNow, NextRetryAt = indexNow, RetryCount = 0
+        });
         await _db.SaveChangesAsync(ct);
         _logger.LogInformation("产品下架 id={Id} by={By}", id, deletedBy);
     }
@@ -508,6 +538,12 @@ public class AdminProductService
         _db.ProductHistory.Add(new ProductHistory
         {
             ProductId = id, ChangeType = "restore", ChangedBy = restoredBy, ChangedAt = DateTime.UtcNow
+        });
+        var indexNow = DateTime.UtcNow;
+        _db.SearchIndexPending.Add(new SearchIndexPending
+        {
+            Operation = "index", Payload = JsonSerializer.Serialize(new { product_id = id, mr1 = p.Mr1, trigger = "admin_restore" }),
+            CreatedAt = indexNow, NextRetryAt = indexNow, RetryCount = 0
         });
         await _db.SaveChangesAsync(ct);
         _logger.LogInformation("产品恢复 id={Id} by={By}", id, restoredBy);

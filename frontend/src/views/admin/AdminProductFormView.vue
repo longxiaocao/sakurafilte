@@ -53,6 +53,7 @@ const form = reactive<any>({
   productName2: '',
   type: '',
   mr1: '',
+  oemNo1: '',
   oem2: '',
   isPublished: true,
   remark: '',
@@ -111,6 +112,8 @@ const withUid = <T,>(item: T) => ({ _uid: ++rowUidSeq, ...item }) as any
 // E2E BD.3 修复 v2: 乐观锁并发令牌 (PG xmin), GET 时保存, PUT 时带回
 //   后端用此值覆盖实体加载时的 xmin, 检测"先读后写"并发丢失更新
 const rowVersion = ref<number>(0)
+// 图片 API 使用 OEM NO 1 作为稳定关联锚点；MR.1 仍为空时不回退到误导性的 OEM 2。
+const imageAnchor = ref('')
 
 // V24-F48 (spec Task 5.1.25): 表单草稿管理
 //   - key 用 mr1 (编辑模式有值) 或 'new' (新增模式), 区分不同记录的草稿
@@ -127,8 +130,8 @@ const draft = useFormDraft('product_form', () => ({ ...form, crossReferences: fo
 const mr1Rules = [
   { pattern: /^[A-Za-z0-9]{1,10}$/, message: 'MR.1 必须为 1-10 位字母+数字', trigger: 'blur' }
 ]
-// 当前客户尚未确定 MR.1，图片和后续关联统一使用 OEM NO 1 作为锚点。
-const productAnchor = computed(() => form.mr1?.trim() || form.oem2?.trim() || '')
+// 图片使用 OEM NO 1；MR.1 仅为兼容尚未补齐 OEM NO 1 的历史记录。
+const productAnchor = computed(() => form.oemNo1?.trim() || imageAnchor.value.trim() || form.mr1?.trim() || '')
 
 // V2 Task 1.1: el-form ref, save 前调 validate() 触发 rules 校验
 const formRef = ref()
@@ -233,6 +236,8 @@ watch(cartonVolume, (v) => {
 async function load() {
   if (!isEdit.value) {
     if (props.initialOem) {
+      imageAnchor.value = props.initialOem.trim()
+      form.oemNo1 = props.initialOem.trim()
       form.oem2 = props.initialOem
       form.crossReferences = [withUid({ oemBrand: '', oemNo3: props.initialOem, productName1: '' })]
     }
@@ -253,11 +258,13 @@ async function load() {
   }
   try {
     const p = await adminProductApi.get(productId.value)
+    imageAnchor.value = p.oemNoDisplay?.trim() || p.mr1?.trim() || ''
     Object.assign(form, {
       productName1: p.productName1,
       productName2: p.productName2,
       type: p.type,
       mr1: p.mr1,
+      oemNo1: p.oemNoDisplay || '',
       oem2: p.oem2,
       isPublished: p.isPublished,
       remark: p.remark,
@@ -350,7 +357,7 @@ async function save() {
       ElMessage.success(t('admin.productformview.success.saved'))
     } else {
       const created = await adminProductApi.create(payload, 'admin')
-      const anchor = created.mr1?.trim() || created.oemNoDisplay?.trim() || form.oem2?.trim() || ''
+      const anchor = created.oemNoDisplay?.trim() || form.oem2?.trim() || created.mr1?.trim() || ''
       if (anchor && pendingPrimaryFile.value && selectedOemNo3ForPrimary.value)
         await imageApi.uploadPrimary(anchor, selectedOemNo3ForPrimary.value, pendingPrimaryFile.value)
       for (const [slot, file] of Object.entries(pendingDetailFiles.value))

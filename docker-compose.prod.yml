@@ -52,7 +52,10 @@ services:
       ConnectionStrings__Postgres: "Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD};Maximum Pool Size=120;Connection Idle Lifetime=60"
       MeiliSearch__Endpoint: "http://meilisearch:7700"
       MeiliSearch__ApiKey: "${MEILI_MASTER_KEY}"
-      MeiliSearch__IndexName: products
+      # products_v3 使用 Product.Id 作为 Meilisearch 主键，支持 MR.1 为空。
+      # 保持与 appsettings.json 一致，避免生产环境变量覆盖回旧 products 索引。
+      MeiliSearch__IndexName: products_v3
+      MeiliSearch__WriteTargets__0: products_v3
       Jwt__SigningKey: "${JWT_SIGNING_KEY}"
       Jwt__Issuer: "${JWT_ISSUER}"
       Jwt__Audience: "${JWT_AUDIENCE}"

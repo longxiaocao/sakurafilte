@@ -734,6 +734,7 @@ SELECT COUNT(*) FROM sort_cte";
                     }
 
                     hits.Add(new AggregateSearchHit(
+                        ProductId: reader.GetInt64(reader.GetOrdinal("id")),
                         Mr1: mr1,
                         ProductName1: productName1,
                         ProductName2: productName2,

@@ -135,6 +135,7 @@ public class IndexReplayWorker : BackgroundService
                 //            而是写入 product_id, 由 IndexReplayWorker 调 BuildMr1DocumentAsync 重建
                 var fullDocs = new List<Mr1IndexDoc>();
                 var needRebuild = new List<(SearchIndexPending pending, long productId)>();
+                var legacyMr1s = new List<string>();
 
                 foreach (var p in toIndex)
                 {
@@ -149,8 +150,22 @@ public class IndexReplayWorker : BackgroundService
                     else
                     {
                         // 完整 Mr1IndexDoc payload: 直接反序列化
-                        fullDocs.Add(JsonSerializer.Deserialize<Mr1IndexDoc>(p.Payload)!);
+                        var legacyDoc = JsonSerializer.Deserialize<Mr1IndexDoc>(p.Payload)!;
+                        if (legacyDoc.ProductId > 0)
+                            fullDocs.Add(legacyDoc);
+                        else if (!string.IsNullOrWhiteSpace(legacyDoc.Mr1))
+                            legacyMr1s.Add(legacyDoc.Mr1);
                     }
+                }
+
+                // 兼容切换前已落入队列的旧 payload：按 MR.1 找回 Product.Id 后重新构建。
+                if (legacyMr1s.Count > 0)
+                {
+                    var legacyProducts = await db.Products.AsNoTracking()
+                        .Where(p => p.Mr1 != null && legacyMr1s.Contains(p.Mr1))
+                        .ToListAsync(ct);
+                    foreach (var product in legacyProducts)
+                        fullDocs.Add(await meili.BuildMr1DocumentAsync(product, ct));
                 }
 
                 // 处理需要重建的条目: 查 Product + 调 BuildMr1DocumentAsync
@@ -199,9 +214,15 @@ public class IndexReplayWorker : BackgroundService
         {
             try
             {
-                // V2 (Task 0.4): payload 存 List<string> mr1s (替代 List<long> ids)
-                var mr1s = toDelete.SelectMany(p => JsonSerializer.Deserialize<List<string>>(p.Payload) ?? new()).ToList();
-                await meili.DeleteAsync(mr1s, ct);
+                // 当前 payload 存 Product.Id 字符串列表。兼容切换前遗留的 MR.1 列表，
+                // 先按 MR.1 反查 Product.Id，避免新索引按 id 删除时静默失效。
+                var deleteKeys = toDelete
+                    .SelectMany(p => JsonSerializer.Deserialize<List<string>>(p.Payload) ?? new())
+                    .Where(x => !string.IsNullOrWhiteSpace(x))
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+                var numericIds = await ResolveDeleteProductIdsAsync(db, deleteKeys, ct);
+                await meili.DeleteAsync(numericIds.Select(id => id.ToString()), ct);
                 db.SearchIndexPending.RemoveRange(toDelete);
                 await db.SaveChangesAsync(ct);
                 _logger.LogInformation("Meili 重试删除成功: {Count} 条", toDelete.Count);
@@ -318,5 +339,33 @@ public class IndexReplayWorker : BackgroundService
                     : BackoffSeconds[^1]);
         }
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// 将删除队列中的文档键转换为 Product.Id。
+    /// 新 payload 直接传数字 id；旧版本可能传 MR.1，因此做一次兼容反查。
+    /// </summary>
+    private static async Task<HashSet<long>> ResolveDeleteProductIdsAsync(
+        ProductDbContext db, IEnumerable<string> keys, CancellationToken ct)
+    {
+        var distinctKeys = keys
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var ids = distinctKeys
+            .Where(x => long.TryParse(x, out var id) && id > 0)
+            .Select(x => long.Parse(x))
+            .ToHashSet();
+        var legacyMr1s = distinctKeys
+            .Where(x => !long.TryParse(x, out var id) || id <= 0)
+            .ToList();
+        if (legacyMr1s.Count == 0) return ids;
+
+        var mappedIds = await db.Products.AsNoTracking()
+            .Where(p => p.Mr1 != null && legacyMr1s.Contains(p.Mr1))
+            .Select(p => p.Id)
+            .ToListAsync(ct);
+        ids.UnionWith(mappedIds);
+        return ids;
     }
 }

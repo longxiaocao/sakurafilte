@@ -86,6 +86,34 @@ public class IndexReplayWorkerTests
         => typeof(IndexReplayWorker).GetMethod("ProcessDeadLetterAsync", BindingFlags.NonPublic | BindingFlags.Instance)
            ?? throw new InvalidOperationException("ProcessDeadLetterAsync 方法未找到");
 
+    private static MethodInfo GetResolveDeleteProductIdsMethod()
+        => typeof(IndexReplayWorker).GetMethod("ResolveDeleteProductIdsAsync", BindingFlags.NonPublic | BindingFlags.Static)
+           ?? throw new InvalidOperationException("ResolveDeleteProductIdsAsync 方法未找到");
+
+    [Fact]
+    public async Task ResolveDeleteProductIds_SupportsNewIdsAndLegacyMr1()
+    {
+        await using var db = CreateInMemoryDb();
+        db.Products.Add(new Product
+        {
+            Id = 42,
+            Mr1 = "MR001",
+            OemNoDisplay = "OEM001",
+            OemNoNormalized = "OEM001",
+            Oem2 = "OEM001",
+            Type = "oil",
+            IsPublished = true,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        var result = await (Task<HashSet<long>>)GetResolveDeleteProductIdsMethod().Invoke(
+            null, new object[] { db, new[] { "42", "MR001", "42", "unknown" }, CancellationToken.None })!;
+
+        result.Should().BeEquivalentTo(new[] { 42L });
+    }
+
     // ==================== UpdateRetryAsync ====================
 
     [Fact]

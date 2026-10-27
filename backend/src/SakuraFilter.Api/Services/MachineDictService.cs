@@ -96,6 +96,7 @@ public class MachineDictService : BaseDictService<DictMachine>
         entity.MachineCategory = category;
         entity.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
+        InvalidateMachineCaches();
         _logger.LogInformation("[dict_machine] 更新 category id={Id} brand={Brand} -> {Category}",
             entity.Id, entity.MachineBrand, category);
     }
@@ -369,6 +370,7 @@ public class MachineDictService : BaseDictService<DictMachine>
             b.MachineCategory = cat;
         }
         await _db.SaveChangesAsync(ct);
+        InvalidateMachineCaches();
         return new MachineItem(b.Id, b.MachineBrand, b.MachineModel, b.MachineName, b.MachineCategory, b.SortOrder,
             b.CreatedAt, b.UpdatedAt, b.DeletedAt, 0);
     }
@@ -393,23 +395,47 @@ public class MachineDictService : BaseDictService<DictMachine>
             }
         }
         await _db.SaveChangesAsync(ct);
+        InvalidateMachineCaches();
         var cnt = await GetXrefCountAsync(b.MachineBrand, ct);
         return new MachineItem(b.Id, b.MachineBrand, b.MachineModel, b.MachineName, b.MachineCategory, b.SortOrder,
             b.CreatedAt, b.UpdatedAt, b.DeletedAt, cnt);
     }
 
-    public Task DeleteMachineAsync(long id, CancellationToken ct = default) => DeleteAsync(id, ct);
+    public async Task DeleteMachineAsync(long id, CancellationToken ct = default)
+    {
+        await DeleteAsync(id, ct);
+        InvalidateMachineCaches();
+    }
 
     public async Task<MachineItem> RestoreMachineAsync(long id, CancellationToken ct = default)
     {
         var b = await RestoreAsync(id, ct);
+        InvalidateMachineCaches();
         var cnt = await GetXrefCountAsync(b.MachineBrand, ct);
         return new MachineItem(b.Id, b.MachineBrand, b.MachineModel, b.MachineName, b.MachineCategory, b.SortOrder,
             b.CreatedAt, b.UpdatedAt, b.DeletedAt, cnt);
     }
 
     public Task ReorderMachinesAsync(List<MachineReorderItem> items, CancellationToken ct = default)
-        => ReorderAsync(items.Select(i => (i.Id, i.SortOrder)).ToList(), ct);
+        => ReorderMachinesAndInvalidateAsync(items, ct);
+
+    private async Task ReorderMachinesAndInvalidateAsync(List<MachineReorderItem> items, CancellationToken ct)
+    {
+        await ReorderAsync(items.Select(i => (i.Id, i.SortOrder)).ToList(), ct);
+        InvalidateMachineCaches();
+    }
+
+    /// <summary>
+    /// 清理公开机型目录、三级树和联想相关缓存。
+    /// WHY: 正式 OEM 字典未迁移时公开目录会回退到 dict_machine；旧字典写入也必须立即生效。
+    /// </summary>
+    private void InvalidateMachineCaches()
+    {
+        _cache.Remove(OemCatalogCacheKeys.MachineTree);
+        _cache.Remove(OemCatalogCacheKeys.MachineTreeAll);
+        _cache.Remove(OemCatalogCacheKeys.PublicMachineCatalog);
+        OemCatalogCacheKeys.BumpVisibility();
+    }
 
     // ========== Task 2: 批量绑定 MR.1 到机型 ==========
     // WHY 独立方法: 现有 machine_applications 表按 product_id 关联且含丰富机型字段,

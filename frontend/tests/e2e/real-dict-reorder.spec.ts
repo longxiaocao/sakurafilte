@@ -12,6 +12,7 @@
 // 注意: 用例 2 会修改 sort_order, 用例 6 必须执行还原 (避免污染测试库)
 
 import { test, expect, type Page, type BrowserContext, type APIRequestContext } from '@playwright/test'
+import { requireIsolatedMutationEnv } from './helpers/isolated-env'
 import * as fs from 'fs'
 import { execSync } from 'child_process'
 
@@ -254,9 +255,11 @@ test.beforeAll(() => {
 })
 
 test.describe.serial('字典拖拽排序 → 搜索排序生效 全链路', () => {
+  test.beforeAll(() => requireIsolatedMutationEnv('real-dict-reorder'))
   // 串行套件内 beforeAll: 接受 request fixture, 登录获取 adminLogin (JWT)
   //   WHY 放套件内: test.beforeAll (模块级) 不接受 fixture, 必须在 describe 内才能用 { request }
   test.beforeAll(async ({ request }) => {
+    requireIsolatedMutationEnv('real-dict-reorder')
     adminLogin = await loginViaApi(request)
     // P2-3: 登录后立即检测/准备 seed 数据 (无可用白名单时自动创建, 供全部用例使用)
     seedState = await ensureSeedData(request)
@@ -266,6 +269,7 @@ test.describe.serial('字典拖拽排序 → 搜索排序生效 全链路', () =
   })
 
   test.afterAll(async ({ request }) => {
+    if (!adminLogin) return
     // P2-3: 清理 seed 数据 — 白名单 xref 置 sort_order=0 (API), 新建品牌 psql 直连 (无 DELETE 端点)
     if (!seedState.isSeeded) return
     const auth = { Authorization: `Bearer ${adminLogin!.accessToken}` }

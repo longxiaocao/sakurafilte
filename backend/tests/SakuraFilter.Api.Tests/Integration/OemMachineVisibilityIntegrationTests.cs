@@ -104,6 +104,12 @@ BEGIN
         ON CONFLICT (id) DO NOTHING;
     END IF;
 END $$;
+-- WHY 测试夹具使用固定批次 id=1 以满足外键；同步 identity 序列，避免后续
+--   OEM 目录集成测试 INSERT DEFAULT 时再次取到 1 导致 import_batches_pkey 冲突。
+SELECT setval(
+    pg_get_serial_sequence('staging.import_batches', 'id'),
+    GREATEST((SELECT COALESCE(MAX(id), 1) FROM staging.import_batches), 1),
+    true);
 INSERT INTO catalog.oem_machine_dictionary
     (source_batch_id, machine_brand, machine_model, machine_name, machine_category,
      oem_product_count, application_row_count, first_seen_at, last_seen_at, is_enabled, disabled_at, disabled_by)
@@ -223,6 +229,46 @@ VALUES (1, @brand, @model, NULL, @category, 1, 1, now(), now(), @enabled,
         finally
         {
             await CleanupAsync();
+        }
+    }
+
+    [Fact]
+    public async Task LegacyMachineWrite_InvalidatesCachedPublicCatalog_Integration()
+    {
+        if (!IsEnabled) { _output.WriteLine("Skip: PG_TEST_CONNECTION_STRING 未配置"); return; }
+        await EnsureSchemaAsync();
+        await CleanupAsync();
+
+        const string brand = TestPrefix + "-CACHE";
+        try
+        {
+            await using var db = CreateDbContext();
+            var cache = CreateCache();
+            var controller = new PublicMachineBrandsController(
+                db, NullLogger<PublicMachineBrandsController>.Instance, cache);
+
+            // 先请求一次，让正式字典未迁移时的回退结果进入公开目录缓存。
+            var before = (await controller.Catalog(default) as OkObjectResult)?.Value as MachineCatalogDto;
+            before.Should().NotBeNull();
+            before!.Categories.SelectMany(c => c.Brands).Should().NotContain(b => b.Brand == brand);
+
+            var service = CreateMachineService(db, cache);
+            await service.CreateMachineAsync(brand, "M-CACHE", null, null, "others");
+
+            // 不重启服务、不等待 TTL，新增机型应立即从公开目录可见。
+            var after = (await controller.Catalog(default) as OkObjectResult)?.Value as MachineCatalogDto;
+            after.Should().NotBeNull();
+            after!.Categories.SelectMany(c => c.Brands)
+                .Should().ContainSingle(b => b.Brand == brand && b.Models.Contains("M-CACHE"));
+        }
+        finally
+        {
+            await using var conn = new NpgsqlConnection(ConnectionString);
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM dict_machine WHERE machine_brand = @brand";
+            cmd.Parameters.AddWithValue("brand", brand);
+            await cmd.ExecuteNonQueryAsync();
         }
     }
 
