@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Meilisearch;
 using Npgsql;
 using NpgsqlTypes;
 using SakuraFilter.Api.Extensions;
@@ -705,7 +706,13 @@ public class PublicSearchController : ControllerBase
                 cts.CancelAfter(1000);
                 response = await _meili.AggregateSearchAsync(req with { Page = page, PageSize = pageSize }, cts.Token);
             }
-            catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or HttpRequestException)
+            catch (MeilisearchCommunicationError) when (ct.IsCancellationRequested)
+            {
+                ct.ThrowIfCancellationRequested();
+                throw;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested
+                && ex is (OperationCanceledException or TimeoutException or HttpRequestException or MeilisearchCommunicationError))
             {
                 _logger.LogWarning(ex, "聚合搜索 Meili 失败,降级 PG 兜底 (q={Q})", req.Q);
                 response = await _pg.AggregateSearchAsync(req with { Page = page, PageSize = pageSize }, ct);

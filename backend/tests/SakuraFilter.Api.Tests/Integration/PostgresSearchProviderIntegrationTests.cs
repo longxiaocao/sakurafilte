@@ -1,6 +1,9 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Meilisearch;
+using System.Text.Json;
 using SakuraFilter.Api.Controllers;
 using SakuraFilter.Core.DTOs;
 using SakuraFilter.Core.Entities;
@@ -274,6 +277,73 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
         Assert.Equal("Bosch", p1.OemList[0].OemBrand);
         Assert.Single(p1.MachineList);
         Assert.Equal("Caterpillar", p1.MachineList[0].MachineBrand);
+    }
+
+    [Fact]
+    public async Task PublicAggregateSearch_MeiliCommunicationFailure_FallsBackToPostgres()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        using var meiliHandler = new ThrowingMeiliHandler(
+            new MeilisearchCommunicationError("Meili unavailable", new HttpRequestException("connection failed")));
+        var meili = new MeiliSearchProvider(
+            Options.Create(new MeiliSearchOptions
+            {
+                Endpoint = "http://127.0.0.1:7700",
+                TimeoutMs = 250
+            }),
+            NullLogger<MeiliSearchProvider>.Instance,
+            db,
+            meiliHandler);
+        var postgres = new PostgresSearchProvider(db, NullLogger<PostgresSearchProvider>.Instance);
+        var controller = new PublicSearchController(
+            db,
+            NullLogger<PublicSearchController>.Instance,
+            meili,
+            postgres,
+            new MemoryCache(new MemoryCacheOptions()));
+
+        var action = await controller.Aggregate(
+            new AggregateSearchRequest(Q: "BOSCH-001", Page: 1, PageSize: 20),
+            CancellationToken.None);
+
+        var ok = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(action);
+        using var response = JsonDocument.Parse(JsonSerializer.Serialize(ok.Value));
+        Assert.Equal(1, response.RootElement.GetProperty("Total").GetInt64());
+        var hit = Assert.Single(response.RootElement.GetProperty("Hits").EnumerateArray());
+        Assert.Contains("BOSCH-001", hit.GetProperty("OemList").ToString());
+    }
+
+    [Fact]
+    public async Task PublicAggregateSearch_ClientCancellation_DoesNotFallbackToPostgres()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        using var requestCancellation = new CancellationTokenSource();
+        using var meiliHandler = new CancelingMeiliHandler(requestCancellation);
+        var meili = new MeiliSearchProvider(
+            Options.Create(new MeiliSearchOptions { Endpoint = "http://127.0.0.1:7700" }),
+            NullLogger<MeiliSearchProvider>.Instance,
+            db,
+            meiliHandler);
+        var postgres = new PostgresSearchProvider(db, NullLogger<PostgresSearchProvider>.Instance);
+        var controller = new PublicSearchController(
+            db,
+            NullLogger<PublicSearchController>.Instance,
+            meili,
+            postgres,
+            new MemoryCache(new MemoryCacheOptions()));
+
+        var exception = await Record.ExceptionAsync(() => controller.Aggregate(
+            new AggregateSearchRequest(Q: "BOSCH-001", Page: 1, PageSize: 20),
+            requestCancellation.Token));
+
+        Assert.True(requestCancellation.IsCancellationRequested);
+        Assert.IsAssignableFrom<OperationCanceledException>(exception);
     }
 
     [Fact]
@@ -708,5 +778,25 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
         );
 
         await db.SaveChangesAsync();
+    }
+
+    private sealed class ThrowingMeiliHandler(Exception exception) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+            => Task.FromException<HttpResponseMessage>(exception);
+    }
+
+    private sealed class CancelingMeiliHandler(CancellationTokenSource requestCancellation) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            requestCancellation.Cancel();
+            return Task.FromException<HttpResponseMessage>(
+                new MeilisearchCommunicationError("Meili request canceled", new HttpRequestException("connection closed")));
+        }
     }
 }

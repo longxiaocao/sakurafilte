@@ -82,13 +82,40 @@ public class MeiliSearchProvider : ISearchProvider
         ProductDbContext db,
         EnrichmentCache? enrichmentCache = null,
         SearchResponseCache? searchCache = null)
+        : this(opts, logger, db, new MeilisearchClient(opts.Value.Endpoint, opts.Value.ApiKey), enrichmentCache, searchCache)
+    {
+    }
+
+    // WHY: 允许集成测试注入故障 handler，默认 DI 构造仍使用配置的 Meilisearch 地址。
+    public MeiliSearchProvider(
+        IOptions<MeiliSearchOptions> opts,
+        ILogger<MeiliSearchProvider> logger,
+        ProductDbContext db,
+        HttpMessageHandler httpMessageHandler)
+        : this(
+            opts,
+            logger,
+            db,
+            new MeilisearchClient(
+                new HttpClient(httpMessageHandler) { BaseAddress = new Uri(opts.Value.Endpoint) },
+                opts.Value.ApiKey))
+    {
+    }
+
+    private MeiliSearchProvider(
+        IOptions<MeiliSearchOptions> opts,
+        ILogger<MeiliSearchProvider> logger,
+        ProductDbContext db,
+        MeilisearchClient client,
+        EnrichmentCache? enrichmentCache = null,
+        SearchResponseCache? searchCache = null)
     {
         _opts = opts.Value;
         _logger = logger;
         _db = db;
         _enrichCache = enrichmentCache;
         _searchCache = searchCache;
-        _client = new MeilisearchClient(_opts.Endpoint, _opts.ApiKey);
+        _client = client;
         _index = _client.Index(_opts.IndexName);
         _writeTargets = _opts.WriteTargets.Select(name => _client.Index(name)).ToList();
     }
