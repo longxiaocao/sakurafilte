@@ -76,4 +76,35 @@ public sealed class ProductDetailServiceOemNormalizationIntegrationTests : PgInt
         Assert.NotNull(exactResult);
         Assert.Equal(41701, exactResult.Id);
     }
+
+    [Fact]
+    public async Task GetByOemAsync_HidesDisabledBrandAliasAndCrossReference()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        db.Products.Add(new Product
+        {
+            Id = 41703, OemNoDisplay = "INTERNAL41703", Mr1 = null,
+            Type = "oil", IsPublished = true, IsDiscontinued = false
+        });
+        db.CrossReferences.Add(new CrossReference
+        {
+            Id = 41703, ProductId = 41703, OemBrand = "TEST-DISABLED",
+            OemNo3 = "HIDDEN-41703", IsPublished = true, IsDiscontinued = false
+        });
+        db.XrefOemBrands.Add(new XrefOemBrand { Brand = "TEST-DISABLED", DeletedAt = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+
+        var sut = new ProductDetailService(
+            db,
+            CreateAdminProductService(db),
+            NullLogger<ProductDetailService>.Instance,
+            new MemoryCache(new MemoryCacheOptions()));
+
+        Assert.Null(await sut.GetByOemAsync("HIDDEN-41703"));
+        var visibleByOwnNumber = await sut.GetByOemAsync("INTERNAL41703");
+        Assert.NotNull(visibleByOwnNumber);
+        Assert.DoesNotContain(visibleByOwnNumber!.CrossReferences, x => x.OemBrand == "TEST-DISABLED");
+    }
 }

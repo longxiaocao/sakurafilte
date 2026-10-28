@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using SakuraFilter.Api.Services;
 using SakuraFilter.Core.Entities;
 using SakuraFilter.Infrastructure.Data;
+using SakuraFilter.Search;
 using Xunit;
 
 namespace SakuraFilter.Api.Tests;
@@ -46,6 +47,17 @@ public class OemBrandDictServiceApplyChangeTests
     {
         public TestProductDbContext(DbContextOptions<ProductDbContext> options) : base(options) { }
 
+        public int SaveChangesCallCount { get; private set; }
+        public int? FailOnSaveChangesCall { get; set; }
+
+        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            SaveChangesCallCount++;
+            if (SaveChangesCallCount == FailOnSaveChangesCall)
+                throw new InvalidOperationException("测试用索引队列写入失败");
+            return base.SaveChangesAsync(cancellationToken);
+        }
+
         protected override void OnModelCreating(ModelBuilder mb)
         {
             base.OnModelCreating(mb);
@@ -68,8 +80,8 @@ public class OemBrandDictServiceApplyChangeTests
         return db;
     }
 
-    private static OemBrandDictService CreateSut(ProductDbContext db)
-        => new(db, NullLogger<OemBrandDictService>.Instance);
+    private static OemBrandDictService CreateSut(ProductDbContext db, EnrichmentCache? enrichmentCache = null)
+        => new(db, NullLogger<OemBrandDictService>.Instance, enrichmentCache);
 
     private static Product CreateProduct(long id, string mr1, string oemBrand, string oemNo3 = "OEM001")
     {
@@ -303,6 +315,28 @@ public class OemBrandDictServiceApplyChangeTests
         // 断言: search_index_pending 写入 1 条 (BrandSortOrder 变 null 触发重建)
         var pending = db.SearchIndexPending.ToList();
         pending.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task DeleteOemBrandAsync_InvalidatesPublicCachesEvenWhenIndexQueueWriteFails()
+    {
+        await using var db = (TestProductDbContext)CreateInMemoryDb();
+        db.XrefOemBrands.Add(new XrefOemBrand { Id = 1, Brand = "BOSCH", SortOrder = 10 });
+        db.Products.Add(CreateProduct(100, "MR100", "BOSCH"));
+        await db.SaveChangesAsync();
+
+        var enrichmentCache = new EnrichmentCache();
+        var sut = CreateSut(db, enrichmentCache);
+        var visibilityGeneration = OemCatalogCacheKeys.VisibilityGeneration;
+        var enrichmentGeneration = enrichmentCache.Generation;
+        db.FailOnSaveChangesCall = db.SaveChangesCallCount + 2; // 软删除成功，写入索引队列失败
+
+        var act = () => sut.DeleteOemBrandAsync(1);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("测试用索引队列写入失败");
+        OemCatalogCacheKeys.VisibilityGeneration.Should().BeGreaterThan(visibilityGeneration);
+        enrichmentCache.Generation.Should().BeGreaterThan(enrichmentGeneration);
     }
 
     [Fact]

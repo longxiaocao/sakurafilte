@@ -39,7 +39,8 @@ public static class ProductEndpoints
             if (p is null) return Results.NotFound();
 
             var xrefs = await db.CrossReferences.AsNoTracking()
-                .Where(x => x.ProductId == p.Id)
+                .Where(x => x.ProductId == p.Id &&
+                            !db.XrefOemBrands.Any(b => b.Brand == x.OemBrand && b.DeletedAt != null))
                 .Select(x => new CrossReferenceDto(x.OemBrand, x.OemNo3, x.ProductName1))
                 .ToListAsync(ct);
 

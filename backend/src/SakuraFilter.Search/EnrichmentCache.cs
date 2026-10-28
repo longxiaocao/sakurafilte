@@ -23,6 +23,12 @@ public sealed class EnrichmentCache
 
     private readonly TimeSpan _ttl;
     private readonly MemoryCache _cache;
+    private int _generation;
+
+    /// <summary>品牌/机型可见性变化代数，用于让依赖旧目录状态的缓存键立即失效。</summary>
+    public int Generation => Volatile.Read(ref _generation);
+
+    public void BumpGeneration() => Interlocked.Increment(ref _generation);
 
     public EnrichmentCache(TimeSpan? ttl = null)
     {

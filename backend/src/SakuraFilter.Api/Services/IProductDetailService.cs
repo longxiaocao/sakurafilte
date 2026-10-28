@@ -90,7 +90,7 @@ public class ProductDetailService : IProductDetailService
         //   单 DbContext 无法真正并发 (EF Core DbContext 非线程安全, 共享锁保护),
         //   最稳妥方案是缓存整个 DTO — 重复点击/列表预取都秒进, ETL 间变更容忍 30 秒延迟。
         //   仅公开入口缓存, 管理端点仍实时 (管理员写后立即看到新数据)。
-        var cacheKey = $"product-detail:oem:{oem}";
+        var cacheKey = $"product-detail:oem:v{OemCatalogCacheKeys.VisibilityGeneration}:{oem}";
         if (_cache.TryGetValue<ProductDetailDto?>(cacheKey, out var cached))
         {
             _logger.LogDebug("GetByOemAsync: 缓存命中 oem={Oem}", oem);
@@ -109,7 +109,8 @@ public class ProductDetailService : IProductDetailService
 
         // 第 1 段: 优先匹配已上架 OEM3 (cross_references.oem_no_3)
         var xrefMatch = await _db.CrossReferences.AsNoTracking()
-            .Where(x => x.OemNo3 == oem && x.IsPublished && !x.IsDiscontinued)
+            .Where(x => x.OemNo3 == oem && x.IsPublished && !x.IsDiscontinued &&
+                        !_db.XrefOemBrands.Any(b => b.Brand == x.OemBrand && b.DeletedAt != null))
             .Select(x => (long?)x.ProductId)
             .FirstOrDefaultAsync(ct);
         if (xrefMatch.HasValue)
@@ -147,6 +148,7 @@ public class ProductDetailService : IProductDetailService
                         FROM cross_references x
                         JOIN products p ON p.id = x.product_id
                         WHERE x.is_published = true AND x.is_discontinued = false
+                          AND NOT EXISTS (SELECT 1 FROM xref_oem_brand xb WHERE xb.brand = x.oem_brand AND xb.deleted_at IS NOT NULL)
                           AND p.is_published = true AND p.is_discontinued = false
                           AND upper(regexp_replace(x.oem_no_3, '[^A-Za-z0-9]', '', 'g')) = {normalizedOem}
                         UNION
@@ -182,6 +184,21 @@ public class ProductDetailService : IProductDetailService
         _ = priority;  // 优先级仅用于匹配顺序, 已按顺序分段查询; 保留变量便于扩展
         // 复用 AdminProductService.GetByIdAsync: 投影逻辑统一, 避免重复字段映射
         var detail = await _adminService.GetByIdAsync(matchedId.Value, ct, DefaultMachineApplicationsPageSize);
+        var detailBrands = detail.CrossReferences.Select(x => x.OemBrand).Where(x => x != null).Distinct().ToArray();
+        if (detailBrands.Length > 0)
+        {
+            var disabledBrands = await _db.XrefOemBrands.AsNoTracking()
+                .Where(b => b.DeletedAt != null && detailBrands.Contains(b.Brand))
+                .Select(b => b.Brand)
+                .ToListAsync(ct);
+            if (disabledBrands.Count > 0)
+                detail = detail with
+                {
+                    CrossReferences = detail.CrossReferences
+                        .Where(x => x.OemBrand == null || !disabledBrands.Contains(x.OemBrand))
+                        .ToList()
+                };
+        }
         // 缓存命中点: 30 秒, 产品数据 ETL 间变更可容忍 (管理员写入路径不读此缓存)
         _cache.SetWithSize(cacheKey, detail, TimeSpan.FromSeconds(30));
         return detail;

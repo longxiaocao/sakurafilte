@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SakuraFilter.Core.Entities;
 using SakuraFilter.Infrastructure.Data;
+using SakuraFilter.Search;
 using System.Text.Json;
 
 namespace SakuraFilter.Api.Services;
@@ -21,8 +22,11 @@ namespace SakuraFilter.Api.Services;
 /// </summary>
 public class OemBrandDictService : BaseDictService<XrefOemBrand>
 {
-    public OemBrandDictService(ProductDbContext db, ILogger<OemBrandDictService> logger)
-        : base(db, logger, tableName: "xref_oem_brand", maxLength: 100) { }
+    private readonly EnrichmentCache? _enrichmentCache;
+
+    public OemBrandDictService(ProductDbContext db, ILogger<OemBrandDictService> logger, EnrichmentCache? enrichmentCache = null)
+        : base(db, logger, tableName: "xref_oem_brand", maxLength: 100)
+        => _enrichmentCache = enrichmentCache;
 
     // ========== EF Property 反射名 (基类 Where 表达式用) ==========
     protected override string ValueProperty => "Brand";
@@ -89,6 +93,7 @@ public class OemBrandDictService : BaseDictService<XrefOemBrand>
         long id, string? brand, int? sortOrder, CancellationToken ct = default)
     {
         var b = await UpdateAsync(id, brand, sortOrder, ct);
+        InvalidateVisibilityCaches();
         var cnt = await GetXrefCountAsync(b.Brand, ct);
         // V24-F51 (spec Task 5.1.21): sort_order 变更影响搜索结果排序, 触发索引重建
         //   WHY: MeiliSearchProvider.BuildMr1DocumentAsync L470 实时查 XrefOemBrands.SortOrder,
@@ -109,26 +114,31 @@ public class OemBrandDictService : BaseDictService<XrefOemBrand>
         var brandValue = entity?.Brand;
 
         await DeleteAsync(id, ct);
+        // 状态已持久化，必须先使公开缓存失效；后续索引队列失败不能让停用状态继续被缓存隐藏。
+        InvalidateVisibilityCaches();
 
         if (!string.IsNullOrEmpty(brandValue))
         {
             await ApplyChangeAsync(brandValue, isDeleted: true, ct);
         }
-        // 阶段 4: 品牌停用后公开 typeahead 缓存需立即失效
-        OemCatalogCacheKeys.BumpVisibility();
     }
 
     public async Task<OemBrandItem> RestoreOemBrandAsync(
         long id, CancellationToken ct = default)
     {
         var b = await RestoreAsync(id, ct);
+        InvalidateVisibilityCaches();
         var cnt = await GetXrefCountAsync(b.Brand, ct);
         // V24-F51: 恢复后 BrandSortOrder 从 null 恢复为实际值, 受影响产品需重建索引
         await ApplyChangeAsync(b.Brand, isDeleted: false, ct);
-        // 阶段 4: 品牌恢复后公开 typeahead 缓存需立即失效
-        OemCatalogCacheKeys.BumpVisibility();
         return new OemBrandItem(b.Id, b.Brand, b.SortOrder,
             b.CreatedAt, b.UpdatedAt, b.DeletedAt, cnt);
+    }
+
+    private void InvalidateVisibilityCaches()
+    {
+        OemCatalogCacheKeys.BumpVisibility();
+        _enrichmentCache?.BumpGeneration();
     }
 
     public Task ReorderOemBrandsAsync(

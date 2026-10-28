@@ -123,7 +123,7 @@ public class MeiliSearchProvider : ISearchProvider
         var sw = System.Diagnostics.Stopwatch.StartNew();
 
         // 2026-08 优化: 响应缓存 — 热点查询直接命中, 跳过 Meili+Sanitize (目录数据低频变化, TTL 30s)
-        var cacheKey = BuildSearchCacheKey(req);
+        var cacheKey = $"visibility:{_enrichCache?.Generation ?? 0}:{BuildSearchCacheKey(req)}";
         if (_searchCache != null && _searchCache.TryGet<SearchResult>(cacheKey, out var cachedResult) && cachedResult != null)
         {
             return cachedResult;
@@ -269,7 +269,7 @@ public class MeiliSearchProvider : ISearchProvider
         var sw = System.Diagnostics.Stopwatch.StartNew();
 
         // 2026-08 优化: 响应缓存 — 前台主路径热点查询直接命中, 跳过 Meili+富化+Sanitize (TTL 30s)
-        var cacheKey = BuildAggregateCacheKey(req);
+        var cacheKey = $"visibility:{_enrichCache?.Generation ?? 0}:{BuildAggregateCacheKey(req)}";
         if (_searchCache != null && _searchCache.TryGet<AggregateSearchResponse>(cacheKey, out var cachedResponse) && cachedResponse != null)
         {
             return cachedResponse;
@@ -522,7 +522,7 @@ public class MeiliSearchProvider : ISearchProvider
         {
             foreach (var productId in list)
             {
-                if (_enrichCache.TryGet(productId.ToString(), out var cached) && cached != null)
+                if (_enrichCache.TryGet(EnrichmentCacheKey(productId), out var cached) && cached != null)
                     result[productId] = (cached.OemList, cached.MachineList);
                 else
                     missList.Add(productId);
@@ -542,6 +542,7 @@ public class MeiliSearchProvider : ISearchProvider
                            (SELECT xb.sort_order FROM xref_oem_brand xb WHERE xb.brand = x.oem_brand AND xb.deleted_at IS NULL LIMIT 1) AS brand_sort_order
                     FROM cross_references x
                     WHERE x.product_id = p.id AND x.is_discontinued = false
+                      AND NOT EXISTS (SELECT 1 FROM xref_oem_brand xb WHERE xb.brand = x.oem_brand AND xb.deleted_at IS NOT NULL)
                     ORDER BY (SELECT xb.sort_order FROM xref_oem_brand xb WHERE xb.brand = x.oem_brand AND xb.deleted_at IS NULL LIMIT 1) NULLS LAST, x.sort_order ASC, x.oem_brand, x.oem_no_3
                     LIMIT 50) t), '[]'::json) AS oem_list_json,
                 COALESCE((SELECT json_agg(row_to_json(t)) FROM (
@@ -574,7 +575,7 @@ public class MeiliSearchProvider : ISearchProvider
                 var oemList = ParseEnrichedOemList(oemListJson);
                 var machineList = ParseEnrichedMachineList(machineListJson);
                 result[productId] = (oemList, machineList);
-                _enrichCache?.Set(productId.ToString(), oemList, machineList);
+                _enrichCache?.Set(EnrichmentCacheKey(productId), oemList, machineList);
             }
         }
         finally
@@ -584,6 +585,9 @@ public class MeiliSearchProvider : ISearchProvider
         }
         return result;
     }
+
+    private string EnrichmentCacheKey(long productId)
+        => $"visibility:{_enrichCache?.Generation ?? 0}:product:{productId}";
 
     /// <summary>① P0 缩索引: 解析 PG 回填的 oem_list_json (对齐 AggregateOemItem 形状)</summary>
     private static List<AggregateOemItem> ParseEnrichedOemList(string json)
@@ -867,12 +871,12 @@ public class MeiliSearchProvider : ISearchProvider
     /// <summary>
     /// V2 (Task 0.4.2a/0.4.18): 构建 Mr1IndexDoc 文档
     /// - 查询 cross_references + xref_oem_brand + machine_applications
-    /// - 软删除 brand 的 OEM 3 仍保留可搜索 (S4-11: D21 决策),但 brand_sort_order 为 null
+    /// - 停用 brand 的关联 OEM 不进入公开搜索字段; 原始产品数据仍保留在数据库供后台管理
     /// - 预计算扁平化冗余字段 (OemListPublishedBrands/OemBrandsStr 等)
     /// </summary>
     public async Task<Mr1IndexDoc> BuildMr1DocumentAsync(Product p, CancellationToken ct = default)
     {
-        // S4-11: 查询不过滤 b.DeletedAt IS NULL,保留软删除 brand 的 OEM 3
+        // 停用品牌关联仍读取状态，但不能进入公开检索字段。
         var oemListRaw = await _db.CrossReferences
             .AsNoTracking()
             .Where(x => x.ProductId == p.Id && !x.IsDiscontinued)
@@ -928,7 +932,8 @@ public class MeiliSearchProvider : ISearchProvider
 
         // ===== 扁平化冗余字段计算 =====
         // S3-7: 仅含上架 OEM 3 的 brand/oem_no_3 去重列表
-        var publishedOemList = oemListRaw.Where(x => x.IsPublished).ToList();
+        var visibleOemList = oemListRaw.Where(x => x.BrandDeletedAt == null).ToList();
+        var publishedOemList = visibleOemList.Where(x => x.IsPublished).ToList();
         var publishedBrands = publishedOemList
             .Select(x => x.OemBrand)
             .Where(b => !string.IsNullOrEmpty(b))
@@ -943,13 +948,13 @@ public class MeiliSearchProvider : ISearchProvider
             .ToList();
 
         // S4-13: 分隔符改空格 (对齐 separatorTokens 配置)
-        var oemBrandsStr = string.Join(" ", oemListRaw.Select(x => x.OemBrand).Where(b => !string.IsNullOrEmpty(b)).Distinct());
-        var oemNo3sStr = string.Join(" ", oemListRaw.Select(x => x.OemNo3).Where(n => !string.IsNullOrEmpty(n)).Distinct());
+        var oemBrandsStr = string.Join(" ", visibleOemList.Select(x => x.OemBrand).Where(b => !string.IsNullOrEmpty(b)).Distinct());
+        var oemNo3sStr = string.Join(" ", visibleOemList.Select(x => x.OemNo3).Where(n => !string.IsNullOrEmpty(n)).Distinct());
 
         // S3-8/S4-25: brand_sort_order_min 只取未软删除 brand 的 sort_order MIN,无品牌时为 null (排末尾)
         // 修复: 原 DefaultIfEmpty() 对 IEnumerable<int> 返回 0,导致无品牌产品排在最前 (违背品牌优先设计)
-        int? brandSortOrderMin = oemListRaw
-            .Where(x => x.BrandDeletedAt == null && x.BrandSortOrder.HasValue)
+        int? brandSortOrderMin = visibleOemList
+            .Where(x => x.BrandSortOrder.HasValue)
             .Select(x => (int?)x.BrandSortOrder!.Value)
             .Min();
 

@@ -277,6 +277,38 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
     }
 
     [Fact]
+    public async Task AggregateSearchAsync_HidesSoftDeletedBrandFromFiltersAndOemList()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        db.XrefOemBrands.Add(new XrefOemBrand { Brand = "Bosch", DeletedAt = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+        var provider = new PostgresSearchProvider(db, NullLogger<PostgresSearchProvider>.Instance);
+
+        var unfiltered = await provider.AggregateSearchAsync(new AggregateSearchRequest(
+            Q: null, Page: 1, PageSize: 100, Tolerance: 5m, IncludeDiscontinued: false,
+            MachineCategory: null, Type: null, D1: null, D2: null, D3: null,
+            H1: null, H2: null, H3: null, D7Thread: null, D8Thread: null));
+        var product = Assert.Single(unfiltered.Hits.Where(hit => hit.Mr1 == "MR10001"));
+        Assert.DoesNotContain(product.OemList, item => item.OemBrand == "Bosch");
+
+        var byDisabledBrand = await provider.AggregateSearchAsync(new AggregateSearchRequest(
+            Q: null, Page: 1, PageSize: 100, Tolerance: 5m, IncludeDiscontinued: false,
+            MachineCategory: null, Type: null, D1: null, D2: null, D3: null,
+            H1: null, H2: null, H3: null, D7Thread: null, D8Thread: null,
+            OemBrand: "Bosch"));
+        Assert.Empty(byDisabledBrand.Hits);
+
+        var byDisabledBrandKeyword = await provider.SearchAsync(new SearchRequest(
+            Q: "Bosch", Type: null, D1: null, D2: null, D3: null,
+            H1: null, H2: null, H3: null, D7Thread: null, D8Thread: null,
+            Tolerance: 5m, IncludeDiscontinued: false, Page: 1, PageSize: 100));
+        Assert.Empty(byDisabledBrandKeyword.Items);
+    }
+
+    [Fact]
     public async Task AggregateSearchAsync_MachineCategoryFilter_FiltersByCategory()
     {
         // 覆盖: 机型分类过滤 (聚合搜索独有, base filter 追加 EXISTS machine_category)

@@ -235,7 +235,9 @@ public class PostgresSearchProvider : ISearchProvider
     UNION
     SELECT DISTINCT x.product_id
     FROM cross_references x
-    WHERE x.is_published = true AND x.is_discontinued = false AND (
+    WHERE x.is_published = true AND x.is_discontinued = false
+      AND NOT EXISTS (SELECT 1 FROM xref_oem_brand xb WHERE xb.brand = x.oem_brand AND xb.deleted_at IS NOT NULL)
+      AND (
         x.oem_brand ILIKE '%' || {paramName} || '%' ESCAPE '\' OR
         x.oem_no_3 ILIKE '%' || {paramName} || '%' ESCAPE '\' OR
         x.oem_2 ILIKE '%' || {paramName} || '%' ESCAPE '\'
@@ -582,7 +584,9 @@ SELECT COUNT(*) FROM sort_cte";
             var conds = new List<string> { "x.product_id = p.id" };
             if (!string.IsNullOrWhiteSpace(req.OemBrand))
             {
-                conds.Add(@"x.oem_brand IS NOT NULL AND x.oem_brand ILIKE '%' || @fOemBrand || '%' ESCAPE '\'");
+                conds.Add(@"x.oem_brand IS NOT NULL
+                    AND x.oem_brand ILIKE '%' || @fOemBrand || '%' ESCAPE '\'
+                    AND NOT EXISTS (SELECT 1 FROM xref_oem_brand xb WHERE xb.brand = x.oem_brand AND xb.deleted_at IS NOT NULL)");
                 baseParams.Add(new NpgsqlParameter("@fOemBrand", NpgsqlDbType.Text)
                 { Value = req.OemBrand.Trim().EscapeLikePattern() });
             }
@@ -653,6 +657,7 @@ SELECT COUNT(*) FROM sort_cte";
              FROM cross_references x
              WHERE x.product_id = p.id
                AND x.is_discontinued = false
+               AND NOT EXISTS (SELECT 1 FROM xref_oem_brand xb WHERE xb.brand = x.oem_brand AND xb.deleted_at IS NOT NULL)
              ORDER BY (SELECT xb.sort_order FROM xref_oem_brand xb
                        WHERE xb.brand = x.oem_brand AND xb.deleted_at IS NULL LIMIT 1) NULLS LAST,
                       x.sort_order ASC
