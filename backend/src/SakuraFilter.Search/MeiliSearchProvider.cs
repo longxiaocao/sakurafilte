@@ -147,6 +147,7 @@ public class MeiliSearchProvider : ISearchProvider
 
     public async Task<SearchResult> SearchAsync(SearchRequest req, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var sw = System.Diagnostics.Stopwatch.StartNew();
 
         // 2026-08 优化: 响应缓存 — 热点查询直接命中, 跳过 Meili+Sanitize (目录数据低频变化, TTL 30s)
@@ -293,6 +294,7 @@ public class MeiliSearchProvider : ISearchProvider
     /// </summary>
     public async Task<AggregateSearchResponse> AggregateSearchAsync(AggregateSearchRequest req, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var sw = System.Diagnostics.Stopwatch.StartNew();
 
         // 2026-08 优化: 响应缓存 — 前台主路径热点查询直接命中, 跳过 Meili+富化+Sanitize (TTL 30s)
@@ -756,7 +758,7 @@ public class MeiliSearchProvider : ISearchProvider
             }
             return result;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "白名单补位查询失败, 降级为空 (主搜索不受影响)");
             return new List<AggregateSearchHit>();
@@ -826,7 +828,7 @@ public class MeiliSearchProvider : ISearchProvider
             }
             return result;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "OEM 精确子串补位查询失败, 降级为空 (主搜索不受影响)");
             return new List<AggregateSearchHit>();

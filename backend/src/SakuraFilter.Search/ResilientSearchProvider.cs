@@ -159,6 +159,11 @@ public class ResilientSearchProvider : ISearchProvider
             _metrics?.Record(MeiliSearchOutcome.PrimarySuccess, sw.Elapsed.TotalMilliseconds);
             return result;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 调用方取消必须直接传播，不能误记为 Meili 故障或启动 PG 降级查询。
+            throw;
+        }
         catch (Exception ex) when (ex is BrokenCircuitException or TimeoutException or OperationCanceledException)
         {
             _logger.LogWarning(ex, "Meili 搜索失败,降级到 PG 兜底");

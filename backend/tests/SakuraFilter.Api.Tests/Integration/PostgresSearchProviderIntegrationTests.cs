@@ -347,6 +347,36 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
     }
 
     [Fact]
+    public async Task MeiliAggregateBoostQueries_PropagateClientCancellation()
+    {
+        if (!IsEnabled) return;
+
+        await using var whitelistDb = CreateDbContext();
+        var whitelistProvider = new MeiliSearchProvider(
+            Options.Create(new MeiliSearchOptions { Endpoint = "http://127.0.0.1:7700" }),
+            NullLogger<MeiliSearchProvider>.Instance,
+            whitelistDb);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        var whitelistTask = (Task<List<AggregateSearchHit>>)typeof(MeiliSearchProvider)
+            .GetMethod("LoadWhitelistBoostHitsAsync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(whitelistProvider, new object[] { "bosch", cancellation.Token })!;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await whitelistTask);
+
+        await using var exactOemDb = CreateDbContext();
+        var exactOemProvider = new MeiliSearchProvider(
+            Options.Create(new MeiliSearchOptions { Endpoint = "http://127.0.0.1:7700" }),
+            NullLogger<MeiliSearchProvider>.Instance,
+            exactOemDb);
+        var exactOemTask = (Task<List<AggregateSearchHit>>)typeof(MeiliSearchProvider)
+            .GetMethod("LoadOemExactBoostHitsAsync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(exactOemProvider, new object[] { "bosch123", cancellation.Token })!;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await exactOemTask);
+    }
+
+    [Fact]
     public async Task AggregateSearchAsync_HidesSoftDeletedBrandFromFiltersAndOemList()
     {
         if (!IsEnabled) return;

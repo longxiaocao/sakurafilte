@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SakuraFilter.Core.DTOs;
@@ -169,6 +170,91 @@ public class ResilientSearchProviderTests
         // 覆盖: Name 属性标识 resilient(meili→pg) (用于日志和 metrics)
         var provider = CreateResilient();
         provider.Name.Should().Be("resilient(meili→pg)");
+    }
+
+    [Fact]
+    public async Task SearchAsync_ClientCancellation_DoesNotLogFallback()
+    {
+        var logger = new RecordingLogger<ResilientSearchProvider>();
+        var provider = new ResilientSearchProvider(
+            CreateMeiliProvider(), CreatePgProvider(), logger);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        var act = () => provider.SearchAsync(
+            new SearchRequest("cancel me", null, null, null, null, null, null, null, null, null),
+            cancellation.Token);
+
+        await FluentActions.Awaiting(act).Should().ThrowAsync<OperationCanceledException>();
+        logger.Entries.Should().NotContain(entry =>
+            entry.Level == LogLevel.Warning && entry.Message.Contains("降级到 PG 兜底"));
+    }
+
+    [Fact]
+    public async Task MeiliSearchAsync_CachedResult_StillHonorsClientCancellation()
+    {
+        var request = new SearchRequest("cached", null, null, null, null, null, null, null, null, null);
+        var cache = new SearchResponseCache();
+        var cacheKey = GetCacheKey("BuildSearchCacheKey", request);
+        cache.Set($"visibility:0:{cacheKey}", new SearchResult(0, 1, 20, 0, 0, Array.Empty<SearchResultItem>()));
+        var provider = CreateMeiliProviderWithCache(cache);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        var act = () => provider.SearchAsync(request, cancellation.Token);
+
+        await FluentActions.Awaiting(act).Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task MeiliAggregateSearchAsync_CachedResult_StillHonorsClientCancellation()
+    {
+        var request = new AggregateSearchRequest("cached");
+        var cache = new SearchResponseCache();
+        var cacheKey = GetCacheKey("BuildAggregateCacheKey", request);
+        cache.Set($"visibility:0:{cacheKey}", new AggregateSearchResponse(0, 1, 20, 0, 0, "meilisearch", new()));
+        var provider = CreateMeiliProviderWithCache(cache);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        var act = () => provider.AggregateSearchAsync(request, cancellation.Token);
+
+        await FluentActions.Awaiting(act).Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    private static MeiliSearchProvider CreateMeiliProviderWithCache(SearchResponseCache cache)
+    {
+        var options = Options.Create(new MeiliSearchOptions { Endpoint = "http://invalid-meili-localhost:9999" });
+        return new MeiliSearchProvider(
+            options,
+            NullLogger<MeiliSearchProvider>.Instance,
+            CreateInMemoryDb(),
+            enrichmentCache: null,
+            searchCache: cache);
+    }
+
+    private static string GetCacheKey<TRequest>(string method, TRequest request)
+        => (string)typeof(MeiliSearchProvider)
+            .GetMethod(method, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(null, new object[] { request! })!;
+
+    private sealed class RecordingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Entries.Add((logLevel, formatter(state, exception)));
+        }
     }
 }
 
