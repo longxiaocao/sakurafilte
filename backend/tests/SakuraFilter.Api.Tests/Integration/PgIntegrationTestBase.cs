@@ -31,7 +31,7 @@ namespace SakuraFilter.Api.Tests.Integration;
 ///   - 标记 [Trait("Category", "Integration")], 单元测试基线 dotnet test --filter Category!=Integration 排除
 ///
 /// 启用方式:
-///   - 设置环境变量 PG_TEST_CONNECTION_STRING (默认读 .env 中的 ConnectionStrings__Postgres)
+///   - 显式设置 PG_TEST_CONNECTION_STRING, 且数据库名必须为 sakurafilter_int_tests
 ///   - 未设置且 .env 不存在时, 所有继承此基类的测试 Skip
 ///
 /// 关联 spec: 26.17.2 P1-3, 26.17.2 P1-4
@@ -43,13 +43,11 @@ public abstract class PgIntegrationTestBase : IAsyncLifetime
 
     protected PgIntegrationTestBase()
     {
-        // 优先级: 环境变量 PG_TEST_CONNECTION_STRING > .env 中的 ConnectionStrings__Postgres
         _connectionString = Environment.GetEnvironmentVariable("PG_TEST_CONNECTION_STRING");
-        if (string.IsNullOrEmpty(_connectionString))
-        {
-            _connectionString = LoadConnectionStringFromEnvFile();
-        }
         _isEnabled = !string.IsNullOrEmpty(_connectionString);
+        if (_isEnabled && !TargetsDedicatedIntegrationDatabase(_connectionString!))
+            throw new InvalidOperationException(
+                "PG_TEST_CONNECTION_STRING 必须指向独立数据库 sakurafilter_int_tests；拒绝运行会清空数据的集成测试。");
     }
 
     /// <summary>测试是否启用 (连接串已配置). false 时测试应 Skip</summary>
@@ -58,37 +56,19 @@ public abstract class PgIntegrationTestBase : IAsyncLifetime
     /// <summary>当前测试使用的 PG 连接串</summary>
     protected string ConnectionString => _connectionString ?? throw new InvalidOperationException("PG_TEST_CONNECTION_STRING 未配置");
 
-    /// <summary>从 .env 文件加载连接串 (本地开发兜底)</summary>
-    private static string? LoadConnectionStringFromEnvFile()
+    private static bool TargetsDedicatedIntegrationDatabase(string connectionString)
     {
-        // WHY 简易解析: 避免引入 DotNetEnv 包, 仅读取 .env 中的 PG_TEST_CONNECTION_STRING
-        //   查找路径: 当前工作目录向上查找 .env, 最多 8 层
-        //   优先级: PG_TEST_CONNECTION_STRING (测试专用) > ConnectionStrings__Postgres (后端服务用)
-        //   建议: 本地开发在 .env 中添加 PG_TEST_CONNECTION_STRING 指向 sakurafilter_int_tests 库
-        //         避免污染 spike_test_v3 开发库
-        var dir = AppContext.BaseDirectory;
-        for (var i = 0; i < 8; i++)
+        try
         {
-            var envPath = Path.Combine(dir, ".env");
-            if (File.Exists(envPath))
-            {
-                var lines = File.ReadAllLines(envPath);
-                string? testConn = null, backendConn = null;
-                foreach (var line in lines)
-                {
-                    if (line.StartsWith("PG_TEST_CONNECTION_STRING=", StringComparison.OrdinalIgnoreCase))
-                        testConn = line.Substring("PG_TEST_CONNECTION_STRING=".Length).Trim();
-                    else if (line.StartsWith("ConnectionStrings__Postgres=", StringComparison.OrdinalIgnoreCase))
-                        backendConn = line.Substring("ConnectionStrings__Postgres=".Length).Trim();
-                }
-                // 测试专用连接串优先; 没有则 fallback 到后端连接串 (但会污染开发库, 仅本地调试用)
-                return testConn ?? backendConn;
-            }
-            var parent = Directory.GetParent(dir);
-            if (parent == null) break;
-            dir = parent.FullName;
+            return string.Equals(
+                new NpgsqlConnectionStringBuilder(connectionString).Database,
+                "sakurafilter_int_tests",
+                StringComparison.OrdinalIgnoreCase);
         }
-        return null;
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     /// <summary>创建连接到测试库的 ProductDbContext</summary>
@@ -132,6 +112,8 @@ public abstract class PgIntegrationTestBase : IAsyncLifetime
     protected async Task ResetDatabaseAsync()
     {
         if (!_isEnabled) return;
+        if (!TargetsDedicatedIntegrationDatabase(ConnectionString))
+            throw new InvalidOperationException("拒绝重置非独立集成测试数据库。");
         await using var conn = new NpgsqlConnection(ConnectionString);
         await conn.OpenAsync();
         await using var cmd = conn.CreateCommand();

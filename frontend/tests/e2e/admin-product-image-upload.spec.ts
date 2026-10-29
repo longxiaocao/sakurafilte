@@ -141,7 +141,9 @@ test.describe('v27-5 管理员产品图片上传 E2E (V24-F83 前端路径补全
     await injectAdminToken(page)
     await mockProductGet(page)
     // mock 主图上传接口 (POST primary)
-    await page.route('**/api/admin/products/MR1-TEST/images/primary**', async (route) => {
+    // 图片接口以 OEM NO 1 作为锚点；编辑接口返回的 oemNoDisplay 为 P-TEST-001，
+    // 不能再用旧的 MR1-TEST 路径，否则文件选择后请求不会命中 mock。
+    await page.route('**/api/admin/products/P-TEST-001/images/primary**', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -167,7 +169,7 @@ test.describe('v27-5 管理员产品图片上传 E2E (V24-F83 前端路径补全
     await injectAdminToken(page)
     await mockProductGet(page)
     // mock 主图上传返回 409 ERR_DB_CONFLICT (模拟后端 23505 → 409 映射)
-    await page.route('**/api/admin/products/MR1-TEST/images/primary**', async (route) => {
+    await page.route('**/api/admin/products/P-TEST-001/images/primary**', async (route) => {
       await route.fulfill({
         status: 409,
         contentType: 'application/json',
@@ -190,7 +192,7 @@ test.describe('v27-5 管理员产品图片上传 E2E (V24-F83 前端路径补全
     await injectAdminToken(page)
     await mockProductGet(page)
     // mock 详情图上传返回 409 IMAGE_DETAIL_SLOT_DUPLICATE
-    await page.route('**/api/admin/products/MR1-TEST/images/detail**', async (route) => {
+    await page.route('**/api/admin/products/P-TEST-001/images/detail**', async (route) => {
       await route.fulfill({
         status: 409,
         contentType: 'application/json',

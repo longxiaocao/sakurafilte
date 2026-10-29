@@ -19,6 +19,25 @@ test.beforeAll(async ({ request }) => {
   adminAuth = await loginAsAdmin(request)
 })
 
+const mockProduct = (id: number) => ({
+  id,
+  oemNoDisplay: `P-TEST-${id}`,
+  oem2: `OEM2-${id}`,
+  mr1: '',
+  productName1: 'Test Filter',
+  productName2: '',
+  type: 'OIL',
+  isPublished: true,
+  rowVersion: 1,
+  crossReferences: [],
+  machineApplications: [],
+  images: [],
+  d1Mm: id * 10,
+  h1Mm: 20,
+  media: 'PAPER',
+  mediaModel: '',
+})
+
 const BASELINE_DIR = path.join(__dirname, '__screenshots__', 'baselines')
 const CURRENT_DIR = path.join(__dirname, '__screenshots__', 'current')
 
@@ -27,6 +46,15 @@ test('P4.3 产品对比页 (P3.5) 视觉回归', async ({ page }) => {
   if (!fs.existsSync(CURRENT_DIR)) fs.mkdirSync(CURRENT_DIR, { recursive: true })
 
   await injectAdminAuth(page, adminAuth)
+  await page.route('**/api/admin/products/compare', async (route) => {
+    const body = route.request().postDataJSON() as { ids?: number[] }
+    const ids = body?.ids ?? []
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ count: ids.length, items: ids.map(mockProduct) })
+    })
+  })
 
   // 6 个产品 ID (需后端已导入 ≥ 6 个产品)
   await page.goto(`${BASE}/admin/compare?ids=1,2,3,4,5,6`, { waitUntil: 'domcontentloaded', timeout: 15000 })

@@ -90,6 +90,7 @@ public class ProductDetailService : IProductDetailService
         //   单 DbContext 无法真正并发 (EF Core DbContext 非线程安全, 共享锁保护),
         //   最稳妥方案是缓存整个 DTO — 重复点击/列表预取都秒进, ETL 间变更容忍 30 秒延迟。
         //   仅公开入口缓存, 管理端点仍实时 (管理员写后立即看到新数据)。
+        ct.ThrowIfCancellationRequested();
         var cacheKey = $"product-detail:oem:v{OemCatalogCacheKeys.VisibilityGeneration}:{oem}";
         if (_cache.TryGetValue<ProductDetailDto?>(cacheKey, out var cached))
         {

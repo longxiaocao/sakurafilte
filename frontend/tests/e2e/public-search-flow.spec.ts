@@ -38,21 +38,13 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     // v30-22 修复: i18n 注入 zh-CN 后按钮文案是"搜索", 用 exact 匹配避免匹配"产品搜索"导航按钮
     const searchBtn = page.getByRole('button', { name: '搜索', exact: true })
     await searchBtn.click()
-    // 覆盖: 聚合搜索返回客户可见 OEM3 结果卡片。
-    // data-dependent: 无图结果时降级为检查结果网格容器, 不要求必须有 img。
-    // 额外兜底: 若网格容器也不存在, 允许页面有任意文本内容即通过 (空库场景)
-    const hasImages = await page.locator('img[alt$="产品主图"]').count()
-    if (hasImages > 0) {
-      await page.locator('img[alt$="产品主图"]').first().waitFor({ timeout: 10000 })
-    } else {
-      const hasGrid = await page.locator('.grid.grid-cols-1.gap-3').count()
-      if (hasGrid > 0) {
-        await page.locator('.grid.grid-cols-1.gap-3').first().waitFor({ timeout: 10000 })
-      } else {
-        // 空库或无结果: 页面不白屏即可 (有任意 body 文本)
-        const bodyText = await page.locator('body').innerText()
-        expect(bodyText.length).toBeGreaterThan(5)
-      }
+    // 有数据时确认卡片/图片出现；空库或无命中时确认显式空结果状态。
+    const resultGrid = page.getByTestId('aggregate-result-cards')
+    const noResults = page.getByText('未找到匹配结果', { exact: true })
+    await expect(resultGrid.or(noResults).first()).toBeVisible({ timeout: 10000 })
+    if (await resultGrid.isVisible()) {
+      const firstImage = page.locator('img[alt$="产品主图"]').first()
+      if (await firstImage.count()) await expect(firstImage).toBeVisible()
     }
     await page.screenshot({ path: 'test-results/e2e-search-result.png' })
   })

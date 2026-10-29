@@ -110,6 +110,7 @@ public class PublicMachineBrandsController : ControllerBase
         // 🔧 fix(2026-08-22 走查 P3-3): catalog 15.5MB JSON 无缓存, 每次查 DB 构建耗时 ~3.9s。
         //   静态分类数据 (ETL 重建后更新), MemoryCache TTL 30 分钟, 命中后 <10ms。
         const string cacheKey = OemCatalogCacheKeys.PublicMachineCatalog;
+        ct.ThrowIfCancellationRequested();
         if (_cache.TryGetValue(cacheKey, out MachineCatalogDto? cached))
             return Ok(cached);
 

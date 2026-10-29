@@ -25,9 +25,41 @@ test.beforeAll(async ({ request }) => {
 })
 
 test.describe('P3.5 产品对比 UI', () => {
+  const mockProduct = (id: number) => ({
+    id,
+    oemNoDisplay: `P-TEST-${id}`,
+    oem2: `OEM2-${id}`,
+    mr1: '',
+    productName1: 'Test Filter',
+    productName2: '',
+    type: 'OIL',
+    isPublished: true,
+    rowVersion: 1,
+    crossReferences: [],
+    machineApplications: [],
+    images: [],
+    d1Mm: id * 10,
+    h1Mm: 20,
+    media: 'PAPER',
+    mediaModel: '',
+  })
+
+  async function mockCompare(page: import('@playwright/test').Page) {
+    await page.route('**/api/admin/products/compare', async (route) => {
+      const body = route.request().postDataJSON() as { ids?: number[] }
+      const ids = body?.ids ?? []
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ count: ids.length, items: ids.map(mockProduct) })
+      })
+    })
+  }
+
   test('6 列 grid 布局 + 差异高亮 + 列调序', async ({ page }) => {
     // 设 admin token
     await injectAdminAuth(page, adminAuth)
+    await mockCompare(page)
 
     // 1. 直接打开对比页 (取前 6 个产品 ID 从 search)
     await page.goto(`${BASE}/search`)
@@ -66,6 +98,7 @@ test.describe('P3.5 产品对比 UI', () => {
 
   test('加入/移除产品', async ({ page }) => {
     await injectAdminAuth(page, adminAuth)
+    await mockCompare(page)
 
     await page.goto(`${BASE}/admin/compare?ids=1`)
 
