@@ -120,16 +120,43 @@ public class ProductDetailService : IProductDetailService
         }
         else
         {
-            // 次选已上架的 OEM3；同一输入若与 OEM NO 1 冲突，仍以主 OEM 为准。
-            var xrefMatch = await _db.CrossReferences.AsNoTracking()
-                .Where(x => x.OemNo3 == oem && x.IsPublished && !x.IsDiscontinued &&
-                            !_db.XrefOemBrands.Any(b => b.Brand == x.OemBrand && b.DeletedAt != null))
-                .Select(x => (long?)x.ProductId)
-                .FirstOrDefaultAsync(ct);
-            if (xrefMatch.HasValue)
+            // 先按同一规则归一化主 OEM，再查询 OEM3，避免分隔符差异让别名抢先命中。
+            var normalizedPrimaryOem = OemSearchNormalizer.Normalize(oem);
+            if (normalizedPrimaryOem.Length > 0)
             {
-                matchedId = xrefMatch;
-                priority = 2;
+                var primaryCandidates = await _db.Database.SqlQuery<long>($"""
+                    SELECT p.id AS "Value"
+                    FROM products p
+                    WHERE p.is_published = true AND p.is_discontinued = false
+                      AND upper(regexp_replace(p.oem_no_display, '[^A-Za-z0-9]', '', 'g')) = {normalizedPrimaryOem}
+                    LIMIT 2
+                    """).ToListAsync(ct);
+
+                if (primaryCandidates.Count == 1)
+                {
+                    matchedId = primaryCandidates[0];
+                    priority = 1;
+                }
+                else if (primaryCandidates.Count > 1)
+                {
+                    _logger.LogWarning("GetByOemAsync: 规范化 OEM NO 1 匹配存在歧义 oem={Oem}", oem);
+                    return null;
+                }
+            }
+
+            if (matchedId == null)
+            {
+                // 次选已上架的 OEM3；主 OEM 精确及规范化命中都优先于交叉引用。
+                var xrefMatch = await _db.CrossReferences.AsNoTracking()
+                    .Where(x => x.OemNo3 == oem && x.IsPublished && !x.IsDiscontinued &&
+                                !_db.XrefOemBrands.Any(b => b.Brand == x.OemBrand && b.DeletedAt != null))
+                    .Select(x => (long?)x.ProductId)
+                    .FirstOrDefaultAsync(ct);
+                if (xrefMatch.HasValue)
+                {
+                    matchedId = xrefMatch;
+                    priority = 2;
+                }
             }
         }
 
@@ -156,7 +183,28 @@ public class ProductDetailService : IProductDetailService
             var normalizedOem = OemSearchNormalizer.Normalize(oem);
             if (normalizedOem.Length > 0)
             {
-                var candidates = await _db.Database.SqlQuery<long>($"""
+                var primaryCandidates = await _db.Database.SqlQuery<long>($"""
+                    SELECT p.id AS "Value"
+                    FROM products p
+                    WHERE p.is_published = true AND p.is_discontinued = false
+                      AND upper(regexp_replace(p.oem_no_display, '[^A-Za-z0-9]', '', 'g')) = {normalizedOem}
+                    LIMIT 2
+                    """).ToListAsync(ct);
+
+                if (primaryCandidates.Count == 1)
+                {
+                    matchedId = primaryCandidates[0];
+                }
+                else if (primaryCandidates.Count > 1)
+                {
+                    _logger.LogWarning("GetByOemAsync: 规范化 OEM NO 1 匹配存在歧义 oem={Oem}", oem);
+                    return null;
+                }
+            }
+
+            if (matchedId == null && normalizedOem.Length > 0)
+            {
+                var aliasCandidates = await _db.Database.SqlQuery<long>($"""
                     SELECT DISTINCT candidate.product_id AS "Value"
                     FROM (
                         SELECT x.product_id
@@ -171,19 +219,18 @@ public class ProductDetailService : IProductDetailService
                         FROM products p
                         WHERE p.is_published = true AND p.is_discontinued = false
                           AND (
-                            upper(regexp_replace(p.oem_no_display, '[^A-Za-z0-9]', '', 'g')) = {normalizedOem}
-                            OR upper(regexp_replace(p.oem_2, '[^A-Za-z0-9]', '', 'g')) = {normalizedOem}
+                            upper(regexp_replace(p.oem_2, '[^A-Za-z0-9]', '', 'g')) = {normalizedOem}
                             OR upper(regexp_replace(p.mr_1, '[^A-Za-z0-9]', '', 'g')) = {normalizedOem}
                           )
                     ) candidate
                     LIMIT 2
                     """).ToListAsync(ct);
 
-                if (candidates.Count == 1)
+                if (aliasCandidates.Count == 1)
                 {
-                    matchedId = candidates[0];
+                    matchedId = aliasCandidates[0];
                 }
-                else if (candidates.Count > 1)
+                else if (aliasCandidates.Count > 1)
                 {
                     _logger.LogWarning("GetByOemAsync: 规范化 OEM 匹配存在歧义 oem={Oem}", oem);
                     return null;
