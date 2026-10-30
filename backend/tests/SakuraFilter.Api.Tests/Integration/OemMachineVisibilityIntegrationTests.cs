@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -194,6 +195,46 @@ VALUES (1, @brand, @model, NULL, @category, 1, 1, now(), now(), @enabled,
     }
 
     [Fact]
+    public async Task MachineTree_DoesNotFallbackToLegacyDictionaryWhenCatalogIsEmpty_Integration()
+    {
+        if (!IsEnabled) { _output.WriteLine("Skip: PG_TEST_CONNECTION_STRING 未配置"); return; }
+        await EnsureSchemaAsync();
+
+        await using var db = CreateDbContext();
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await db.Database.ExecuteSqlRawAsync("DELETE FROM catalog.oem_machine_dictionary");
+        db.DictMachines.Add(new DictMachine
+        {
+            MachineBrand = TestPrefix + "-LEGACY",
+            MachineModel = "OLD-MODEL",
+            MachineName = "Old test model",
+            MachineCategory = "Construction"
+        });
+        await db.SaveChangesAsync();
+
+        var service = CreateMachineService(db, CreateCache());
+        var publicTree = await service.GetTreeAsync(default, includeDisabled: false);
+
+        publicTree.Should().BeEmpty("已存在的正式 OEM 字典是公开目录的权威来源，即使为空也不能泄漏旧字典数据");
+        (await service.ListMachinesAsync(TestPrefix + "-LEGACY", false, 100, default, includeDisabled: false))
+            .Should().BeEmpty();
+        (await service.CountMachinesAsync(TestPrefix + "-LEGACY", false, default, includeDisabled: false))
+            .Should().Be(0);
+
+        var controller = new PublicMachineBrandsController(
+            db, NullLogger<PublicMachineBrandsController>.Instance, CreateCache());
+        var aggregated = (await controller.Aggregated(default) as OkObjectResult)?.Value
+            as MachineBrandsAggregatedDto;
+        aggregated.Should().NotBeNull();
+        aggregated!.TotalCount.Should().Be(0);
+        var catalogResult = (await controller.Catalog(default) as OkObjectResult)?.Value
+            as MachineCatalogDto;
+        catalogResult.Should().NotBeNull();
+        catalogResult!.Categories.SelectMany(category => category.Brands).Should().BeEmpty();
+        await transaction.RollbackAsync();
+    }
+
+    [Fact]
     public async Task PublicCatalogAndAggregated_HideDisabledOnlyBrands_Integration()
     {
         if (!IsEnabled) { _output.WriteLine("Skip: PG_TEST_CONNECTION_STRING 未配置"); return; }
@@ -240,6 +281,13 @@ VALUES (1, @brand, @model, NULL, @category, 1, 1, now(), now(), @enabled,
         await CleanupAsync();
 
         const string brand = TestPrefix + "-CACHE";
+        await using (var renameConnection = new NpgsqlConnection(ConnectionString))
+        {
+            await renameConnection.OpenAsync();
+            await using var rename = renameConnection.CreateCommand();
+            rename.CommandText = "ALTER TABLE catalog.oem_machine_dictionary RENAME TO oem_machine_dictionary_legacy_test";
+            await rename.ExecuteNonQueryAsync();
+        }
         try
         {
             await using var db = CreateDbContext();
@@ -247,7 +295,7 @@ VALUES (1, @brand, @model, NULL, @category, 1, 1, now(), now(), @enabled,
             var controller = new PublicMachineBrandsController(
                 db, NullLogger<PublicMachineBrandsController>.Instance, cache);
 
-            // 先请求一次，让正式字典未迁移时的回退结果进入公开目录缓存。
+            // 临时移除正式表，模拟尚未迁移的旧部署，确认旧字典兼容路径仍可用。
             var before = (await controller.Catalog(default) as OkObjectResult)?.Value as MachineCatalogDto;
             before.Should().NotBeNull();
             before!.Categories.SelectMany(c => c.Brands).Should().NotContain(b => b.Brand == brand);
@@ -266,7 +314,9 @@ VALUES (1, @brand, @model, NULL, @category, 1, 1, now(), now(), @enabled,
             await using var conn = new NpgsqlConnection(ConnectionString);
             await conn.OpenAsync();
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM dict_machine WHERE machine_brand = @brand";
+            cmd.CommandText = @"
+ALTER TABLE catalog.oem_machine_dictionary_legacy_test RENAME TO oem_machine_dictionary;
+DELETE FROM dict_machine WHERE machine_brand = @brand";
             cmd.Parameters.AddWithValue("brand", brand);
             await cmd.ExecuteNonQueryAsync();
         }

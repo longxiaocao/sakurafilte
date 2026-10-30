@@ -2,9 +2,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Npgsql;
 using SakuraFilter.Api.Services;
 using SakuraFilter.Infrastructure.Data;
-using System.Data.Common;
 
 namespace SakuraFilter.Api.Controllers;
 
@@ -199,19 +199,13 @@ public class PublicMachineBrandsController : ControllerBase
             var result = new List<MachineBrandRow>();
             while (await reader.ReadAsync(ct))
                 result.Add(new MachineBrandRow(reader.GetString(0), reader.GetString(1)));
-            if (result.Count > 0)
-                return result;
+            return result;
         }
-        catch (DbException ex)
+        catch (PostgresException ex) when (IsLegacyDictionaryFallback(ex))
         {
-            _logger.LogWarning(ex, "正式 OEM 机型字典不可用，回退旧字典");
+            _logger.LogWarning(ex, "正式 OEM 机型字典尚未迁移，回退旧字典");
             return null;
         }
-
-        // reader 已释放，才能安全复用同一连接区分“全部停用”与“尚未迁移”。
-        if (await HasOemDictionaryRowsAsync(ct))
-            return [];
-        return null;
     }
 
     private async Task<List<MachineCatalogRow>?> LoadOemDictionaryCatalogAsync(CancellationToken ct)
@@ -232,38 +226,17 @@ public class PublicMachineBrandsController : ControllerBase
             var result = new List<MachineCatalogRow>();
             while (await reader.ReadAsync(ct))
                 result.Add(new MachineCatalogRow(reader.GetString(0), reader.GetString(1), reader.GetString(2)));
-            if (result.Count > 0)
-                return result;
+            return result;
         }
-        catch (DbException ex)
+        catch (PostgresException ex) when (IsLegacyDictionaryFallback(ex))
         {
-            _logger.LogWarning(ex, "正式 OEM 机型字典不可用，回退旧字典");
+            _logger.LogWarning(ex, "正式 OEM 机型字典尚未迁移，回退旧字典");
             return null;
         }
-
-        if (await HasOemDictionaryRowsAsync(ct))
-            return [];
-        return null;
     }
 
-    /// <summary>正式机型字典是否有任意记录 (区分"未迁移"与"全部停用")</summary>
-    private async Task<bool> HasOemDictionaryRowsAsync(CancellationToken ct)
-    {
-        try
-        {
-            await using var command = _db.Database.GetDbConnection().CreateCommand();
-            command.CommandText = "SELECT EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary)";
-            if (command.Connection!.State != System.Data.ConnectionState.Open)
-                await command.Connection.OpenAsync(ct);
-            var result = await command.ExecuteScalarAsync(ct);
-            return result is bool exists && exists;
-        }
-        catch (DbException ex)
-        {
-            _logger.LogWarning(ex, "OEM 机型字典状态检查失败");
-            return false;
-        }
-    }
+    private static bool IsLegacyDictionaryFallback(PostgresException ex) =>
+        ex.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.InvalidSchemaName;
 
     private sealed record MachineBrandRow(string MachineBrand, string MachineCategory);
     private sealed record MachineCatalogRow(string MachineCategory, string MachineBrand, string? MachineModel);

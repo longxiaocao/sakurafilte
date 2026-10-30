@@ -108,24 +108,38 @@ public class ProductDetailService : IProductDetailService
         long? matchedId = null;
         int priority = 0;
 
-        // 第 1 段: 优先匹配已上架 OEM3 (cross_references.oem_no_3)
-        var xrefMatch = await _db.CrossReferences.AsNoTracking()
-            .Where(x => x.OemNo3 == oem && x.IsPublished && !x.IsDiscontinued &&
-                        !_db.XrefOemBrands.Any(b => b.Brand == x.OemBrand && b.DeletedAt != null))
-            .Select(x => (long?)x.ProductId)
+        // OEM NO 1 是产品锚点，精确命中必须优先于其他产品的 OEM3 别名。
+        var primaryOemMatch = await _db.Products.AsNoTracking()
+            .Where(p => p.IsPublished && !p.IsDiscontinued && p.OemNoDisplay == oem)
+            .Select(p => (long?)p.Id)
             .FirstOrDefaultAsync(ct);
-        if (xrefMatch.HasValue)
+        if (primaryOemMatch.HasValue)
         {
-            matchedId = xrefMatch;
+            matchedId = primaryOemMatch;
             priority = 1;
         }
         else
         {
-            // 第 2 段: fallback — 产品主表 OEM / OEM2 / 内部 MR1 (BitmapOr 走单列索引)
+            // 次选已上架的 OEM3；同一输入若与 OEM NO 1 冲突，仍以主 OEM 为准。
+            var xrefMatch = await _db.CrossReferences.AsNoTracking()
+                .Where(x => x.OemNo3 == oem && x.IsPublished && !x.IsDiscontinued &&
+                            !_db.XrefOemBrands.Any(b => b.Brand == x.OemBrand && b.DeletedAt != null))
+                .Select(x => (long?)x.ProductId)
+                .FirstOrDefaultAsync(ct);
+            if (xrefMatch.HasValue)
+            {
+                matchedId = xrefMatch;
+                priority = 2;
+            }
+        }
+
+        if (matchedId == null)
+        {
+            // 后续兼容 OEM2 / 历史 MR1，保持其低于 OEM NO 1 和 OEM3 的优先级。
             var pMatch = await _db.Products.AsNoTracking()
                 .Where(p => p.IsPublished && !p.IsDiscontinued &&
-                            (p.OemNoDisplay == oem || p.Oem2 == oem || p.Mr1 == oem))
-                .Select(p => new { Id = (long?)p.Id, Priority = p.OemNoDisplay == oem ? 2 : (p.Oem2 == oem ? 3 : 4) })
+                            (p.Oem2 == oem || p.Mr1 == oem))
+                .Select(p => new { Id = (long?)p.Id, Priority = p.Oem2 == oem ? 3 : 4 })
                 .OrderBy(x => x.Priority)
                 .FirstOrDefaultAsync(ct);
             if (pMatch != null)

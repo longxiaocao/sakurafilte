@@ -50,6 +50,52 @@ public sealed class ProductDetailServiceOemNormalizationIntegrationTests : PgInt
     }
 
     [Fact]
+    public async Task GetByOemAsync_ExactPrimaryOem_TakesPrecedenceOverAnotherProductsCrossReference()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        db.Products.AddRange(
+            new Product
+            {
+                Id = 41704,
+                OemNoDisplay = "SH 56212",
+                Type = "oil",
+                IsPublished = true,
+                IsDiscontinued = false
+            },
+            new Product
+            {
+                Id = 41705,
+                OemNoDisplay = "INTERNAL-41705",
+                Type = "oil",
+                IsPublished = true,
+                IsDiscontinued = false
+            });
+        db.CrossReferences.Add(new CrossReference
+        {
+            Id = 41705,
+            ProductId = 41705,
+            OemBrand = "TEST-BRAND",
+            OemNo3 = "SH 56212",
+            IsPublished = true,
+            IsDiscontinued = false
+        });
+        await db.SaveChangesAsync();
+
+        var sut = new ProductDetailService(
+            db,
+            CreateAdminProductService(db),
+            NullLogger<ProductDetailService>.Instance,
+            new MemoryCache(new MemoryCacheOptions()));
+
+        var result = await sut.GetByOemAsync("SH 56212");
+
+        Assert.NotNull(result);
+        Assert.Equal(41704, result.Id);
+    }
+
+    [Fact]
     public async Task GetByOemAsync_NormalizedInputMatchingMultipleProducts_ReturnsNull()
     {
         if (!IsEnabled) return;

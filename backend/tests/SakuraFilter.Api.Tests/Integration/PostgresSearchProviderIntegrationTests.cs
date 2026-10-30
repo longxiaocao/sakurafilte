@@ -60,6 +60,30 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
     }
 
     [Fact]
+    public async Task SearchAsync_UsesOemDisplayNumberInsteadOfInternalMr1()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        var product = await db.Products.SingleAsync(p => p.ProductName1 == "Alpha Filter");
+        product.Mr1 = "ANCHOR001";
+        product.OemNoDisplay = "OEM-DISPLAY-001";
+        await db.SaveChangesAsync();
+
+        var provider = new PostgresSearchProvider(db, NullLogger<PostgresSearchProvider>.Instance);
+        var result = await provider.SearchAsync(new SearchRequest(
+            Q: null, Type: null,
+            D1: null, D2: null, D3: null,
+            H1: null, H2: null, H3: null,
+            D7Thread: null, D8Thread: null,
+            Tolerance: 5m, IncludeDiscontinued: false,
+            Page: 1, PageSize: 100));
+
+        Assert.Equal("OEM-DISPLAY-001", result.Items.Single(i => i.Id == product.Id).OemNoDisplay);
+    }
+
+    [Fact]
     public async Task SearchAsync_SingleToken_MatchProductName1()
     {
         // 覆盖: 单 token q 走 q_match CTE UNION, 命中 products.product_name_1

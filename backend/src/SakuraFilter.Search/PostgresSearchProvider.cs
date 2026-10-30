@@ -416,7 +416,7 @@ SELECT COUNT(*) FROM sort_cte";
                 "(s.brand_sort_order_min = @cursor_brand_sort AND s.oem_list_sort_order_min = @cursor_oem_sort AND p.updated_at < @cursor_updated_at))";
         }
 
-        const string selectColumns = @"p.id, p.mr_1, p.oem_no_display, p.remark, p.type,
+        const string selectColumns = @"p.id, p.oem_no_display, p.remark, p.type,
     p.d1_mm, p.d2_mm, p.h1_mm, p.image_key, p.is_discontinued,
     p.updated_at";
 
@@ -469,22 +469,8 @@ SELECT COUNT(*) FROM sort_cte";
                 await using var reader = await listCmd.ExecuteReaderAsync(ct);
                 while (await reader.ReadAsync(ct))
                 {
-                    // V24-F80: mr_1 可能为 null, 用 IsDBNull 检查 (与 Product.Mr1 nullable 一致)
-                    var mr1Idx = reader.GetOrdinal("mr_1");
                     var oemNoDisplayIdx = reader.GetOrdinal("oem_no_display");
-                    string oemNoDisplay;
-                    if (!reader.IsDBNull(mr1Idx))
-                    {
-                        oemNoDisplay = reader.GetString(mr1Idx);
-                    }
-                    else if (!reader.IsDBNull(oemNoDisplayIdx))
-                    {
-                        oemNoDisplay = reader.GetString(oemNoDisplayIdx);
-                    }
-                    else
-                    {
-                        oemNoDisplay = "";
-                    }
+                    var oemNoDisplay = reader.IsDBNull(oemNoDisplayIdx) ? "" : reader.GetString(oemNoDisplayIdx);
                     items.Add(new SearchResultItem(
                         reader.GetInt64(reader.GetOrdinal("id")),
                         oemNoDisplay,

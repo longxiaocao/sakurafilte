@@ -256,7 +256,9 @@ public class MeiliSearchProvider : ISearchProvider
             }
             // 提取展示字段 (优先从 _formatted 取高亮版本,降级用原始字段)
             var productId = hit.TryGetPropertyValue("id", out var idNode) ? idNode?.GetValue<long>() ?? 0 : 0;
-            var mr1 = hit.TryGetPropertyValue("mr_1", out var mr1Node) && mr1Node is not null ? mr1Node.GetValue<string>() : null;
+            var oemNo1 = hit.TryGetPropertyValue("oem_no_1", out var oemNo1Node) && oemNo1Node is not null
+                ? oemNo1Node.GetValue<string>()
+                : null;
             var productName1 = ExtractFieldValue(hit, formatted, "product_name_1");
             var type = ExtractFieldValue(hit, formatted, "type") ?? "UNKNOWN";
             var remark = ExtractFieldValue(hit, formatted, "remark");
@@ -267,7 +269,7 @@ public class MeiliSearchProvider : ISearchProvider
 
             items.Add(new SearchResultItem(
                 productId,
-                productName1 ?? mr1 ?? "",  // 展示用 product_name_1,降级 mr_1
+                oemNo1 ?? "",
                 remark, type, d1Mm, d2Mm, h1Mm, null, isDiscontinued
             ));
         }

@@ -12,6 +12,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using SakuraFilter.Api.Endpoints;
 using SakuraFilter.Api.Services;
 using SakuraFilter.Api.Tests.Integration;
@@ -41,26 +42,55 @@ namespace SakuraFilter.Api.Tests.Endpoints;
 [Trait("Category", "Integration")]
 public class AdminMachineTreeEndpointsTests : PgIntegrationTestBase
 {
+    private const string TestBrandPrefix = "ITTREE-";
+    private readonly string _testBrandPrefix = $"{TestBrandPrefix}{Guid.NewGuid():N}-";
+
     private static MachineDictService CreateSut(ProductDbContext db)
     {
         var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 10000 });
         return new MachineDictService(db, NullLogger<MachineDictService>.Instance, cache);
     }
 
-    private static DictMachine Machine(long id, string brand, string? model, string? name,
-        string category = "others", DateTime? deletedAt = null)
-        => new()
-        {
-            Id = id,
-            MachineBrand = brand,
-            MachineModel = model,
-            MachineName = name,
-            MachineCategory = category,
-            SortOrder = 0,
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow,
-            DeletedAt = deletedAt
-        };
+    private string Brand(string value) => _testBrandPrefix + value;
+
+    private async Task<long> SeedOemMachineAsync(string brand, string? model, string? name, string category, bool enabled = true)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+INSERT INTO staging.import_batches
+    (id, status, specs_source_rows, oem_numbers_source_rows, applications_source_rows,
+     specs_staged_rows, oem_numbers_staged_rows, applications_staged_rows,
+     duplicate_rows, blank_oem_rows, issue_count, started_at)
+OVERRIDING SYSTEM VALUE
+VALUES (1, 'completed', 0, 0, 0, 0, 0, 0, 0, 0, 0, now())
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO catalog.oem_machine_dictionary
+    (source_batch_id, machine_brand, machine_model, machine_name, machine_category,
+     oem_product_count, application_row_count, first_seen_at, last_seen_at, is_enabled,
+     disabled_at, disabled_by)
+VALUES (1, @brand, @model, @name, @category, 1, 1, now(), now(), @enabled,
+        CASE WHEN @enabled THEN NULL ELSE now() END,
+        CASE WHEN @enabled THEN NULL ELSE 'integration-test' END)
+RETURNING id;";
+        command.Parameters.AddWithValue("brand", brand);
+        command.Parameters.AddWithValue("model", (object?)model ?? DBNull.Value);
+        command.Parameters.AddWithValue("name", (object?)name ?? DBNull.Value);
+        command.Parameters.AddWithValue("category", category);
+        command.Parameters.AddWithValue("enabled", enabled);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task CleanupOemMachinesAsync()
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM catalog.oem_machine_dictionary WHERE machine_brand LIKE @prefix";
+        command.Parameters.AddWithValue("prefix", _testBrandPrefix + "%");
+        await command.ExecuteNonQueryAsync();
+    }
 
     // ==================== 用例 1: 查询成功 — 有数据时返回三级树 ====================
 
@@ -71,20 +101,20 @@ public class AdminMachineTreeEndpointsTests : PgIntegrationTestBase
         // WHY IsEnabled 守卫: 未配置 PG_TEST_CONNECTION_STRING 时不执行 (与其余集成测试一致)
         if (!IsEnabled) return;
 
-        await using var db = CreateDbContext();
-        // 准备: 2 个 category, 每个 category 下 2 个 brand, brand 下 1-2 个 model
-        //   WHY 打乱插入顺序: 验证 OrderBy 排序生效 (非依赖插入顺序)
-        db.DictMachines.Add(Machine(1, "Caterpillar", "320D", "Excavator", "Construction"));
-        db.DictMachines.Add(Machine(2, "BOBCAT", "S130", "Skid Steer", "Construction"));
-        db.DictMachines.Add(Machine(3, "John Deere", "5050E", "Tractor", "Agriculture"));
-        // WHY model=null: 验证 fallback 到 machine_name "Excavator" 的逻辑 (GetTreeAsync: m.MachineModel ?? m.MachineName ?? "")
-        db.DictMachines.Add(Machine(4, "Caterpillar", null, "Excavator", "Construction"));
-        db.DictMachines.Add(Machine(5, "John Deere", "5075E", "Tractor", "Agriculture"));
-        db.DictMachines.Add(Machine(6, "Komatsu", "PC200", "Excavator", "Construction", deletedAt: DateTime.UtcNow));  // 已软删, 不应出现
-        await db.SaveChangesAsync();
-        var sut = CreateSut(db);
+        try
+        {
+            await CleanupOemMachinesAsync();
+            var expectedMachineIds = new Dictionary<(string Brand, string Model), long>();
+            expectedMachineIds[(Brand("Caterpillar"), "320D")] = await SeedOemMachineAsync(Brand("Caterpillar"), "320D", "Excavator", "Construction");
+            expectedMachineIds[(Brand("BOBCAT"), "S130")] = await SeedOemMachineAsync(Brand("BOBCAT"), "S130", "Skid Steer", "Construction");
+            expectedMachineIds[(Brand("John Deere"), "5050E")] = await SeedOemMachineAsync(Brand("John Deere"), "5050E", "Tractor", "Agriculture");
+            expectedMachineIds[(Brand("Caterpillar"), "Excavator")] = await SeedOemMachineAsync(Brand("Caterpillar"), "Excavator", "Excavator", "Construction");
+            expectedMachineIds[(Brand("John Deere"), "5075E")] = await SeedOemMachineAsync(Brand("John Deere"), "5075E", "Tractor", "Agriculture");
+            await SeedOemMachineAsync(Brand("Komatsu"), "PC200", "Excavator", "Construction", enabled: false);
 
-        var result = await sut.GetTreeAsync();
+            await using var db = CreateDbContext();
+            var sut = CreateSut(db);
+            var result = await sut.GetTreeAsync();
 
         // 验证一级 (category): Agriculture < Construction (字母序)
         result.Should().HaveCount(2);
@@ -94,7 +124,7 @@ public class AdminMachineTreeEndpointsTests : PgIntegrationTestBase
         // 验证 Agriculture 下 1 个 brand (John Deere), 2 个 model (5050E < 5075E)
         var agri = result[0];
         agri.Brands.Should().HaveCount(1);
-        agri.Brands[0].Brand.Should().Be("John Deere");
+        agri.Brands[0].Brand.Should().Be(Brand("John Deere"));
         agri.Brands[0].Models.Should().HaveCount(2);
         agri.Brands[0].Models[0].ModelName.Should().Be("5050E");
         agri.Brands[0].Models[1].ModelName.Should().Be("5075E");
@@ -102,8 +132,8 @@ public class AdminMachineTreeEndpointsTests : PgIntegrationTestBase
         // 验证 Construction 下 2 个 brand (BOBCAT < Caterpillar, 字母序), 软删行已排除
         var constr = result[1];
         constr.Brands.Should().HaveCount(2);
-        constr.Brands[0].Brand.Should().Be("BOBCAT");
-        constr.Brands[1].Brand.Should().Be("Caterpillar");
+        constr.Brands[0].Brand.Should().Be(Brand("BOBCAT"));
+        constr.Brands[1].Brand.Should().Be(Brand("Caterpillar"));
 
         // 验证 Caterpillar 下 2 个 model (model=null fallback 到 machine_name "Excavator")
         var cat = constr.Brands[1];
@@ -111,13 +141,20 @@ public class AdminMachineTreeEndpointsTests : PgIntegrationTestBase
         cat.Models.Select(m => m.ModelName).Should().BeInAscendingOrder();
         // 验证 machine_id 为组内真实最小 id (上游 DISTINCT ON ... ORDER BY ... id 决定):
         //   前端 el-tree 以 node-key="id" 绑定, 必须是真实且唯一的 id, 不能用常量占位
-        cat.Models.Should().Contain(m => m.ModelName == "320D" && m.MachineId == 1);
-        // model=null 的行 fallback 到 machine_name, id 为 4 (Caterpillar 下 model IS NULL 组的最小 id)
-        cat.Models.Should().Contain(m => m.ModelName == "Excavator" && m.MachineId == 4);
+        var caterpillar320dId = expectedMachineIds[(Brand("Caterpillar"), "320D")];
+        var caterpillarExcavatorId = expectedMachineIds[(Brand("Caterpillar"), "Excavator")];
+        cat.Models.Should().Contain(m => m.ModelName == "320D" && m.MachineId == caterpillar320dId);
+        // model=null 的行 fallback 到 machine_name "Excavator"。
+        cat.Models.Should().Contain(m => m.ModelName == "Excavator" && m.MachineId == caterpillarExcavatorId);
 
         // 验证软删行 (id=6 Komatsu) 不在结果中
         result.Should().NotContain(n => n.Category == "Construction"
-            && n.Brands.Any(b => b.Brand == "Komatsu"));
+            && n.Brands.Any(b => b.Brand == Brand("Komatsu")));
+        }
+        finally
+        {
+            await CleanupOemMachinesAsync();
+        }
     }
 
     // ==================== 用例 2: 空数据返回空数组 ====================

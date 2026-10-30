@@ -5,7 +5,6 @@ using SakuraFilter.Core.Entities;
 using SakuraFilter.Core.Validation;
 using SakuraFilter.Infrastructure.Data;
 using System.Text.Json.Serialization;
-using System.Data.Common;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -181,37 +180,18 @@ public class MachineDictService : BaseDictService<DictMachine>
                     reader.IsDBNull(3) ? null : reader.GetString(3),
                     reader.IsDBNull(4) ? null : reader.GetString(4)));
             }
-            // WHY 区分 "表为空" 与 "全部停用": 表存在但当前筛选无可展示行时返回空,
-            //   不能回退旧字典 (否则停用项会从 legacy 字典泄漏到公开树)。
-            if (rows.Count > 0 || await HasOemDictionaryRowsAsync(ct))
-                return rows;
+            // 正式 OEM 字典一旦可查询就是权威来源; 空表也不可回退旧测试字典。
+            return rows;
         }
-        catch (DbException ex)
+        catch (PostgresException ex) when (IsLegacyDictionaryFallback(ex))
         {
-            _logger.LogWarning(ex, "OEM 机型字典不可用，回退旧字典");
+            _logger.LogWarning(ex, "OEM 机型字典尚未迁移，回退旧字典");
         }
         return await LoadLegacyTreeRowsAsync(ct);
     }
 
-    /// <summary>正式机型字典是否有任意记录 (用于区分"未迁移"与"全部停用")</summary>
-    private async Task<bool> HasOemDictionaryRowsAsync(CancellationToken ct)
-    {
-        var connection = _db.Database.GetDbConnection();
-        try
-        {
-            if (connection.State != System.Data.ConnectionState.Open)
-                await connection.OpenAsync(ct);
-            await using var command = connection.CreateCommand();
-            command.CommandText = "SELECT EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary)";
-            var result = await command.ExecuteScalarAsync(ct);
-            return result is bool exists && exists;
-        }
-        catch (DbException ex)
-        {
-            _logger.LogWarning(ex, "OEM 机型字典状态检查失败");
-            return false;
-        }
-    }
+    private static bool IsLegacyDictionaryFallback(PostgresException ex) =>
+        ex.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.InvalidSchemaName;
 
     private async Task<List<MachineTreeRow>> LoadLegacyTreeRowsAsync(CancellationToken ct)
     {
@@ -275,12 +255,11 @@ public class MachineDictService : BaseDictService<DictMachine>
                     reader.IsDBNull(8) ? null : reader.GetDateTime(8),
                     reader.IsDBNull(9) ? null : reader.GetString(9)));
             }
-            if (result.Count > 0 || await HasOemDictionaryRowsAsync(ct))
-                return result;
+            return result;
         }
-        catch (DbException ex)
+        catch (PostgresException ex) when (IsLegacyDictionaryFallback(ex))
         {
-            _logger.LogWarning(ex, "正式 OEM 机型字典不可用，回退旧字典查询");
+            _logger.LogWarning(ex, "正式 OEM 机型字典尚未迁移，回退旧字典查询");
         }
         return null;
     }
@@ -312,9 +291,9 @@ public class MachineDictService : BaseDictService<DictMachine>
             var result = await command.ExecuteScalarAsync(ct);
             return result is long count ? count : 0;
         }
-        catch (DbException ex)
+        catch (PostgresException ex) when (IsLegacyDictionaryFallback(ex))
         {
-            _logger.LogWarning(ex, "正式 OEM 机型字典计数不可用，回退旧字典计数");
+            _logger.LogWarning(ex, "正式 OEM 机型字典尚未迁移，回退旧字典计数");
             return await CountAsync(q, includeDeleted, ct);
         }
     }
