@@ -60,4 +60,27 @@ test.describe('产品管理高级筛选交互', () => {
     await expect(mediaInput).toBeVisible()
     expect(listQueries.length).toBeGreaterThanOrEqual(3)
   })
+
+  test('D4/H4 范围输入会作为筛选条件提交', async ({ page }) => {
+    await page.route('**/api/admin/oem-catalog/**', async (route) => {
+      await route.fulfill({ json: { page: 1, pageSize: 50, total: 0, items: [] } })
+    })
+
+    await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 15000 })
+    await page.getByRole('button', { name: '高级筛选' }).click()
+    await page.getByPlaceholder('D4 Min').fill('42')
+    await page.getByPlaceholder('D4 Max').fill('42')
+    await page.getByPlaceholder('H4 Min').fill('55')
+    await page.getByPlaceholder('H4 Max').fill('55')
+
+    const applyRequest = page.waitForRequest((request) =>
+      request.url().includes('/product-management') && !request.url().includes('typeahead'))
+    await page.getByTestId('admin-filter-apply').click()
+
+    const appliedQuery = new URL((await applyRequest).url()).searchParams
+    expect(appliedQuery.get('d4Min')).toBe('42')
+    expect(appliedQuery.get('d4Max')).toBe('42')
+    expect(appliedQuery.get('h4Min')).toBe('55')
+    expect(appliedQuery.get('h4Max')).toBe('55')
+  })
 })
