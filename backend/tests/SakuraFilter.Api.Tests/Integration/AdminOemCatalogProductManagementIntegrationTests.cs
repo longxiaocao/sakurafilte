@@ -1,4 +1,5 @@
 using System.Net;
+using System.Reflection;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -32,6 +33,24 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
         if (!string.IsNullOrWhiteSpace(configured)
             && new NpgsqlConnectionStringBuilder(configured).Database == "sakurafilter_int_tests")
             _connectionString = configured;
+    }
+
+    [Fact]
+    public void ProductManagementItemsSql_PaginatesBeforeOemAggregations()
+    {
+        var builder = typeof(AdminOemCatalogEndpoints).GetMethod(
+            "BuildProductManagementItemsSql",
+            BindingFlags.NonPublic | BindingFlags.Static);
+
+        builder.Should().NotBeNull();
+        var sql = (string)builder!.Invoke(null, ["FROM catalog.oem_products p WHERE TRUE"])!;
+
+        var pageLimitPosition = sql.IndexOf("LIMIT @limit OFFSET @offset", StringComparison.Ordinal);
+        var aggregationPosition = sql.IndexOf("string_agg", StringComparison.Ordinal);
+
+        sql.Should().Contain("WITH page AS MATERIALIZED");
+        pageLimitPosition.Should().BeGreaterThanOrEqualTo(0);
+        aggregationPosition.Should().BeGreaterThan(pageLimitPosition);
     }
 
     [Fact]

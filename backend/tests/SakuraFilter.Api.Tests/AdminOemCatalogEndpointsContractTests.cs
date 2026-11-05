@@ -92,17 +92,17 @@ public class AdminOemCatalogEndpointsContractTests
         var endpoint = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));
         var route = endpoint.Substring(endpoint.IndexOf("MapGet(\"/product-management\"", StringComparison.Ordinal));
         route = route[..route.IndexOf("MapGet(\"/quality/conflicts\"", StringComparison.Ordinal)];
+        var itemsSqlBuilder = endpoint.Substring(endpoint.IndexOf("private static string BuildProductManagementItemsSql", StringComparison.Ordinal));
+        itemsSqlBuilder = itemsSqlBuilder[..itemsSqlBuilder.IndexOf("private static void AddSearchParameter", StringComparison.Ordinal)];
 
         // OEM NO 1 必须直接取 catalog.oem_products 的展示列；
         // OEM NO 3 来自交叉号聚合，二者不能互相回填（历史缺陷：NO 3 冒填 NO 1）。
-        route.Should().Contain("SELECT p.id, p.oem_no_1_display,");
-        route.Should().Contain("p.oem_no_1_display,");
-        route.Should().NotContain("oem_no_1_display = (SELECT");
-        route.Should().NotContain("p.oem_no_1_display = (SELECT");
+        itemsSqlBuilder.Should().Contain("SELECT page.id, page.oem_no_1_display,");
+        itemsSqlBuilder.Should().NotContain("oem_no_1_display = (SELECT");
         // MR.1 当前批次无有效映射，必须保持空值，不能从旧 products 表回填。
         route.Should().Contain("mr1 = (string?)null");
         route.Should().NotContain("catalog.oem_mr1_mappings");
-        route.Should().Contain("media_model");
+        itemsSqlBuilder.Should().Contain("page.effective_spec_payload->>'media_model'");
         route.Should().Contain("isCatalog = true");
 
         // 返回字段顺序即前端列顺序契约（OEM Brand → OEM NO 1 → MR.1 → OEM NO 3 → 名称 → 类型 → 尺寸 → 螺纹 → 介质）。

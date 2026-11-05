@@ -326,25 +326,7 @@ public static class AdminOemCatalogEndpoints
                 h1Min, h1Max, h2Min, h2Max, h3Min, h3Max, h4Min, h4Max);
             var total = (long)(await countCommand.ExecuteScalarAsync(ct) ?? 0L);
 
-            var itemsSql = $"""
-                SELECT p.id, p.oem_no_1_display,
-                       (SELECT string_agg(DISTINCT x.oem_brand, ', ' ORDER BY x.oem_brand)
-                        FROM catalog.oem_cross_references x WHERE x.oem_product_id = p.id AND x.oem_brand IS NOT NULL),
-                       (SELECT string_agg(DISTINCT x.oem_no_3, ', ' ORDER BY x.oem_no_3)
-                        FROM catalog.oem_cross_references x WHERE x.oem_product_id = p.id AND x.oem_no_3 IS NOT NULL),
-                       e.effective_product_names->>0 AS product_name_1,
-                       p.product_category,
-                       catalog.spec_number(e.effective_spec_payload, 'd1'), catalog.spec_number(e.effective_spec_payload, 'd2'),
-                       catalog.spec_number(e.effective_spec_payload, 'd3'), catalog.spec_number(e.effective_spec_payload, 'd4'),
-                       catalog.spec_number(e.effective_spec_payload, 'h1'), catalog.spec_number(e.effective_spec_payload, 'h2'),
-                       catalog.spec_number(e.effective_spec_payload, 'h3'), catalog.spec_number(e.effective_spec_payload, 'h4'),
-                       e.effective_spec_payload->>'d7', e.effective_spec_payload->>'d8',
-                       e.effective_spec_payload->>'media', e.effective_spec_payload->>'media_model',
-                       p.updated_at
-                {fromSql}
-                ORDER BY p.oem_no_1_normalized
-                LIMIT @limit OFFSET @offset;
-                """;
+            var itemsSql = BuildProductManagementItemsSql(fromSql);
             await using var command = dataSource.CreateCommand(itemsSql);
             AddManagementFilters(command, query, productName, productName2Filter, brand, no3, machineBrandFilter, machineModelFilter, modelNameFilter, engineBrandFilter, engineTypeFilter,
                 mediaFilter, mediaModelFilter, sealingMaterialFilter, efficiency1Filter, d7Filter, d8Filter, category, tolerance, d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,
@@ -800,6 +782,32 @@ public static class AdminOemCatalogEndpoints
 
     private static JsonElement ReadJson(NpgsqlDataReader reader, int ordinal) =>
         JsonSerializer.Deserialize<JsonElement>(reader.GetString(ordinal));
+
+    private static string BuildProductManagementItemsSql(string fromSql) => $"""
+        WITH page AS MATERIALIZED (
+            SELECT p.id, p.oem_no_1_display, p.oem_no_1_normalized, p.product_category, p.updated_at,
+                   e.effective_product_names, e.effective_spec_payload
+            {fromSql}
+            ORDER BY p.oem_no_1_normalized
+            LIMIT @limit OFFSET @offset
+        )
+        SELECT page.id, page.oem_no_1_display,
+               (SELECT string_agg(DISTINCT x.oem_brand, ', ' ORDER BY x.oem_brand)
+                FROM catalog.oem_cross_references x WHERE x.oem_product_id = page.id AND x.oem_brand IS NOT NULL),
+               (SELECT string_agg(DISTINCT x.oem_no_3, ', ' ORDER BY x.oem_no_3)
+                FROM catalog.oem_cross_references x WHERE x.oem_product_id = page.id AND x.oem_no_3 IS NOT NULL),
+               page.effective_product_names->>0 AS product_name_1,
+               page.product_category,
+               catalog.spec_number(page.effective_spec_payload, 'd1'), catalog.spec_number(page.effective_spec_payload, 'd2'),
+               catalog.spec_number(page.effective_spec_payload, 'd3'), catalog.spec_number(page.effective_spec_payload, 'd4'),
+               catalog.spec_number(page.effective_spec_payload, 'h1'), catalog.spec_number(page.effective_spec_payload, 'h2'),
+               catalog.spec_number(page.effective_spec_payload, 'h3'), catalog.spec_number(page.effective_spec_payload, 'h4'),
+               page.effective_spec_payload->>'d7', page.effective_spec_payload->>'d8',
+               page.effective_spec_payload->>'media', page.effective_spec_payload->>'media_model',
+               page.updated_at
+        FROM page
+        ORDER BY page.oem_no_1_normalized;
+        """;
 
     private static void AddSearchParameter(NpgsqlCommand command, string? query) =>
         command.Parameters.AddWithValue("query", NpgsqlDbType.Text, (object?)query ?? DBNull.Value);
