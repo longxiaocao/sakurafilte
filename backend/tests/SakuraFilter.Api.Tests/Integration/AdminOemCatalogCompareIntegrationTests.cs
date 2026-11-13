@@ -141,6 +141,81 @@ public sealed class AdminOemCatalogCompareIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task ProductRelatedPages_KeepTotalStableAfterLastPage()
+    {
+        if (_connectionString is null)
+        {
+            _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests");
+            return;
+        }
+
+        var oemNo1 = $"PAGE{Guid.NewGuid():N}"[..20];
+        var batchId = await CreateCatalogProductAsync(oemNo1);
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        try
+        {
+            await using (var connection = new NpgsqlConnection(_connectionString))
+            {
+                await connection.OpenAsync();
+                await using var transaction = await connection.BeginTransactionAsync();
+                for (var index = 1; index <= 3; index++)
+                {
+                    await using var crossReference = new NpgsqlCommand("""
+                        INSERT INTO catalog.oem_cross_references
+                            (oem_product_id, source_batch_id, product_name_key, product_name_1, oem_brand_key, oem_brand,
+                             oem_no_3_key, oem_no_3, source_row_nos, merged_source_row_count)
+                        SELECT id, @batch_id, @key, @name, @key, @brand, @key, @oem3, ARRAY[@source_row], 1
+                        FROM catalog.oem_products WHERE oem_no_1_normalized = @oem
+                        """, connection, transaction);
+                    crossReference.Parameters.AddWithValue("batch_id", batchId);
+                    crossReference.Parameters.AddWithValue("key", $"page-{index}");
+                    crossReference.Parameters.AddWithValue("name", $"Page {index}");
+                    crossReference.Parameters.AddWithValue("brand", $"Brand {index}");
+                    crossReference.Parameters.AddWithValue("oem3", $"OEM3-{index}");
+                    crossReference.Parameters.AddWithValue("source_row", index);
+                    crossReference.Parameters.AddWithValue("oem", oemNo1);
+                    await crossReference.ExecuteNonQueryAsync();
+
+                    await using var application = new NpgsqlCommand("""
+                        INSERT INTO catalog.oem_machine_applications
+                            (oem_product_id, source_batch_id, source_application_id, source_row_no,
+                             machine_brand, machine_model, row_hash, raw_payload)
+                        SELECT id, @batch_id, @index, @index, @brand, @model, lpad(@index::text, 64, '0'), '{}'::jsonb
+                        FROM catalog.oem_products WHERE oem_no_1_normalized = @oem
+                        """, connection, transaction);
+                    application.Parameters.AddWithValue("batch_id", batchId);
+                    application.Parameters.AddWithValue("index", index);
+                    application.Parameters.AddWithValue("brand", $"Machine {index}");
+                    application.Parameters.AddWithValue("model", $"Model {index}");
+                    application.Parameters.AddWithValue("oem", oemNo1);
+                    await application.ExecuteNonQueryAsync();
+                }
+                await transaction.CommitAsync();
+            }
+
+            using var host = await CreateHostAsync(dataSource);
+            var client = host.GetTestClient();
+            foreach (var resource in new[] { "xrefs", "applications" })
+            {
+                foreach (var (page, expectedItems) in new[] { (1, 2), (2, 1), (3, 0) })
+                {
+                    using var response = await client.GetAsync(
+                        $"/api/admin/oem-catalog/products/{resource}/{Uri.EscapeDataString(oemNo1)}?page={page}&pageSize=2");
+                    response.StatusCode.Should().Be(HttpStatusCode.OK);
+                    using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                    body.RootElement.GetProperty("page").GetInt32().Should().Be(page);
+                    body.RootElement.GetProperty("total").GetInt64().Should().Be(3);
+                    body.RootElement.GetProperty("items").GetArrayLength().Should().Be(expectedItems);
+                }
+            }
+        }
+        finally
+        {
+            await DeleteCatalogProductAsync(oemNo1, batchId);
+        }
+    }
+
     private static async Task<IHost> CreateHostAsync(NpgsqlDataSource dataSource)
     {
         return await new HostBuilder()

@@ -134,4 +134,19 @@ test.describe('OEM 锚点目录后台页面', () => {
     await expect(page.getByText('HF-001')).toBeVisible()
     await expect(page.getByText('MR.1 当前为空').first()).toBeVisible()
   })
+
+  test('窄屏目录页面不产生页面级横向溢出或脚本异常', async ({ page }) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+    await page.setViewportSize({ width: 375, height: 812 })
+    await page.goto(`${BASE}/admin/oem-catalog`, { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('oem-catalog-page')).toBeVisible()
+
+    const layout = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      content: document.documentElement.scrollWidth
+    }))
+    expect(layout.content).toBeLessThanOrEqual(layout.viewport + 1)
+    expect(pageErrors).toEqual([])
+  })
 })

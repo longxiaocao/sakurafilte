@@ -694,6 +694,14 @@ public static class AdminOemCatalogEndpoints
             command.Parameters.AddWithValue("oem_no_1", normalizedOem); command.Parameters.AddWithValue("limit", normalizedPageSize); command.Parameters.AddWithValue("offset", offset);
             await using var reader = await command.ExecuteReaderAsync(ct); var items = new List<object>(); long total = 0;
             while (await reader.ReadAsync(ct)) { total = reader.GetInt64(5); items.Add(new { productName1 = reader.IsDBNull(0) ? null : reader.GetString(0), oemBrand = reader.IsDBNull(1) ? null : reader.GetString(1), oemNo3 = reader.IsDBNull(2) ? null : reader.GetString(2), sourceRowNos = reader.GetFieldValue<int[]>(3), mergedSourceRowCount = reader.GetInt32(4) }); }
+            if (items.Count == 0 && normalizedPage > 1)
+            {
+                // 越界空页没有窗口行可携带总数，补查以便分页器仍能显示真实总量。
+                const string countSql = "SELECT COUNT(*) FROM catalog.oem_cross_references x JOIN catalog.oem_products p ON p.id = x.oem_product_id WHERE p.oem_key = catalog.normalize_oem_no1(@oem_no_1)";
+                await using var countCommand = dataSource.CreateCommand(countSql);
+                countCommand.Parameters.AddWithValue("oem_no_1", normalizedOem);
+                total = (long)(await countCommand.ExecuteScalarAsync(ct) ?? 0L);
+            }
             return Results.Ok(new { page = normalizedPage, pageSize = normalizedPageSize, total, items });
         }).WithName("AdminOemCatalogCrossReferences").WithOpenApi();
 
@@ -712,6 +720,14 @@ public static class AdminOemCatalogEndpoints
             command.Parameters.AddWithValue("oem_no_1", normalizedOem); command.Parameters.AddWithValue("limit", normalizedPageSize); command.Parameters.AddWithValue("offset", offset);
             await using var reader = await command.ExecuteReaderAsync(ct); var items = new List<object>(); long total = 0;
             while (await reader.ReadAsync(ct)) { total = reader.GetInt64(8); items.Add(new { machineBrand = reader.IsDBNull(0) ? null : reader.GetString(0), machineModel = reader.IsDBNull(1) ? null : reader.GetString(1), modelName = reader.IsDBNull(2) ? null : reader.GetString(2), engineBrand = reader.IsDBNull(3) ? null : reader.GetString(3), engineModel = reader.IsDBNull(4) ? null : reader.GetString(4), productionDate = reader.IsDBNull(5) ? null : reader.GetString(5), power = reader.IsDBNull(6) ? null : reader.GetString(6), sourceRowNo = reader.GetInt32(7) }); }
+            if (items.Count == 0 && normalizedPage > 1)
+            {
+                // 越界空页没有窗口行可携带总数，补查以便分页器仍能显示真实总量。
+                const string countSql = "SELECT COUNT(*) FROM catalog.oem_machine_applications a JOIN catalog.oem_products p ON p.id = a.oem_product_id WHERE p.oem_key = catalog.normalize_oem_no1(@oem_no_1)";
+                await using var countCommand = dataSource.CreateCommand(countSql);
+                countCommand.Parameters.AddWithValue("oem_no_1", normalizedOem);
+                total = (long)(await countCommand.ExecuteScalarAsync(ct) ?? 0L);
+            }
             return Results.Ok(new { page = normalizedPage, pageSize = normalizedPageSize, total, items });
         }).WithName("AdminOemCatalogApplications").WithOpenApi();
 
