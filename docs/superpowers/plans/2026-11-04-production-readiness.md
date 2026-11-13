@@ -199,3 +199,14 @@
 - [x] 用本地上一版 API `1.0.60-a73d0a6`、Web `1.0.58-523eeb6` 实测回滚；API/Web 健康检查、根页面、管理路由及代理健康接口均通过。旧 Web 在演练中显式使用生产 Compose 的 IPv4 健康探针覆盖。
 - [x] 演练期间 PostgreSQL 临时端口曾映射到宿主机 `0.0.0.0:55442`；该容器仅为 tmpfs 隔离测试库、无正式数据，现已移除。清理后回环端口探测失败，确认监听已关闭。后续预生产 DB 应仅加入隔离 Docker 网络，除非确有需要不得发布宿主端口。
 - [x] 当前仅有两个未跟踪 `.env.prod.*.bak` 文件；未读取、未暂存、未提交或删除。候选镜像保留在本机供后续审计；临时预生产容器、网络、tmpfs 数据库和一次性证书已清理。生产镜像、网络、卷均未改变。
+
+### 2026-11-13 后续候选审查
+
+- [x] 只读核对运行服务与当前 Compose 配置：`sakura-api` 仍为 `sakurafilter-api:1.0.60-a73d0a6`，API Compose config-hash 与当前解析配置一致；`sakura-web` 仍为 `sakurafilter-web:1.0.58-523eeb6`，而当前 `.env.prod` 解析的 Web 镜像 tag 为 `1.0.67-061833c`，且运行 Web config-hash 与当前配置不一致。两者当前容器均 healthy。此为真实配置漂移，禁止按当前 Compose 直接重建/切换；需查明 Web tag 来源及对应发布记录，并在部署前固定唯一候选 tag。
+- [x] 既有候选 API/Web `1.0.62-41cd4cb`、`1.0.60-41cd4cb` 的本地镜像 ID 与 OCI revision 已复核；其 revision 均为 `41cd4cb4a5cd0be896feb6c0a224833b08bdb7a8`。候选与当前正式 Web 运行镜像不同，不能视为已发布或已验收。
+- [x] Docker Scout 为候选镜像生成 SPDX SBOM，保存在系统临时目录（未写入仓库）：API 141 个 SBOM package、Web 94 个 SBOM package。报告路径分别为 `%TEMP%\sakurafilter-api-1.0.62-41cd4cb.spdx.json`、`%TEMP%\sakurafilter-web-1.0.60-41cd4cb.spdx.json`。
+- [x] 追溯到 `WEB_IMAGE_TAG=1.0.67-061833c` 的来源：本地镜像在 2026-10-24 构建，无 OCI revision label；Git 中短 SHA 对应提交 `061833ce2f78377eed814d8d427b297c113f3788`（2026-10-25，修复 OEM 详情编号分隔符兼容），且找到已停止的 `sakura-web-pre-release-1.0.67-061833c` 容器，其 Compose 项目为 `sakura-prod`、配置 hash 与当前 Web Compose 配置相同。由此可确认它是历史预发布 Web 镜像；但由于镜像自身无 revision attestation，tag/容器元数据仍不能证明镜像内容确由该提交构建。当前运行 Web 则仍是更早的 `1.0.58-523eeb6`。
+- [x] 对候选 Web `1.0.60-41cd4cb` 作隔离运行复验：按正式 Compose 以只读方式挂载 Nginx 主配置、安全头和证书目录；在仅内部 Docker 网络提供 `api`、`minio` DNS 占位容器。Web 健康探针通过，HTTPS `/health` 与 `/admin/products` 均返回 200。初次未挂配置挂载、缺少 upstream DNS、以及 HTTP 重定向后本地自签证书验证失败的探测均为测试夹具问题，不计为候选失败；所有临时容器/网络已清理。该项为 Web 代理/SPA 路由冒烟，不代替与真实隔离 API 联调及完整浏览器流程矩阵。
+- [x] 只读核对运行 Web 的 Nginx 主配置和安全头文件 SHA-256，均与仓库当前挂载源文件一致；API Compose config-hash 与当前配置一致。已证实的漂移为 Web 镜像 tag 和运行 Compose config-hash 不同，不是当前挂载配置文件内容漂移。
+- [ ] 候选 CVE 扫描未完成：Docker Scout CLI 未登录，扫描未取得漏洞结果；不能据此声称无漏洞。需在受控运维环境完成认证扫描或使用经批准的离线漏洞数据库。
+- [ ] 下一步：确认发布候选对并将生产 Compose 的 API/Web tag 固定到同一经过审查的源码 revision；在隔离预生产栈执行真实 API/Web 联调、迁移后全流程浏览器回归、CVE 扫描及配置校验。不得启动当前 Compose 中历史 Web tag、重建或替换运行服务来“对齐”漂移。生产备份恢复验证、批准部署窗口与生产只读冒烟仍未完成。
