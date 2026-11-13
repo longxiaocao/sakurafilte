@@ -88,6 +88,15 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
                 .Single(item => item.GetProperty("oemNoDisplay").GetString() == oemNo1);
             h4Item.GetProperty("h4Mm").GetDecimal().Should().Be(55m);
 
+            using var mediaModelResponse = await client.GetAsync(
+                "/api/admin/oem-catalog/product-management?mediaModel=element-22&page=1&pageSize=50");
+            mediaModelResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var mediaModelBody = JsonDocument.Parse(await mediaModelResponse.Content.ReadAsStringAsync());
+            mediaModelBody.RootElement.GetProperty("total").GetInt64().Should().Be(1);
+            var mediaModelItem = mediaModelBody.RootElement.GetProperty("items").EnumerateArray()
+                .Single(item => item.GetProperty("oemNoDisplay").GetString() == oemNo1);
+            mediaModelItem.GetProperty("mediaModel").GetString().Should().Be("Element-22");
+
             using var outsideTolerance = await client.GetAsync(
                 "/api/admin/oem-catalog/product-management?d4Min=40&d4Max=40&sizeTolerance=1&page=1&pageSize=50");
             using var outsideBody = JsonDocument.Parse(await outsideTolerance.Content.ReadAsStringAsync());
@@ -128,6 +137,50 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task ProductManagementTypeahead_PrioritizesPrefixCandidatesAcrossCatalogFields()
+    {
+        if (_connectionString is null)
+        {
+            _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests");
+            return;
+        }
+
+        var oemNo1 = $"TYPEAHEAD-{Guid.NewGuid():N}"[..20];
+        var batchId = await CreateFixtureAsync(oemNo1);
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        try
+        {
+            await using var connection = new NpgsqlConnection(_connectionString);
+            await connection.OpenAsync();
+            await using var transaction = await connection.BeginTransactionAsync();
+            await InsertTypeaheadFixturesAsync(connection, transaction, oemNo1, batchId);
+            await transaction.CommitAsync();
+
+            using var host = await CreateHostAsync(dataSource);
+            var client = host.GetTestClient();
+
+            using var brandResponse = await client.GetAsync("/api/admin/oem-catalog/product-management/typeahead?field=oemBrand&q=zzq");
+            brandResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var brandBody = JsonDocument.Parse(await brandResponse.Content.ReadAsStringAsync());
+            var brands = brandBody.RootElement.GetProperty("items").EnumerateArray().Select(item => item.GetString()).ToArray();
+            brands.Should().Contain("ZZQ TEST");
+            brands.Should().Contain("A-ZZQ TEST");
+            Array.IndexOf(brands, "ZZQ TEST").Should().BeLessThan(Array.IndexOf(brands, "A-ZZQ TEST"));
+
+            using var machineResponse = await client.GetAsync("/api/admin/oem-catalog/product-management/typeahead?field=machineBrand&q=kub");
+            machineResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var machineBody = JsonDocument.Parse(await machineResponse.Content.ReadAsStringAsync());
+            machineBody.RootElement.GetProperty("items").EnumerateArray()
+                .Select(item => item.GetString()).Should().Contain("KUBOTA TEST");
+
+        }
+        finally
+        {
+            await DeleteFixtureAsync(oemNo1, batchId);
+        }
+    }
+
     private static async Task<IHost> CreateHostAsync(NpgsqlDataSource dataSource) =>
         await new HostBuilder()
             .ConfigureWebHost(webBuilder =>
@@ -157,8 +210,15 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
         await connection.OpenAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         await using var batch = new NpgsqlCommand(
-            "INSERT INTO staging.import_batches (status) VALUES ('completed') RETURNING id", connection, transaction);
+            "INSERT INTO staging.import_batches (id, status) OVERRIDING SYSTEM VALUE SELECT COALESCE(MAX(id), 0) + 1, 'completed' FROM staging.import_batches RETURNING id",
+            connection, transaction);
         var batchId = (long)(await batch.ExecuteScalarAsync())!;
+        await using (var syncBatchSequence = new NpgsqlCommand(
+            "SELECT setval(pg_get_serial_sequence('staging.import_batches', 'id'), @id, true)", connection, transaction))
+        {
+            syncBatchSequence.Parameters.AddWithValue("id", batchId);
+            await syncBatchSequence.ExecuteScalarAsync();
+        }
         await using var product = new NpgsqlCommand("""
             INSERT INTO catalog.oem_products
                 (oem_no_1_normalized, oem_no_1_display, spec_payload, source_batch_id)
@@ -169,6 +229,35 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
         await product.ExecuteNonQueryAsync();
         await transaction.CommitAsync();
         return batchId;
+    }
+
+    private static async Task InsertTypeaheadFixturesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string oemNo1, long batchId)
+    {
+        await using (var crossReference = new NpgsqlCommand("""
+            INSERT INTO catalog.oem_cross_references
+                (oem_product_id, source_batch_id, product_name_key, product_name_1, oem_brand_key, oem_brand,
+                 oem_no_3_key, oem_no_3, source_row_nos, merged_source_row_count)
+            SELECT p.id, @batch_id, 'typeahead-test', 'Typeahead Test', brands.brand_key, brands.brand,
+                   brands.brand_key, brands.brand, ARRAY[1], 1
+            FROM catalog.oem_products p
+            CROSS JOIN (VALUES ('zzq-test', 'ZZQ TEST'), ('a-zzq-test', 'A-ZZQ TEST')) AS brands(brand_key, brand)
+            WHERE p.oem_no_1_normalized = @oem
+            """, connection, transaction))
+        {
+            crossReference.Parameters.AddWithValue("oem", oemNo1);
+            crossReference.Parameters.AddWithValue("batch_id", batchId);
+            await crossReference.ExecuteNonQueryAsync();
+        }
+
+        await using var application = new NpgsqlCommand("""
+            INSERT INTO catalog.oem_machine_applications
+                (oem_product_id, source_batch_id, source_application_id, source_row_no, machine_brand, row_hash, raw_payload)
+            SELECT id, @batch_id, 1, 1, 'KUBOTA TEST', repeat('a', 64), '{}'::jsonb
+            FROM catalog.oem_products WHERE oem_no_1_normalized = @oem
+            """, connection, transaction);
+        application.Parameters.AddWithValue("oem", oemNo1);
+        application.Parameters.AddWithValue("batch_id", batchId);
+        await application.ExecuteNonQueryAsync();
     }
 
     private async Task DeleteFixtureAsync(string oemNo1, long batchId)

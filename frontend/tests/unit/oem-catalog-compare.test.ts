@@ -1,25 +1,70 @@
-import { describe, expect, it } from 'vitest'
-import { orderCatalogCompareItems } from '@/utils/oemCatalogCompare'
+import { flushPromises, mount } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+import AdminOemCatalogCompareView from '@/views/admin/AdminOemCatalogCompareView.vue'
+import { mapCatalogCompareResults } from '@/utils/oemCatalogCompare'
 import type { OemCatalogCompareItem } from '@/api/types'
 
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ query: { oemNo1: ['SH-56212', 'SN.001', 'MISSING_1'] } }),
+  useRouter: () => ({ push: vi.fn() })
+}))
+
+vi.mock('@/api', () => ({
+  oemCatalogApi: {
+    compare: vi.fn().mockResolvedValue({
+      count: 2,
+      items: [
+        { oemNo1: 'SH56212', oemNo1Display: 'SH 56212' },
+        { oemNo1: 'SN001', oemNo1Display: 'SN 001' }
+      ]
+    })
+  }
+}))
+
 describe('OEM 目录批量对比结果映射', () => {
-  it('去除空格但保留 OEM 编号中的连字符和斜线并保留用户顺序', () => {
+  it('忽略 OEM 编号分隔符并按用户顺序映射结果', () => {
     const selected = ['6IOA 35/6', 'AB-120']
     const returned = [
-      { oemNo1: 'AB-120', oemNo1Display: 'AB-120' },
-      { oemNo1: '6IOA35/6', oemNo1Display: '6IOA 35/6' }
+      { oemNo1: 'AB/120', oemNo1Display: 'AB/120' },
+      { oemNo1: '6IOA356', oemNo1Display: '6IOA 356' }
     ] as OemCatalogCompareItem[]
 
-    expect(orderCatalogCompareItems(selected, returned).map((item) => item.oemNo1Display))
-      .toEqual(['6IOA 35/6', 'AB-120'])
+    const result = mapCatalogCompareResults(selected, returned)
+    expect(result.items.map((item) => item.oemNo1Display)).toEqual(['6IOA 356', 'AB/120'])
+    expect(result.notFound).toEqual([])
   })
 
-  it('不会把标点不同的 OEM 编号映射成同一产品', () => {
-    const selected = ['AB-120']
+  it('显式返回未匹配编号，同时保留已匹配记录', () => {
+    const selected = ['SH-56212', 'MISSING_1']
     const returned = [
-      { oemNo1: 'AB/120', oemNo1Display: 'AB/120' }
+      { oemNo1: 'SH56212', oemNo1Display: 'SH 56212' }
     ] as OemCatalogCompareItem[]
 
-    expect(orderCatalogCompareItems(selected, returned)).toEqual([])
+    expect(mapCatalogCompareResults(selected, returned)).toEqual({
+      items: returned,
+      notFound: ['MISSING_1']
+    })
+  })
+
+  it('不会因同一 OEM 的不同分隔符重复显示对比列', () => {
+    const selected = ['SH-56212', 'SH 56212']
+    const returned = [
+      { oemNo1: 'SH56212', oemNo1Display: 'SH 56212' }
+    ] as OemCatalogCompareItem[]
+
+    const result = mapCatalogCompareResults(selected, returned)
+    expect(result.items).toEqual(returned)
+    expect(result.notFound).toEqual([])
+  })
+
+  it('页面同时显示命中表格和未匹配编号', async () => {
+    const wrapper = mount(AdminOemCatalogCompareView, {
+      global: { stubs: { ElButton: { template: '<button><slot /></button>' } } }
+    })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="oem-compare-not-found"]').text()).toContain('MISSING_1')
+    expect(wrapper.text()).toContain('2 / 3 个目录记录已匹配')
+    expect(wrapper.findAll('table tbody tr')[0].findAll('td')).toHaveLength(2)
   })
 })

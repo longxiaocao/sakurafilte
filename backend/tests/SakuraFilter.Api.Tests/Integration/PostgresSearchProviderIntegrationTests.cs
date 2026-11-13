@@ -400,6 +400,110 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await exactOemTask);
     }
 
+    [Theory]
+    [InlineData("SH56212")]
+    [InlineData("SH 56212")]
+    [InlineData("SH-56212")]
+    public async Task LoadOemExactBoostHitsAsync_MatchesNormalizedPrimaryOem2(string query)
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        var product = await db.Products.SingleAsync(p => p.Mr1 == "MR10001");
+        product.Oem2 = "SH 56212";
+        await db.SaveChangesAsync();
+
+        var provider = new MeiliSearchProvider(
+            Options.Create(new MeiliSearchOptions { Endpoint = "http://127.0.0.1:7700" }),
+            NullLogger<MeiliSearchProvider>.Instance,
+            db);
+        var search = (Task<List<AggregateSearchHit>>)typeof(MeiliSearchProvider)
+            .GetMethod("LoadOemExactBoostHitsAsync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(provider, new object[] { query, CancellationToken.None })!;
+
+        var hit = Assert.Single(await search);
+        Assert.Equal(product.Id, hit.ProductId);
+        Assert.Equal("SH 56212", hit.Oem2);
+    }
+
+    [Fact]
+    public async Task LoadOemExactBoostHitsAsync_ContinuesToMatchCrossReferenceOem3()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        var product = await db.Products.SingleAsync(p => p.Mr1 == "MR10001");
+        var provider = new MeiliSearchProvider(
+            Options.Create(new MeiliSearchOptions { Endpoint = "http://127.0.0.1:7700" }),
+            NullLogger<MeiliSearchProvider>.Instance,
+            db);
+        var search = (Task<List<AggregateSearchHit>>)typeof(MeiliSearchProvider)
+            .GetMethod("LoadOemExactBoostHitsAsync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(provider, new object[] { "BOSCH001", CancellationToken.None })!;
+
+        var hit = Assert.Single(await search);
+        Assert.Equal(product.Id, hit.ProductId);
+        Assert.Equal("BOSCH-001", Assert.Single(hit.OemList).OemNo3);
+    }
+
+    [Fact]
+    public async Task LoadOemExactBoostHitsAsync_MatchesPrimaryOem2WhenMr1IsEmpty()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        var product = await db.Products.SingleAsync(p => p.Mr1 == "MR10001");
+        product.Mr1 = null;
+        product.Oem2 = "SH 56212";
+        await db.SaveChangesAsync();
+
+        var provider = new MeiliSearchProvider(
+            Options.Create(new MeiliSearchOptions { Endpoint = "http://127.0.0.1:7700" }),
+            NullLogger<MeiliSearchProvider>.Instance,
+            db);
+        var search = (Task<List<AggregateSearchHit>>)typeof(MeiliSearchProvider)
+            .GetMethod("LoadOemExactBoostHitsAsync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(provider, new object[] { "SH56212", CancellationToken.None })!;
+
+        var hit = Assert.Single(await search);
+        Assert.Equal(product.Id, hit.ProductId);
+        Assert.Equal(string.Empty, hit.Mr1);
+        Assert.Equal("SH 56212", hit.Oem2);
+    }
+
+    [Fact]
+    public async Task AggregateSearchAsync_IncludesExactOemSupplementInHitsAndTotal()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        var product = await db.Products.SingleAsync(p => p.Mr1 == "MR10001");
+        product.Mr1 = null;
+        product.Oem2 = "SH 56212";
+        await db.SaveChangesAsync();
+
+        using var meiliHandler = new StaticMeiliHandler("""
+            {"hits":[],"query":"SH56212","processingTimeMs":1,"limit":20,"offset":0,"estimatedTotalHits":0,"facetDistribution":{}}
+            """);
+        var provider = new MeiliSearchProvider(
+            Options.Create(new MeiliSearchOptions { Endpoint = "http://127.0.0.1:7700" }),
+            NullLogger<MeiliSearchProvider>.Instance,
+            db,
+            meiliHandler);
+
+        var result = await provider.AggregateSearchAsync(new AggregateSearchRequest(
+            Q: "SH56212", Page: 1, PageSize: 20));
+
+        var hit = Assert.Single(result.Hits);
+        Assert.Equal(product.Id, hit.ProductId);
+        Assert.Equal("SH 56212", hit.Oem2);
+        Assert.Equal(1, result.Total);
+    }
+
     [Fact]
     public async Task AggregateSearchAsync_HidesSoftDeletedBrandFromFiltersAndOemList()
     {
@@ -852,5 +956,16 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
             return Task.FromException<HttpResponseMessage>(
                 new MeilisearchCommunicationError("Meili request canceled", new HttpRequestException("connection closed")));
         }
+    }
+
+    private sealed class StaticMeiliHandler(string responseJson) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(responseJson, System.Text.Encoding.UTF8, "application/json")
+            });
     }
 }

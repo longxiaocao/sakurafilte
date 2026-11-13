@@ -75,6 +75,72 @@ public sealed class AdminOemCatalogCompareIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task ProductDetail_ResolvesUniqueSeparatorAliasToCanonicalOem()
+    {
+        if (_connectionString is null)
+        {
+            _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests");
+            return;
+        }
+
+        var suffix = Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
+        var canonicalOem = $"ALIAS{suffix}";
+        var requestedAlias = $"ALIAS-{suffix}";
+        var batchId = await CreateCatalogProductAsync(canonicalOem);
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        try
+        {
+            using var host = await CreateHostAsync(dataSource);
+            var response = await host.GetTestClient().GetAsync(
+                $"/api/admin/oem-catalog/products/{Uri.EscapeDataString(requestedAlias)}");
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            body.RootElement.GetProperty("oemNo1").GetString().Should().Be(canonicalOem);
+        }
+        finally
+        {
+            await DeleteCatalogProductAsync(canonicalOem, batchId);
+        }
+    }
+
+    [Fact]
+    public async Task ProductDetail_RejectsAmbiguousSeparatorAlias()
+    {
+        if (_connectionString is null)
+        {
+            _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests");
+            return;
+        }
+
+        var suffix = Guid.NewGuid().ToString("N")[..10].ToUpperInvariant();
+        var firstOem = $"AMB{suffix} 1/23";
+        var secondOem = $"AMB{suffix} 12/3";
+        var firstBatchId = await CreateCatalogProductAsync(firstOem);
+        var secondBatchId = await CreateCatalogProductAsync(secondOem);
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        try
+        {
+            using var host = await CreateHostAsync(dataSource);
+            var exactResponse = await host.GetTestClient().GetAsync(
+                $"/api/admin/oem-catalog/products/{Uri.EscapeDataString(firstOem)}");
+            exactResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+
+            var response = await host.GetTestClient().GetAsync(
+                $"/api/admin/oem-catalog/products/AMB{suffix}123");
+
+            response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            body.RootElement.GetProperty("code").GetString().Should().Be("OEM_CATALOG_OEM_ALIAS_AMBIGUOUS");
+        }
+        finally
+        {
+            await DeleteCatalogProductAsync(firstOem, firstBatchId);
+            await DeleteCatalogProductAsync(secondOem, secondBatchId);
+        }
+    }
+
     private static async Task<IHost> CreateHostAsync(NpgsqlDataSource dataSource)
     {
         return await new HostBuilder()

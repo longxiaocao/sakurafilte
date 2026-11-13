@@ -505,6 +505,9 @@ public class MeiliSearchProvider : ISearchProvider
                 .Select(t => t.Hit))
             .ToList();
 
+        // PG 精确补位可命中 Meili 当前查询集之外的 OEM，返回总数不能小于实际命中数。
+        total = Math.Max(total, finalHits.Count);
+
         sw.Stop();
         var response = new AggregateSearchResponse(
             Total: total,
@@ -768,9 +771,9 @@ public class MeiliSearchProvider : ISearchProvider
     }
 
     /// <summary>
-    /// V3(2026-08-25): OEM 精确子串补位 — 搜含数字的 OEM 号时, Meili typo 数字容错产生大量
-    ///   误匹配 (如 '1002390' 71 命中, 精确产品 MR00839317 排第 71 位).
-    ///   本方法从 PG 按 oem_no_3 ILIKE %q% 精确子串匹配, 强制排最前 (精确 OEM 优先于 typo 匹配).
+    /// V3(2026-08-25): OEM 精确补位 — 搜含数字的 OEM 号时, Meili typo 数字容错会产生大量
+    ///   近似匹配. OEM3 保留归一化子串匹配; 产品主表 OEM2 按归一化完整编号匹配,
+    ///   让空格/连字符等输入差异不影响精确优先级.
     ///   与白名单补位同模式: 数量级小, 构造成本可忽略; 失败降级为空 (不阻塞主搜索).
     /// </summary>
     private async Task<List<AggregateSearchHit>> LoadOemExactBoostHitsAsync(string queryLower, CancellationToken ct)
@@ -780,20 +783,25 @@ public class MeiliSearchProvider : ISearchProvider
             var normalizedQuery = OemSearchNormalizer.Normalize(queryLower);
             if (normalizedQuery.Length == 0) return new List<AggregateSearchHit>();
             string likePattern = "%" + normalizedQuery + "%";
-            // V3(2026-08-25): Join Products 取真实 ProductName1/Type/Mr1 — 之前误用 xrefs 冗余字段
+            // Join Products 取主表 OEM2/ProductName1/Type/MR1, MR1 可为空且不是 OEM 搜索锚点.
             //   (xrefs.product_name_1 是 ETL 导入时的冗余列, 与 products 不一致, 如 MR00839317 真实是 OIL FILTER
             //    但 xrefs 里出现 FUEL/AIR/PETROL/WATER SEPARATOR 等多种值)
             var rows = await _db.CrossReferences.FromSqlRaw(@"
                     SELECT x.*, x.xmin FROM cross_references x
-                    WHERE is_discontinued = false
-                      AND upper(regexp_replace(oem_no_3, '[^A-Za-z0-9]', '', 'g')) LIKE @normalizedPattern",
-                    new NpgsqlParameter("@normalizedPattern", NpgsqlDbType.Text) { Value = likePattern })
+                    INNER JOIN products p ON p.id = x.product_id
+                    WHERE x.is_discontinued = false
+                      AND (
+                          upper(regexp_replace(x.oem_no_3, '[^A-Za-z0-9]', '', 'g')) LIKE @normalizedPattern
+                          OR upper(regexp_replace(p.oem_2, '[^A-Za-z0-9]', '', 'g')) = @normalizedQuery
+                      )",
+                    new NpgsqlParameter("@normalizedPattern", NpgsqlDbType.Text) { Value = likePattern },
+                    new NpgsqlParameter("@normalizedQuery", NpgsqlDbType.Text) { Value = normalizedQuery })
                 .AsNoTracking()
                 .OrderBy(x => x.SortOrder)
                 .Take(30)  // 精确子串匹配上限 30, 防极端输入扫全表
                 .Join(_db.Products.AsNoTracking(), x => x.ProductId, p => p.Id, (x, p) => new
                 {
-                    x.ProductId, x.SortOrder, x.OemBrand, x.OemNo3, x.Oem2, x.MachineType,
+                    x.ProductId, x.SortOrder, x.OemBrand, x.OemNo3, x.Oem2, x.MachineType, ProductOem2 = p.Oem2,
                     p.ProductName1, p.Mr1, p.Type
                 })
                 .ToListAsync(ct);
@@ -805,18 +813,16 @@ public class MeiliSearchProvider : ISearchProvider
             var result = new List<AggregateSearchHit>(best.Count);
             foreach (var r in best)
             {
-                if (string.IsNullOrWhiteSpace(r.Mr1))
-                    continue;
                 var oemList = new List<AggregateOemItem>
                 {
                     new(r.OemBrand, r.OemNo3, r.Oem2, r.SortOrder, r.MachineType, true, null)
                 };
                 result.Add(new AggregateSearchHit(
                     ProductId: r.ProductId,
-                    Mr1: r.Mr1,
+                    Mr1: r.Mr1 ?? "",
                     ProductName1: r.ProductName1,
                     ProductName2: null,
-                    Oem2: r.Oem2,
+                    Oem2: r.ProductOem2 ?? r.Oem2,
                     Type: r.Type ?? r.ProductName1 ?? "UNKNOWN",
                     Remark: null,
                     Media: null,

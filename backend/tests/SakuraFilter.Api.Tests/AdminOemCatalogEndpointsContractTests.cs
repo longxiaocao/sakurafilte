@@ -48,7 +48,12 @@ public class AdminOemCatalogEndpointsContractTests
         endpoint.Should().Contain("MapGet(\"/products/{**oemNo1}\"");
         endpoint.Should().Contain("MapGet(\"/products/xrefs/{**oemNo1}\"");
         endpoint.Should().Contain("MapGet(\"/products/applications/{**oemNo1}\"");
-        endpoint.Should().Contain("WHERE p.oem_key = catalog.normalize_oem_no1(@oem_no_1)");
+        var detailRoute = endpoint.Substring(endpoint.IndexOf("MapGet(\"/products/{**oemNo1}\"", StringComparison.Ordinal));
+        detailRoute = detailRoute[..detailRoute.IndexOf("MapGet(\"/products/xrefs/{**oemNo1}\"", StringComparison.Ordinal)];
+        detailRoute.Should().Contain("SELECT oem_key FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@oem_no_1)");
+        detailRoute.Should().Contain("regexp_replace(upper(oem_key), '[^[:alnum:]]', '', 'g') = @compact_key");
+        detailRoute.Should().Contain("OEM_CATALOG_OEM_ALIAS_AMBIGUOUS");
+        detailRoute.Should().Contain("WHERE p.oem_key = @oem_no_1");
         endpoint.Should().Contain("WHERE oem_key = catalog.normalize_oem_no1(@oem_no_1)");
         endpoint.Should().Contain("MapGet(\"/quality/conflicts\"");
         endpoint.Should().Contain("MapGet(\"/quality/missing-oem\"");
@@ -135,6 +140,39 @@ public class AdminOemCatalogEndpointsContractTests
             current.Should().BeGreaterThan(lastIndex, $"{field} 应按契约顺序返回");
             lastIndex = current;
         }
+    }
+
+    [Fact]
+    public void ProductManagement_UnfilteredItemsUseKeyPageBeforeJsonMerge()
+    {
+        var endpoint = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));
+
+        endpoint.Should().Contain("var itemsSql = hasManagementFilters");
+        endpoint.Should().Contain("BuildProductManagementItemsSqlFastPath()");
+        var fastPath = endpoint.Substring(endpoint.IndexOf("private static string BuildProductManagementItemsSqlFastPath", StringComparison.Ordinal));
+        fastPath.Should().Contain("SELECT id, oem_no_1_display, oem_no_1_normalized");
+        fastPath.Should().Contain("ORDER BY oem_no_1_normalized");
+        fastPath.Should().Contain("LIMIT @limit OFFSET @offset");
+        fastPath.IndexOf("LIMIT @limit OFFSET @offset", StringComparison.Ordinal)
+            .Should().BeLessThan(fastPath.IndexOf("string_agg", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ProductManagementTypeahead_PrioritizesNormalizedPrefixMatchesBeforeOtherContainsMatches()
+    {
+        var endpoint = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));
+        var typeaheadRoute = endpoint.Substring(endpoint.IndexOf("MapGet(\"/product-management/typeahead\"", StringComparison.Ordinal));
+        typeaheadRoute = typeaheadRoute[..typeaheadRoute.IndexOf("MapGet(\"/product-management\"", StringComparison.Ordinal)];
+
+        // q=LIN 时，LINDE 必须排在仅包含 LIN 的候选之前，避免 LIMIT 20 将前缀候选截断。
+        endpoint.Split("LIKE @query || '%' THEN 0 ELSE 1 END", StringSplitOptions.None).Length.Should().Be(8,
+            "5 个直写字段和 2 个共享 SQL 生成函数都必须以规范化前缀优先排序");
+        endpoint.Split("AS prefix_rank", StringSplitOptions.None).Length.Should().Be(8,
+            "PostgreSQL 的 DISTINCT 查询必须投影排序表达式，避免联想接口在运行时返回 500");
+        typeaheadRoute.Should().Contain("END AS prefix_rank");
+        typeaheadRoute.Should().Contain("ORDER BY prefix_rank");
+        typeaheadRoute.Should().Contain("ManagementTypeaheadSql");
+        typeaheadRoute.Should().Contain("ManagementSpecTypeaheadSql");
     }
 
     [Theory]

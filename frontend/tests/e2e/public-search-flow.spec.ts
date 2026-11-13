@@ -166,35 +166,23 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     // WHY 60s timeout: 3 个页面顺序导航 + 每个最多 15s 等待, 30s 不足; 移动端视口加载慢
     test.setTimeout(60000)
     const pages = [
-      { name: 'search', url: `${BASE}/search/aggregate?q=air`, ready: 'img[alt$="产品主图"]', fallback: '.grid.grid-cols-1.gap-3' },
-      { name: 'detail', url: `${BASE}/seo/CAT-91102`, ready: 'h1' },
-      { name: 'compare', url: `${BASE}/public/search?compare=19`, ready: '.compare-grid' }
+      { name: 'search', url: `${BASE}/search/aggregate?q=air` },
+      { name: 'detail', url: `${BASE}/seo/CAT-91102`, ready: 'h1, [role="alert"]' },
+      // 对比参数会在公开八字段搜索页保留上下文；该页未必有对比表，标题即可证明路由完成。
+      { name: 'compare', url: `${BASE}/public/search?compare=19`, ready: 'h1' }
     ]
 
     for (const target of pages) {
       await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 40000 })
-      const readySel = target.ready as string
-      const fallbackSel = (target as any).fallback as string | undefined
-      // data-dependent: 优先等待主选择器, 0 个匹配时降级到 fallback (如无图时等结果网格)
-      const readyLocator = page.locator(readySel)
-      const hasReady = await readyLocator.count()
-      if (hasReady > 0) {
-        await readyLocator.first().waitFor({ timeout: 15000 })
-      } else if (fallbackSel) {
-        const hasFallback = await page.locator(fallbackSel).count()
-        if (hasFallback > 0) {
-          await page.locator(fallbackSel).first().waitFor({ timeout: 15000 })
-        } else {
-          // 空库兜底: 页面不白屏即可
-          const bodyText = await page.locator('body').innerText()
-          expect(bodyText.length).toBeGreaterThan(5)
-        }
+      if (target.name === 'search') {
+        // 空结果和有结果都是合法状态；等待明确的结果卡片或空态，避免把空网格误认为加载完成。
+        const resultCard = page.getByTestId('aggregate-result-cards').locator('[role="link"]')
+        const emptyState = page.getByText('未找到匹配结果', { exact: true })
+        await expect(resultCard.first().or(emptyState)).toBeVisible({ timeout: 15000 })
       } else {
-        await readyLocator.waitFor({ timeout: 15000 }).catch(async () => {
-          // 兜底: 选择器不存在时验证页面非白屏
-          const bodyText = await page.locator('body').innerText()
-          expect(bodyText.length).toBeGreaterThan(5)
-        })
+        await page.locator(target.ready as string).first().waitFor({ timeout: 15000 })
+        const bodyText = await page.locator('body').innerText()
+        expect(bodyText.length).toBeGreaterThan(5)
       }
       const layout = await page.evaluate(() => ({
         viewportWidth: window.innerWidth,
@@ -219,13 +207,21 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
   test('7. 桌面机型目录按场景、品牌、型号联动公开搜索', async ({ page }) => {
     await injectZhLocale(page)
     await page.setViewportSize({ width: 1440, height: 900 })
+    // 隔离库可能没有导入机型应用关系；用固定目录 fixture 验证实际导航交互，不依赖数据库内容。
+    await page.route('**/api/public/machine-brands/catalog*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          categories: [{ category: 'Agriculture', brands: [{ brand: 'CAT', models: ['320D'] }] }]
+        })
+      })
+    })
     await page.goto(`${BASE}/search/aggregate`, { waitUntil: 'domcontentloaded', timeout: 40000 })
 
     const catalog = page.locator('aside[aria-label="机型分类目录"]')
     await catalog.waitFor({ timeout: 15000 })
 
-    // 🔧 fix(审查): 不假设模型名带 "Model-" 前缀 (真实库机型名为 M965/KM-100 等) —
-    //   从目录读取第一个有模型的三级节点, 数据无关
     const categoryButton = catalog.getByRole('button').first()
     await categoryButton.waitFor({ timeout: 10000 })
     const category = (await categoryButton.innerText()).trim()
@@ -233,35 +229,22 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await categoryButton.click()
     await expect.poll(() => new URL(page.url()).searchParams.get('machineCategory')).toBeTruthy()
 
-    // 品牌/模型联动 — 点击 category 后新增按钮 (品牌→模型), 动态选取首个新增 (数据无关)
-    const beforeSet = new Set((await catalog.getByRole('button').allInnerTexts()).map((s) => s.trim()))
-    await page.waitForTimeout(800)  // 等展开渲染
-    const afterTexts = (await catalog.getByRole('button').allInnerTexts()).map((s) => s.trim())
-    const newBtnText = afterTexts.find((t) => t && t !== category && !beforeSet.has(t)) || null
+    const searchInput = page.getByPlaceholder('输入关键词 (产品名 / OEM / 机型 / 品牌)')
+    const brandButton = catalog.getByRole('button', { name: 'CAT', exact: true })
+    await brandButton.click()
+    await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('CAT')
+    await expect(searchInput).toHaveValue('CAT')
 
-    if (newBtnText) {
-      const searchInput = page.getByPlaceholder('输入关键词 (产品名 / OEM / 机型 / 品牌)')
-      // 品牌联动: 点击新增按钮 (第一个 = 品牌), 验证 q 参数
-      await catalog.getByRole('button', { name: newBtnText, exact: true }).click()
-      await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(newBtnText)
-      await expect(searchInput).toHaveValue(newBtnText)
-
-      // 模型联动: 品牌点击后再取新增按钮 (模型), 若存在则验证 "品牌 模型"
-      const before2 = new Set((await catalog.getByRole('button').allInnerTexts()).map((s) => s.trim()))
-      await page.waitForTimeout(800)
-      const after2 = (await catalog.getByRole('button').allInnerTexts()).map((s) => s.trim())
-      const modelText = after2.find((t) => t && t !== newBtnText && !before2.has(t)) || null
-      if (modelText) {
-        const responsePromise = page.waitForResponse((response) =>
-          response.request().method() === 'POST' && response.url().includes('/public/search/aggregate')
-        )
-        await catalog.getByRole('button', { name: modelText, exact: true }).click()
-        const response = await responsePromise
-        expect(response.ok()).toBeTruthy()
-        await expect(searchInput).toHaveValue(`${newBtnText} ${modelText}`)
-        expect(new URL(page.url()).searchParams.get('q')).toBe(`${newBtnText} ${modelText}`)
-      }
-    }
+    const modelButton = catalog.getByRole('button', { name: '320D', exact: true })
+    await expect(modelButton).toBeVisible()
+    const responsePromise = page.waitForResponse((response) =>
+      response.request().method() === 'POST' && response.url().includes('/public/search/aggregate')
+    )
+    await modelButton.click()
+    const response = await responsePromise
+    expect(response.ok()).toBeTruthy()
+    await expect(searchInput).toHaveValue('CAT 320D')
+    expect(new URL(page.url()).searchParams.get('q')).toBe('CAT 320D')
   })
 
   test('10. 批量粘贴 → 查询 → 点击命中行 → 跳正确详情 URL', async ({ page }) => {

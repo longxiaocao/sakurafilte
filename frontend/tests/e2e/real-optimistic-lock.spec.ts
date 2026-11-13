@@ -29,7 +29,6 @@
 //   cd frontend
 //   npx playwright test tests/e2e/real-optimistic-lock.spec.ts
 //   npx playwright test tests/e2e/real-optimistic-lock.spec.ts --headed  # 调试时观察 UI
-//   TEST_PRODUCT_ID=123 npx playwright test tests/e2e/real-optimistic-lock.spec.ts  # 指定产品 ID
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
 import { requireIsolatedMutationEnv } from './helpers/isolated-env'
 
@@ -41,7 +40,6 @@ const ADMIN_USER = process.env.ADMIN_USER || 'admin'
 const ADMIN_PWD = process.env.ADMIN_PWD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
 
 // 可指定测试产品 ID (不指定则动态查找带 oemNo3 的产品)
-const TEST_PRODUCT_ID = Number(process.env.TEST_PRODUCT_ID || 0)
 
 // 1x1 透明 PNG (复用 admin-product-image-upload.spec.ts 模式, 用于 setInputFiles 上传)
 //   WHY 用 buffer 而非 product-placeholder.svg: SVG (image/svg+xml) 可能被后端拒绝,
@@ -101,57 +99,6 @@ async function injectAuthState(page: Page, login: {
     localStorage.setItem('sakura_locale', 'zh-CN')
     localStorage.setItem('sakura_admin_auth', payload)
   }, json)
-}
-
-// 查找一个带 crossReference (oemNo3) 的产品 (主图上传需要 OEM 3)
-//   如指定 TEST_PRODUCT_ID 则优先使用；否则从搜索结果中查找，无可用样本时返回 null
-async function findProductWithOem3(
-  request: APIRequestContext,
-  token: string,
-  preferredId: number
-): Promise<{ id: number; imageAnchor: string; mr1: string; oem2: string } | null> {
-  // 如指定了产品 ID, 直接获取并验证
-  if (preferredId > 0) {
-    const resp = await request.get(`${BACKEND}/api/admin/products/${preferredId}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      timeout: 10000
-    })
-    if (resp.ok()) {
-      const p = await resp.json()
-      // 验证有 crossReference (oemNo3), 否则主图上传用例无法执行
-      if (p.crossReferences && p.crossReferences.some((x: any) => x.oemNo3)) {
-        return { id: p.id, imageAnchor: p.oemNoDisplay || p.mr1 || '', mr1: p.mr1 || '', oem2: p.oem2 || '' }
-      }
-    }
-    // 指定 ID 无效或无 oemNo3, 继续动态查找
-    console.warn(`[findProduct] 指定的 TEST_PRODUCT_ID=${preferredId} 无效或无 oemNo3, 改为动态查找`)
-  }
-
-  // 动态查找: GET /api/admin/products/search, 遍历找带 oemNo3 的产品
-  const searchResp = await request.get(`${BACKEND}/api/admin/products/search?page=1&pageSize=50`, {
-    headers: { Authorization: `Bearer ${token}` },
-    timeout: 15000
-  })
-  if (!searchResp.ok()) {
-    throw new Error(`搜索产品失败: ${searchResp.status()} ${await searchResp.text()}`)
-  }
-  const searchBody = await searchResp.json()
-  const items = searchBody.items || []
-  if (items.length === 0) return null
-
-  // 遍历产品, 找带 crossReference (oemNo3) 的
-  for (const item of items) {
-    const detailResp = await request.get(`${BACKEND}/api/admin/products/${item.id}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      timeout: 10000
-    })
-    if (!detailResp.ok()) continue
-    const p = await detailResp.json()
-    if (p.crossReferences && p.crossReferences.some((x: any) => x.oemNo3)) {
-      return { id: p.id, imageAnchor: p.oemNoDisplay || p.mr1 || '', mr1: p.mr1 || '', oem2: p.oem2 || '' }
-    }
-  }
-  return null
 }
 
 // 隔离库无样本时创建短生命周期产品，专门覆盖 MR.1 为空、OEM NO 1 可用的真实表单和图片路径。
@@ -301,12 +248,9 @@ test.describe.serial('产品乐观锁并发冲突 E2E (SakuraFilter)', () => {
     requireIsolatedMutationEnv('real-optimistic-lock')
     // 登录获取 admin JWT token
     adminLogin = await loginViaApi(request, ADMIN_USER, ADMIN_PWD)
-    // 找一个带 crossReference (oemNo3) 的产品 (主图上传用例需要)
-    let product = await findProductWithOem3(request, adminLogin!.accessToken, TEST_PRODUCT_ID)
-    if (!product) {
-      product = await createTemporaryProduct(request, adminLogin!.accessToken)
-      createdTemporaryProduct = true
-    }
+    // 使用本专项独占的临时产品，避免共享种子数据让 OEM2 恢复断言受其他测试影响。
+    const product = await createTemporaryProduct(request, adminLogin!.accessToken)
+    createdTemporaryProduct = true
     testProductId = product.id
     testImageAnchor = product.imageAnchor
     if (!testImageAnchor) test.skip(true, '隔离测试产品缺少 OEM NO 1 图片锚点')

@@ -144,8 +144,17 @@ test.describe('P1-E2E-3 管理员产品管理流程 (用户视角)', () => {
         ]
       } })
     })
-    await page.route('**/api/public/product/**', async (route) => {
-      await route.fulfill({ json: { id: 0, oemNoDisplay: '6IOA 35/6', productName1: 'Hydraulic Filter', crossReferences: [], machineApplications: [], images: [] } })
+    await page.route('**/api/admin/oem-catalog/summary', async (route) => {
+      await route.fulfill({ json: { lastPublishedBatchId: 1, oemProductCount: 2, productWithSpecCount: 1, crossReferenceCount: 3, machineApplicationCount: 4, activeMr1MappingCount: 0 } })
+    })
+    await page.route('**/api/admin/oem-catalog/products?**', async (route) => {
+      await route.fulfill({ json: { page: 1, pageSize: 50, total: 1, items: [{ oemNo1: '6IOA 35/6', oemNo1Display: '6IOA 35/6', productNameCandidates: ['Hydraulic Filter'], specConflictFieldCount: 0, sourceBatchId: 1, updatedAt: '2026-09-28T00:00:00Z', crossReferenceCount: 1, machineApplicationCount: 0, activeMr1: null }] } })
+    })
+    await page.route('**/api/admin/oem-catalog/products/6IOA%2035%2F6', async (route) => {
+      await route.fulfill({ json: { oemNo1: '6IOA 35/6', oemNo1Display: '6IOA 35/6', productNameCandidates: ['Hydraulic Filter'], specPayload: { d1: '80' }, specConflictFieldCount: 0, sourceBatchId: 1, createdAt: '2026-09-28T00:00:00Z', updatedAt: '2026-09-28T00:00:00Z', crossReferenceCount: 1, machineApplicationCount: 0, activeMr1: null } })
+    })
+    await page.route('**/api/admin/oem-catalog/products/xrefs/**', async (route) => {
+      await route.fulfill({ json: { page: 1, pageSize: 20, total: 1, items: [{ productName1: 'Hydraulic Filter', oemBrand: 'MANN', oemNo3: 'HF-001', sourceRowNos: [101], mergedSourceRowCount: 1 }] } })
     })
     await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 15000 })
     const search = page.getByTestId('admin-search-oem2')
@@ -154,8 +163,10 @@ test.describe('P1-E2E-3 管理员产品管理流程 (用户视角)', () => {
     const row = page.getByRole('row').filter({ hasText: '6IOA 35/6' }).last()
     await expect(row).toBeVisible({ timeout: 15000 })
     await row.getByRole('button', { name: '查看' }).click()
-    await expect(page).toHaveURL(/\/seo\//, { timeout: 15000 })
-    await expect(page.getByText('6IOA 35/6').first()).toBeVisible()
+    await expect(page).toHaveURL(/\/admin\/oem-catalog\?.*oemNo1=6IOA/, { timeout: 15000 })
+    await expect(page.getByText('OEM 目录详情', { exact: true })).toBeVisible()
+    await expect(page.getByText('HF-001')).toBeVisible()
+    await expect(page.getByText('MR.1 当前为空').first()).toBeVisible()
     await page.goBack({ waitUntil: 'domcontentloaded' })
     await expect(page).toHaveURL(/\/admin\/products/)
     await expect(search).toHaveValue('6IOA 35/6')

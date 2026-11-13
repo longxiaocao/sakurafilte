@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { oemCatalogApi } from '@/api'
 import type { OemCatalogProduct, OemCatalogProductDetail, OemCatalogSummary, OemCatalogCrossReference, OemCatalogApplication } from '@/api/types'
 
+const route = useRoute()
 const loading = ref(false)
 const detailLoading = ref(false)
 const summary = ref<OemCatalogSummary | null>(null)
@@ -12,7 +14,9 @@ const rows = ref([] as Awaited<ReturnType<typeof oemCatalogApi.list>>['items'])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 50
-const query = ref('')
+const requestedOemNo1 = typeof route.query.oemNo1 === 'string' ? route.query.oemNo1 : ''
+const query = ref(requestedOemNo1)
+const pendingDetailOemNo1 = ref(requestedOemNo1)
 const drawerOpen = ref(false)
 const detail = ref<OemCatalogProductDetail | null>(null)
 const detailTab = ref('xrefs')
@@ -46,6 +50,16 @@ async function load() {
     summary.value = nextSummary
     rows.value = result.items
     total.value = result.total
+    if (pendingDetailOemNo1.value) {
+      const requested = pendingDetailOemNo1.value
+      const matched = result.items.find((item) =>
+        item.oemNo1 === requested || item.oemNo1Display === requested
+      )
+      if (matched) {
+        pendingDetailOemNo1.value = ''
+        await openDetail(matched.oemNo1)
+      }
+    }
   } catch (error: unknown) {
     ElMessage.error(errorDetail(error, 'OEM 目录暂不可用'))
   } finally {

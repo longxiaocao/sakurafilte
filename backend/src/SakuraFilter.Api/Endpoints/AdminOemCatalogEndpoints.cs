@@ -127,14 +127,16 @@ public static class AdminOemCatalogEndpoints
             var sql = field?.Trim() switch
             {
                 "oemNo1" => """
-                    SELECT DISTINCT oem_no_1_display
+                    SELECT DISTINCT oem_no_1_display,
+                           CASE WHEN regexp_replace(lower(oem_no_1_display), '[^[:alnum:]]', '', 'g') LIKE @query || '%' THEN 0 ELSE 1 END AS prefix_rank
                     FROM catalog.oem_products
                     WHERE regexp_replace(lower(oem_no_1_display), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
-                    ORDER BY oem_no_1_display
+                    ORDER BY prefix_rank, oem_no_1_display
                     LIMIT 20;
                     """,
                 "productName1" => """
-                    SELECT DISTINCT candidate
+                    SELECT DISTINCT candidate,
+                           CASE WHEN regexp_replace(lower(candidate), '[^[:alnum:]]', '', 'g') LIKE @query || '%' THEN 0 ELSE 1 END AS prefix_rank
                     FROM catalog.oem_products p
                     LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
                     CROSS JOIN LATERAL jsonb_array_elements_text(
@@ -142,31 +144,34 @@ public static class AdminOemCatalogEndpoints
                              THEN jsonb_build_array(o.override_values->>'productName1')
                              ELSE p.product_name_candidates END) AS candidate
                     WHERE regexp_replace(lower(candidate), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
-                    ORDER BY candidate
+                    ORDER BY prefix_rank, candidate
                     LIMIT 20;
                     """,
                 "productName2" => """
-                    SELECT DISTINCT product_name_2
+                    SELECT DISTINCT product_name_2,
+                           CASE WHEN regexp_replace(lower(product_name_2), '[^[:alnum:]]', '', 'g') LIKE @query || '%' THEN 0 ELSE 1 END AS prefix_rank
                     FROM catalog.oem_machine_applications
                     WHERE product_name_2 IS NOT NULL
                       AND regexp_replace(lower(product_name_2), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
-                    ORDER BY product_name_2
+                    ORDER BY prefix_rank, product_name_2
                     LIMIT 20;
                     """,
                 "oemBrand" => """
-                    SELECT DISTINCT oem_brand
+                    SELECT DISTINCT oem_brand,
+                           CASE WHEN regexp_replace(lower(oem_brand), '[^[:alnum:]]', '', 'g') LIKE @query || '%' THEN 0 ELSE 1 END AS prefix_rank
                     FROM catalog.oem_cross_references
                     WHERE oem_brand IS NOT NULL
                       AND regexp_replace(lower(oem_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
-                    ORDER BY oem_brand
+                    ORDER BY prefix_rank, oem_brand
                     LIMIT 20;
                     """,
                 "oemNo3" => """
-                    SELECT DISTINCT oem_no_3
+                    SELECT DISTINCT oem_no_3,
+                           CASE WHEN regexp_replace(lower(oem_no_3), '[^[:alnum:]]', '', 'g') LIKE @query || '%' THEN 0 ELSE 1 END AS prefix_rank
                     FROM catalog.oem_cross_references
                     WHERE oem_no_3 IS NOT NULL
                       AND regexp_replace(lower(oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
-                    ORDER BY oem_no_3
+                    ORDER BY prefix_rank, oem_no_3
                     LIMIT 20;
                     """,
                 "machineBrand" => ManagementTypeaheadSql("machine_brand"),
@@ -326,11 +331,27 @@ public static class AdminOemCatalogEndpoints
                 h1Min, h1Max, h2Min, h2Max, h3Min, h3Max, h4Min, h4Max);
             var total = (long)(await countCommand.ExecuteScalarAsync(ct) ?? 0L);
 
-            var itemsSql = BuildProductManagementItemsSql(fromSql);
+            // 无筛选时先按主键取页，避免为深分页的全部产品逐行构造合并 JSON。
+            // WHY: 目录列表默认排序稳定，筛选条件为空时可安全把昂贵的覆盖合并延迟到当前页。
+            var hasManagementFilters = query is not null || productName is not null || productName2Filter is not null
+                || brand is not null || no3 is not null || machineBrandFilter is not null || machineModelFilter is not null
+                || modelNameFilter is not null || engineBrandFilter is not null || engineTypeFilter is not null
+                || mediaFilter is not null || mediaModelFilter is not null || sealingMaterialFilter is not null
+                || efficiency1Filter is not null || d7Filter is not null || d8Filter is not null || category is not null
+                || d1Min is not null || d1Max is not null || d2Min is not null || d2Max is not null
+                || d3Min is not null || d3Max is not null || d4Min is not null || d4Max is not null
+                || h1Min is not null || h1Max is not null || h2Min is not null || h2Max is not null
+                || h3Min is not null || h3Max is not null || h4Min is not null || h4Max is not null;
+            var itemsSql = hasManagementFilters
+                ? BuildProductManagementItemsSql(fromSql)
+                : BuildProductManagementItemsSqlFastPath();
             await using var command = dataSource.CreateCommand(itemsSql);
-            AddManagementFilters(command, query, productName, productName2Filter, brand, no3, machineBrandFilter, machineModelFilter, modelNameFilter, engineBrandFilter, engineTypeFilter,
-                mediaFilter, mediaModelFilter, sealingMaterialFilter, efficiency1Filter, d7Filter, d8Filter, category, tolerance, d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,
-                h1Min, h1Max, h2Min, h2Max, h3Min, h3Max, h4Min, h4Max);
+            if (hasManagementFilters)
+            {
+                AddManagementFilters(command, query, productName, productName2Filter, brand, no3, machineBrandFilter, machineModelFilter, modelNameFilter, engineBrandFilter, engineTypeFilter,
+                    mediaFilter, mediaModelFilter, sealingMaterialFilter, efficiency1Filter, d7Filter, d8Filter, category, tolerance, d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,
+                    h1Min, h1Max, h2Min, h2Max, h3Min, h3Max, h4Min, h4Max);
+            }
             command.Parameters.AddWithValue("limit", normalizedPageSize);
             command.Parameters.AddWithValue("offset", offset);
             await using var reader = await command.ExecuteReaderAsync(ct);
@@ -568,6 +589,46 @@ public static class AdminOemCatalogEndpoints
             if (normalizedOem is null)
                 return Results.BadRequest(new { code = "OEM_NO_1_REQUIRED", detail = "OEM NO 1 不能为空" });
 
+            const string exactKeySql = "SELECT oem_key FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@oem_no_1)";
+            await using (var exactKeyCommand = dataSource.CreateCommand(exactKeySql))
+            {
+                exactKeyCommand.Parameters.AddWithValue("oem_no_1", normalizedOem);
+                normalizedOem = (string?)await exactKeyCommand.ExecuteScalarAsync(ct)!;
+            }
+
+            if (normalizedOem is null)
+            {
+                var compactKey = NormalizeCatalogOemKey(oemNo1);
+                if (compactKey is null)
+                    return Results.BadRequest(new { code = "OEM_NO_1_REQUIRED", detail = "OEM NO 1 不能为空" });
+
+                const string aliasSql = """
+                    SELECT oem_key
+                    FROM catalog.oem_products
+                    WHERE regexp_replace(upper(oem_key), '[^[:alnum:]]', '', 'g') = @compact_key
+                    ORDER BY oem_key
+                    LIMIT 2;
+                    """;
+                await using var aliasCommand = dataSource.CreateCommand(aliasSql);
+                aliasCommand.Parameters.AddWithValue("compact_key", compactKey);
+                await using var aliasReader = await aliasCommand.ExecuteReaderAsync(ct);
+                var aliases = new List<string>(2);
+                while (await aliasReader.ReadAsync(ct))
+                    aliases.Add(aliasReader.GetString(0));
+
+                if (aliases.Count > 1)
+                    return Results.Conflict(new
+                    {
+                        code = "OEM_CATALOG_OEM_ALIAS_AMBIGUOUS",
+                        detail = "该编号忽略分隔符后对应多个目录记录，请使用目录中显示的完整 OEM NO 1"
+                    });
+
+                if (aliases.Count == 0)
+                    return Results.NotFound(new { code = "OEM_CATALOG_PRODUCT_NOT_FOUND", detail = "未找到该 OEM NO 1 目录记录" });
+
+                normalizedOem = aliases[0];
+            }
+
             const string sql = """
                 SELECT p.oem_no_1_normalized, p.oem_no_1_display,
                        CASE WHEN o.override_values->>'productName1' IS NOT NULL
@@ -590,7 +651,7 @@ public static class AdminOemCatalogEndpoints
                         WHERE m.oem_product_id = p.id AND m.ended_at IS NULL LIMIT 1)
                 FROM catalog.oem_products p
                 LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
-                WHERE p.oem_key = catalog.normalize_oem_no1(@oem_no_1);
+                WHERE p.oem_key = @oem_no_1;
                 """;
             await using var command = dataSource.CreateCommand(sql);
             command.Parameters.AddWithValue("oem_no_1", normalizedOem);
@@ -809,6 +870,51 @@ public static class AdminOemCatalogEndpoints
         ORDER BY page.oem_no_1_normalized;
         """;
 
+    private static string BuildProductManagementItemsSqlFastPath() => """
+        WITH page AS MATERIALIZED (
+            SELECT p.id, p.oem_no_1_display, p.oem_no_1_normalized, p.product_category, p.updated_at,
+                   e.effective_product_names, e.effective_spec_payload
+            FROM (
+                SELECT id, oem_no_1_display, oem_no_1_normalized, product_category, updated_at, spec_payload, product_name_candidates
+                FROM catalog.oem_products
+                ORDER BY oem_no_1_normalized
+                LIMIT @limit OFFSET @offset
+            ) p
+            LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
+            CROSS JOIN LATERAL (
+                SELECT p.spec_payload || jsonb_strip_nulls(jsonb_build_object(
+                    'd1', o.override_values->'d1', 'd2', o.override_values->'d2',
+                    'd3', o.override_values->'d3', 'd4', o.override_values->'d4',
+                    'h1', o.override_values->'h1', 'h2', o.override_values->'h2',
+                    'h3', o.override_values->'h3', 'h4', o.override_values->'h4',
+                    'd7', o.override_values->'d7', 'd8', o.override_values->'d8',
+                    'media', o.override_values->'media', 'media_model', o.override_values->'mediaModel',
+                    'seal_material', o.override_values->'sealingMaterial',
+                    'efficiency_1', o.override_values->'efficiency1', 'efficiency_2', o.override_values->'efficiency2'
+                )) AS effective_spec_payload,
+                CASE WHEN o.override_values->>'productName1' IS NOT NULL
+                     THEN jsonb_build_array(o.override_values->>'productName1')
+                     ELSE p.product_name_candidates END AS effective_product_names
+            ) e
+        )
+        SELECT page.id, page.oem_no_1_display,
+               (SELECT string_agg(DISTINCT x.oem_brand, ', ' ORDER BY x.oem_brand)
+                FROM catalog.oem_cross_references x WHERE x.oem_product_id = page.id AND x.oem_brand IS NOT NULL),
+               (SELECT string_agg(DISTINCT x.oem_no_3, ', ' ORDER BY x.oem_no_3)
+                FROM catalog.oem_cross_references x WHERE x.oem_product_id = page.id AND x.oem_no_3 IS NOT NULL),
+               page.effective_product_names->>0 AS product_name_1,
+               page.product_category,
+               catalog.spec_number(page.effective_spec_payload, 'd1'), catalog.spec_number(page.effective_spec_payload, 'd2'),
+               catalog.spec_number(page.effective_spec_payload, 'd3'), catalog.spec_number(page.effective_spec_payload, 'd4'),
+               catalog.spec_number(page.effective_spec_payload, 'h1'), catalog.spec_number(page.effective_spec_payload, 'h2'),
+               catalog.spec_number(page.effective_spec_payload, 'h3'), catalog.spec_number(page.effective_spec_payload, 'h4'),
+               page.effective_spec_payload->>'d7', page.effective_spec_payload->>'d8',
+               page.effective_spec_payload->>'media', page.effective_spec_payload->>'media_model',
+               page.updated_at
+        FROM page
+        ORDER BY page.oem_no_1_normalized;
+        """;
+
     private static void AddSearchParameter(NpgsqlCommand command, string? query) =>
         command.Parameters.AddWithValue("query", NpgsqlDbType.Text, (object?)query ?? DBNull.Value);
 
@@ -819,22 +925,24 @@ public static class AdminOemCatalogEndpoints
         reader.IsDBNull(ordinal) ? null : reader.GetDecimal(ordinal);
 
     private static string ManagementTypeaheadSql(string column) => $"""
-        SELECT DISTINCT {column}
+        SELECT DISTINCT {column},
+               CASE WHEN regexp_replace(lower({column}), '[^[:alnum:]]', '', 'g') LIKE @query || '%' THEN 0 ELSE 1 END AS prefix_rank
         FROM catalog.oem_machine_applications
         WHERE {column} IS NOT NULL
           AND regexp_replace(lower({column}), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
-        ORDER BY {column}
+        ORDER BY prefix_rank, {column}
         LIMIT 20;
         """;
 
     private static string ManagementSpecTypeaheadSql(string key, string overrideKey) => $"""
-        SELECT DISTINCT spec_value
+        SELECT DISTINCT spec_value,
+               CASE WHEN regexp_replace(lower(spec_value), '[^[:alnum:]]', '', 'g') LIKE @query || '%' THEN 0 ELSE 1 END AS prefix_rank
         FROM catalog.oem_products p
         LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
         CROSS JOIN LATERAL (VALUES (COALESCE(o.override_values->>'{overrideKey}', p.spec_payload->>'{key}'))) AS valueset(spec_value)
         WHERE spec_value IS NOT NULL
           AND regexp_replace(lower(spec_value), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
-        ORDER BY spec_value
+        ORDER BY prefix_rank, spec_value
         LIMIT 20;
         """;
 

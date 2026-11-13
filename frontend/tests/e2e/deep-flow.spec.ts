@@ -256,7 +256,7 @@ test.describe('v30-22 深度 E2E: 性能监控', () => {
 
   test('5.2 /api/admin/perf/meili/snapshot 端点 (v30-20) 可访问', async ({ request }) => {
     // 直接调 API (端点验证, 不依赖 UI) — JWT Bearer (复用 beforeAll 共享 token)
-    const resp = await request.get(`http://localhost:5148/api/admin/perf/meili/snapshot`, {
+    const resp = await request.get(`${BACKEND}/api/admin/perf/meili/snapshot`, {
       headers: { 'Authorization': `Bearer ${jwt}` },
       timeout: 10000
     })
@@ -274,7 +274,7 @@ test.describe('v30-22 深度 E2E: 性能监控', () => {
 
   test('5.3 /api/admin/perf/alerts 端点可访问 (v30-18 鉴权)', async ({ request }) => {
     // 🔧 fix(2026-09-13): X-Admin-Token 依赖后端 DevStaticToken 一致, 改用 JWT Bearer 稳定
-    const resp = await request.get(`http://localhost:5148/api/admin/perf/alerts?limit=10`, {
+    const resp = await request.get(`${BACKEND}/api/admin/perf/alerts?limit=10`, {
       headers: { 'Authorization': `Bearer ${jwt}` },
       timeout: 10000
     })
@@ -284,7 +284,7 @@ test.describe('v30-22 深度 E2E: 性能监控', () => {
   })
 
   test('5.4 /api/admin/perf/meili/snapshot 无 token → 401/403 (鉴权验证)', async ({ request }) => {
-    const resp = await request.get(`http://localhost:5148/api/admin/perf/meili/snapshot`, {
+    const resp = await request.get(`${BACKEND}/api/admin/perf/meili/snapshot`, {
       timeout: 10000
     })
     // v30-20 加了 RequireAuthorization("Admin"), 无 token 应该 401
@@ -410,10 +410,10 @@ test.describe('v30-22 深度 E2E: 后端 API 契约', () => {
     // v30-22 修复: /api/perf 用 RequireAuthorization("Admin"), 只接受 JWT Bearer 不接受 X-Admin-Token
     //   根因: DevTokenAuthMiddleware AdminPaths = ["/api/admin", "/api/etl"], /api/perf 不在其中
     // 无 token → 401
-    const noToken = await request.get(`http://localhost:5148/api/perf`, { timeout: 5000 })
+    const noToken = await request.get(`${BACKEND}/api/perf`, { timeout: 5000 })
     expect([401, 403]).toContain(noToken.status())
     // 用 JWT Bearer → 200 (复用 beforeAll 获取的共享 token)
-    const withToken = await request.get(`http://localhost:5148/api/perf`, {
+    const withToken = await request.get(`${BACKEND}/api/perf`, {
       headers: { 'Authorization': `Bearer ${jwt}` },
       timeout: 10000
     })
@@ -425,10 +425,10 @@ test.describe('v30-22 深度 E2E: 后端 API 契约', () => {
   })
 
   test('9.3 /api/admin/auth/status (v30-18 需 Admin token) 鉴权', async ({ request }) => {
-    const noToken = await request.get(`http://localhost:5148/api/admin/auth/status`, { timeout: 5000 })
+    const noToken = await request.get(`${BACKEND}/api/admin/auth/status`, { timeout: 5000 })
     expect([401, 403]).toContain(noToken.status())
     // 复用共享 JWT
-    const withToken = await request.get(`http://localhost:5148/api/admin/auth/status`, {
+    const withToken = await request.get(`${BACKEND}/api/admin/auth/status`, {
       headers: { 'Authorization': `Bearer ${jwt}` },
       timeout: 10000
     })
@@ -436,7 +436,7 @@ test.describe('v30-22 深度 E2E: 后端 API 契约', () => {
   })
 
   test('9.4 /metrics (Prometheus, v30-21 含 sakura_meili_*)', async ({ request }) => {
-    const resp = await request.get(`http://localhost:5148/metrics`, { timeout: 10000 })
+    const resp = await request.get(`${BACKEND}/metrics`, { timeout: 10000 })
     expect(resp.status()).toBe(200)
     const text = await resp.text()
     // 验证 v30-21 新增的 sakura_meili_* 指标存在
@@ -447,7 +447,7 @@ test.describe('v30-22 深度 E2E: 后端 API 契约', () => {
   })
 
   test('9.5 /api/search/health (Meili 健康)', async ({ request }) => {
-    const resp = await request.get(`http://localhost:5148/api/search/health`, { timeout: 10000 })
+    const resp = await request.get(`${BACKEND}/api/search/health`, { timeout: 10000 })
     expect(resp.status()).toBe(200)
     const body = await resp.json()
     expect(body).toBeTruthy()

@@ -10,7 +10,6 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { adminProductApi, oemCatalogApi } from '@/api'
 import type { AdminSearchRequest, ProductListItem, ProductHistoryItem } from '@/api/types'
-import { buildProductUrl } from '@/utils/build-product-url'
 import { formatDimensionMm } from '@/utils/format-dimension'
 import { consumeAdminProductListState, saveAdminProductListState, clearAdminProductListState } from '@/utils/admin-product-list-state'
 import { createCatalogSuggester } from '@/utils/catalog-suggest'
@@ -386,8 +385,7 @@ function viewCatalogProduct(row: ProductListItem) {
     drawerOpen: drawerOpen.value,
     catalogOemNo3: catalogOemNo3.value
   })
-  const url = buildProductUrl({ oemNoDisplay: row.oemNoDisplay })
-  void router.push(url)
+  void router.push({ path: '/admin/oem-catalog', query: { oemNo1: row.oemNoDisplay } })
 }
 
 // 当前查看历史的产品 id (用于筛选条件变化时 reload)
