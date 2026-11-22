@@ -41,6 +41,12 @@ public abstract class PgIntegrationTestBase : IAsyncLifetime
     private readonly string? _connectionString;
     private readonly bool _isEnabled;
 
+    static PgIntegrationTestBase()
+    {
+        // WHY 集成测试直接创建 DbContext，需在首次 PG 连接前复现 API 启动时的时间戳兼容行为。
+        AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+    }
+
     protected PgIntegrationTestBase()
     {
         _connectionString = Environment.GetEnvironmentVariable("PG_TEST_CONNECTION_STRING");

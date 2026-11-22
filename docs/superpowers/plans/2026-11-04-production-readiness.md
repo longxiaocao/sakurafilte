@@ -2,6 +2,23 @@
 
 > **执行说明：** 按阶段顺序执行；每阶段必须产出可复核证据，失败先定位并修复，再重跑该阶段及受影响回归。
 
+## 2026-11-15 执行快照
+
+- 隔离候选栈仍运行 API/Web revision `59436475a081`，生产 API/Web 未切换，仍为 `sakurafilter-api:1.0.60-a73d0a6` 与 `sakurafilter-web:1.0.58-523eeb6`。候选 API 与 Web 镜像 OCI revision 一致；生产旧镜像没有 revision label。候选 API readiness、候选 Web health、生产 API/Web health 均通过；候选 PG/Meili/MinIO 容器未各自暴露 Docker health 状态。本轮未执行部署、写库或容器替换。
+- 只读核对隔离恢复副本：`public.__sakura_migrations` 已登记 `049_sync_oem_brand_dictionary.sql`；`catalog.oem_products` 48,733、`oem_cross_references` 529,499、`oem_machine_applications` 709,843、MR.1 映射 0、图片 0。该数据形状与生产基线及客户确认的 MR.1 暂空相符。
+- 候选浏览器回归在 Chromium 11/11 通过（`frontend/tests/e2e/public-search-flow.spec.ts`），含真实聚合搜索、SEO 详情路由、批量查询/返回详情、错误态和 375px 窄屏；其中管理员导航和快捷新建表单仍使用 E2E 固定响应，不计作真实写流程验收。对候选恢复副本另以一次 JWT 登录执行 `/api/auth/me` 与后台产品列表只读请求，均为 200，产品首屏 10 条、总数 48,733；未输出令牌。
+- 前端恢复基线：type-check、lint、unit/contract 28 个文件及 293 项、生产 build 均通过。生产依赖安全审计本轮为 7 High、4 Moderate、0 Critical；不应将其视作通过。尝试的非强制修复因 Windows 上 Vite/esbuild 进程占用和仍残留告警未被采纳，package-lock 已恢复原状，开发依赖已补齐；ECharts/vue-echarts 需要单独评估跨主版本升级。Docker Scout 的容器 CVE 结果仍因未认证不可得。
+- 新证据缩小了预生产功能回归与副本数据核验缺口，但尚未关闭上线门禁：必须完成容器漏洞扫描、运行时依赖风险处置、正式/候选 Compose 配置差异与 Web 镜像漂移治理，并确认可执行的生产部署/回滚窗口。生产部署仍未执行，当前不能判定已可生产交付。
+
+## 2026-11-14 执行快照
+
+- 当前状态：生产库已在新备份后登记并应用迁移 049；API/Web 仍运行旧镜像，未部署候选。新候选为 API/Web `candidate-59436475a081-20261114`，OCI revision `59436475a081`，尚未完成真实隔离数据副本上的 API/Web 联调和全流程回归。
+- 本轮生产只读冒烟：`/health/ready` 返回 healthy（4/4 checks），公开聚合搜索 POST 返回 200 且有 10 条结果，`/seo/SH56212` 返回 200。误用 GET 探测聚合搜索得到 405；CodeGraph 契约确认该端点只接受 POST，此 405 是探测方法错误，不是服务故障。
+- 新生产备份 `_backups/sakurafilter-prod-pre049-20261114.dump` 保留至发布与回滚验证完成；隔离恢复演练库已不存在，临时 dump 已清理。既有两个 `.env.prod.*.bak` 未读取、未改动、未提交或删除。
+- 候选 API/Web 镜像 ID 已记录在本地 Docker；均带 OCI revision `59436475a081`。Docker Scout 可生成 SBOM（API 98 packages、Web 87 packages），但 CVE 查询因 CLI 未登录而无法取得漏洞数据，不能视为扫描通过。
+- 前端 `npm audit --omit=dev` 报告 8 项依赖告警（6 High、2 Moderate），涉及 Vue、Vue I18n 与 ECharts；API 生产镜像不包含 CLI 项目，CLI 的 `System.Text.Json 8.0.0` 告警不属于该镜像。非强制 `npm audit fix` 已验证后撤销，前端工作区恢复干净；前端 type-check、lint、unit/contract 293/293、build 通过，但依赖安全门禁仍未通过。
+- 下一步阻塞项：在不触碰生产卷的隔离预生产环境中，以生产备份恢复副本完成候选 API/Web 联调与 Playwright 全流程回归；取得已认证的容器 CVE 扫描结果，并分开评估前端运行时依赖 High/Moderate 告警后修复、回归和重建候选。生产发布尚未获本轮授权，禁止将迁移完成或只读 smoke 等同上线。
+
 ## 2026-11-13 执行快照
 
 - 当前状态：阶段 1/2 完成；阶段 3/4 的本轮定向数据、分页和浏览器回归已完成，但计划列出的性能分布及全后台/公开流程矩阵仍有缺口；阶段 5 已完成带 revision 候选构建、隔离启动和旧版回滚演练，但镜像/正式配置差异审查及预生产功能回归仍待完成；阶段 6 未开始。正式样式栈仍运行旧镜像，候选通过不等于正式栈已验收或已上线。
@@ -210,3 +227,13 @@
 - [x] 只读核对运行 Web 的 Nginx 主配置和安全头文件 SHA-256，均与仓库当前挂载源文件一致；API Compose config-hash 与当前配置一致。已证实的漂移为 Web 镜像 tag 和运行 Compose config-hash 不同，不是当前挂载配置文件内容漂移。
 - [ ] 候选 CVE 扫描未完成：Docker Scout CLI 未登录，扫描未取得漏洞结果；不能据此声称无漏洞。需在受控运维环境完成认证扫描或使用经批准的离线漏洞数据库。
 - [ ] 下一步：确认发布候选对并将生产 Compose 的 API/Web tag 固定到同一经过审查的源码 revision；在隔离预生产栈执行真实 API/Web 联调、迁移后全流程浏览器回归、CVE 扫描及配置校验。不得启动当前 Compose 中历史 Web tag、重建或替换运行服务来“对齐”漂移。生产备份恢复验证、批准部署窗口与生产只读冒烟仍未完成。
+
+### 2026-11-15 后续安全与后台验收
+
+- [x] 使用 Trivy 0.76.2 扫描候选 API/Web 与当前本地正式样式栈镜像。漏洞库版本 2，UpdatedAt `2026-11-14 19:00 UTC`，DownloadedAt `19:32 UTC`。候选 API/Web revision `59436475a081` 均为 0 项；当前 API `1.0.60-a73d0a6` 为 14 项（0 Critical、5 High、8 Moderate、1 Low），当前 Web `1.0.58-523eeb6` 为 219 项（3 Critical、67 High、103 Moderate、46 Low）。
+- [x] 扫描本地正式样式栈运行的 PostgreSQL、Meilisearch、MinIO、Grafana、Prometheus：分别为 119（1 Critical、56 High、45 Moderate、15 Low、2 Unknown）、74（2、21、22、29、0）、347（9、129、176、27、6）、412（9、138、209、49、7）、269（4、114、130、15、6）项。扫描按镜像包/漏洞记录计数，可能包含同一 CVE 在多个包中的记录，尚未逐条完成可利用性研判。正式样式栈的 PostgreSQL、Meilisearch、MinIO 与候选隔离栈 image ID 相同，因此相关扫描风险同时存在于当前运行的本地正式样式栈。生产部署未进行。
+- [x] `npm audit --omit=dev` 最新结果为 11 项生产依赖告警（7 High、4 Moderate、0 Critical），涉及 Vue、Axios、PostCSS、Vue I18n、ECharts 及传递依赖。普通 semver 范围内多数有修复版本；ECharts/vue-echarts 的建议修复分别涉及 ECharts 6.1.0 与 vue-echarts 8.3.2 主版本升级。源码检索只在 `frontend/package.json` 发现 ECharts 直接依赖，当前 `frontend/src` 未检出引用；未执行依赖升级，`npm audit fix --dry-run` 未产生工作区改动。
+- [x] 候选真实管理员只读浏览器矩阵：对候选 Web 的 loopback HTTPS 端口执行一次管理员登录并复用 JWT，Chromium 串行 5/5 通过，覆盖核心产品/搜索/目录、9 个字典及 OEM 排序、ETL/监控/告警/用户/帮助、产品高级筛选保持/清空、目录数据与 MR.1 空状态；未进行创建、编辑、删除或导入。
+- [x] 复核运行配置差异（敏感环境变量只比较键名，不输出值）：生产 API 为 R2 存储、挂载只读备份/ETL 数据及持久 DataProtection 密钥卷；候选 API 为 MinIO、无挂载且设置 `Db__AutoMigrateOnStartup=false`。生产 API 限制 2 CPU/2 GiB、`unless-stopped`，候选为 3 GiB、无 CPU 限额、`restart=no`。候选缺少部分生产鉴权/ETL/R2 环境配置；候选 Web 仅映射 loopback 58443/58083，生产 Web 对所有接口开放 443/80；Nginx 配置、安全头和证书目录均以只读挂载。候选容器无 Compose 项目/config-hash 标签，无法与生产 Compose 做完全等价的渲染配置对比；其 R2 行为未在候选中验收。
+- [ ] 尚无已确认的生产发布/回滚时间窗、值守负责人和回滚触发阈值。现存旧 API/Web 镜像可用于应用版本回退，但数据库恢复点与外部 R2 对象一致性仍须在窗口内确认；不得将本次候选只读回归视为上线批准。
+- [ ] 下一步先处理容器基底/服务镜像的 Critical 与 High 风险，并在隔离环境固定镜像 digest、重建和重扫；对 npm 非主版本可兼容修复在隔离工作树应用并跑完整前端回归。ECharts 依赖目前未在应用源码中使用，优先验证移除可行性，避免未经评估直接升级主版本。候选配置需补齐 R2/生产环境等价性或明确其不可验收范围；随后重跑真实只读矩阵并取得运维确认的发布/回滚窗口。

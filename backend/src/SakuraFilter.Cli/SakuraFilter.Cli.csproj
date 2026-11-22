@@ -21,6 +21,8 @@
     <!-- P5.5: 解析 appsettings.json + PostgreSQL 连接串 -->
     <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="8.0.0" />
+    <!-- WHY 显式锁定安全补丁版本，覆盖配置组件传递的易受攻击 System.Text.Json 8.0.0。 -->
+    <PackageReference Include="System.Text.Json" Version="8.0.6" />
     <!-- 与 ETL 项目统一 Npgsql 版本，避免 staging COPY/Batch API 运行时装载冲突 -->
     <PackageReference Include="Npgsql" Version="8.0.5" />
     <!-- 版本统一: EFCore.BulkExtensions 8.1.0 传递依赖 EFCore 8.0.7, 显式引用 8.0.10 与 Infrastructure 对齐, 消除 MSB3277 -->

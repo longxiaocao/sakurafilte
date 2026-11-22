@@ -286,10 +286,12 @@ public static class ServiceCollectionExtensions
                     .WithRegion("auto")
                     .Build();
                 logger.LogInformation("[Storage] Provider=r2, Endpoint={Endpoint}, Bucket={Bucket}", r2Endpoint, r2Config["BucketName"]);
+                // 只有显式配置的公开域名才能直连；S3 API endpoint 不是浏览器图片 CDN 地址。
+                var r2PublicEndpoint = r2Config["PublicEndpoint"];
                 return new MinioStorage(
                     r2Client,
                     r2Config["BucketName"] ?? "sakurafilter",
-                    r2Config["PublicEndpoint"] ?? $"https://{r2Config["BucketName"]}.r2.cloudflarestorage.com");
+                    string.IsNullOrWhiteSpace(r2PublicEndpoint) ? "" : r2PublicEndpoint);
             }
 
             if (storageProvider == "aliyun-oss")

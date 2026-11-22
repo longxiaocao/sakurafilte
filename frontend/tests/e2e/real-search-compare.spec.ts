@@ -3,7 +3,7 @@
 // ============================================================================
 //
 // 覆盖核心用户路径 (6 个用例, test.describe.serial 串联, 前一个失败后续跳过):
-//   1. 聚合搜索 "filter" → 真实结果卡片 + OEM 信息验证
+//   1. 聚合搜索真实 OEM 编号 → 结果卡片 + OEM 信息验证
 //   2. 点击搜索结果 → SEO 详情页 URL 格式验证 (/products/:pn1/:pn2/:brand/:oem3)
 //   3. 详情页"加入对比" → 跳转 /compare → 对比表格列存在
 //   4. 对比页加载 → 刷新后顺序持久化 (URL query.ids + sessionStorage)
@@ -13,7 +13,7 @@
 // 前置条件:
 //   - 前端 dev server 运行在 http://localhost:5173 (或 BASE_URL 环境变量)
 //   - 后端 API 可用: /api/public/search/aggregate, /api/public/compare, /api/public/products/:oem
-//   - 生产库有 "filter" 关键词的产品数据, 保证搜索有结果
+//   - 数据库有 E2E_SEARCH_TERM 对应产品 (默认 SH56212), 保证真实搜索有结果
 //   - test-results/ 目录可写 (Playwright 默认 outputDir)
 //
 // 实现说明 (与原始 spec 的差异, 均基于真实 DOM 校正, 确保脚本真实可执行):
@@ -33,6 +33,8 @@ import { test, expect, type Page, type APIRequestContext } from '@playwright/tes
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
 // 后端 API 基址: CI 为 http://localhost:5148; 本地可用 BACKEND_URL=https://localhost 指向生产栈
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:5148'
+// 使用恢复数据中已确认存在的 OEM 编号；不同数据集可通过 E2E_SEARCH_TERM 覆盖。
+const SEARCH_TERM = process.env.E2E_SEARCH_TERM || 'SH56212'
 
 // ===== 通过 API 获取与 excludeId 不同的产品 ID (修复用例4产品 ID 重复问题) =====
 //   WHY 不依赖 UI 点击第 2 个搜索结果: 聚合搜索按 MR.1 聚合, 同一产品的不同 OEM
@@ -131,7 +133,7 @@ async function clickFirstCardAndWaitSeo(page: Page): Promise<void> {
 }
 
 test.describe.serial('真实搜索→详情→对比→列序持久化 E2E (用户视角)', () => {
-  test('1. 聚合搜索 filter → 真实结果卡片 + OEM 信息', async ({ page }) => {
+  test('1. 聚合搜索真实 OEM 编号 → 结果卡片 + OEM 信息', async ({ page }) => {
     await injectZhLocale(page)
     // SSE 持续连接导致 networkidle 永不触发, 用 domcontentloaded (与现有 e2e 一致)
     await page.goto(`${BASE}/search`, { waitUntil: 'domcontentloaded', timeout: 20000 })
@@ -139,7 +141,7 @@ test.describe.serial('真实搜索→详情→对比→列序持久化 E2E (用�
 
     const searchInput = page.getByPlaceholder('输入关键词 (产品名 / OEM / 机型 / 品牌)')
     await searchInput.waitFor({ timeout: 10000 })
-    await searchInput.fill('filter')
+    await searchInput.fill(SEARCH_TERM)
 
     // i18n 注入 zh-CN 后按钮文案是"搜索", exact 匹配避免匹配"产品搜索"导航按钮
     const searchBtn = page.getByRole('button', { name: '搜索', exact: true })
@@ -171,7 +173,7 @@ test.describe.serial('真实搜索→详情→对比→列序持久化 E2E (用�
   test('2. 点击产品卡片 → SEO 详情页 URL 验证', async ({ page }) => {
     await injectZhLocale(page)
     await page.goto(`${BASE}/search`, { waitUntil: 'domcontentloaded', timeout: 20000 })
-    await page.getByPlaceholder('输入关键词 (产品名 / OEM / 机型 / 品牌)').fill('filter')
+    await page.getByPlaceholder('输入关键词 (产品名 / OEM / 机型 / 品牌)').fill(SEARCH_TERM)
     await page.getByRole('button', { name: '搜索', exact: true }).click()
     await page.locator('div[role="link"]').first().waitFor({ timeout: 15000 })
 
@@ -192,7 +194,7 @@ test.describe.serial('真实搜索→详情→对比→列序持久化 E2E (用�
   test('3. 详情页"加入对比" → 对比状态 + 列存在', async ({ request, page }) => {
     await injectZhLocale(page)
     await page.goto(`${BASE}/search`, { waitUntil: 'domcontentloaded', timeout: 20000 })
-    await page.getByPlaceholder('输入关键词 (产品名 / OEM / 机型 / 品牌)').fill('filter')
+    await page.getByPlaceholder('输入关键词 (产品名 / OEM / 机型 / 品牌)').fill(SEARCH_TERM)
     await page.getByRole('button', { name: '搜索', exact: true }).click()
     await page.locator('div[role="link"]').first().waitFor({ timeout: 15000 })
 
@@ -228,8 +230,7 @@ test.describe.serial('真实搜索→详情→对比→列序持久化 E2E (用�
     // 断言1: 打开浮动条后的对比表格容器存在。
     await openComparePanel(page)
     // 断言2: 对比表格至少 1 列产品 (.compare-header-cell.product-cell 表头)
-    const colCount = await page.locator('.compare-header-cell.product-cell').count()
-    expect(colCount).toBeGreaterThanOrEqual(1)
+    await expect(page.locator('.compare-header-cell.product-cell')).toHaveCount(1, { timeout: 15000 })
 
     await page.screenshot({ path: 'test-results/real-search-3-compare.png', fullPage: true })
   })

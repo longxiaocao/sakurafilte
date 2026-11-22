@@ -24,7 +24,7 @@ FROM build AS publish
 RUN dotnet publish SakuraFilter.Api/SakuraFilter.Api.csproj -c Release --no-build -o /app/publish
 
 # ===== Stage 3: runtime =====
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:8.0-noble AS final
 WORKDIR /app
 
 # P1-10.2: 安装 curl 用于 docker healthcheck (aspnet:8.0 基础镜像不含 curl)
@@ -32,6 +32,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 
 COPY --from=publish /app/publish .
+USER $APP_UID
 
 # 环境变量 (生产配置, 敏感值由 docker-compose 环境变量覆盖)
 ENV ASPNETCORE_URLS=http://+:5148

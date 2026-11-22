@@ -786,14 +786,21 @@ public class MeiliSearchProvider : ISearchProvider
             // Join Products 取主表 OEM2/ProductName1/Type/MR1, MR1 可为空且不是 OEM 搜索锚点.
             //   (xrefs.product_name_1 是 ETL 导入时的冗余列, 与 products 不一致, 如 MR00839317 真实是 OIL FILTER
             //    但 xrefs 里出现 FUEL/AIR/PETROL/WATER SEPARATOR 等多种值)
+            // WHY 拆开两个匹配分支: 跨表 OR 会令 PostgreSQL 放弃归一化表达式索引并扫描两张表.
             var rows = await _db.CrossReferences.FromSqlRaw(@"
-                    SELECT x.*, x.xmin FROM cross_references x
-                    INNER JOIN products p ON p.id = x.product_id
-                    WHERE x.is_discontinued = false
-                      AND (
-                          upper(regexp_replace(x.oem_no_3, '[^A-Za-z0-9]', '', 'g')) LIKE @normalizedPattern
-                          OR upper(regexp_replace(p.oem_2, '[^A-Za-z0-9]', '', 'g')) = @normalizedQuery
-                      )",
+                    WITH matching_xrefs AS (
+                        SELECT x.*, x.xmin
+                        FROM cross_references x
+                        WHERE x.is_discontinued = false
+                          AND upper(regexp_replace(x.oem_no_3, '[^A-Za-z0-9]', '', 'g')) LIKE @normalizedPattern
+                        UNION
+                        SELECT x.*, x.xmin
+                        FROM products p
+                        INNER JOIN cross_references x ON x.product_id = p.id
+                        WHERE x.is_discontinued = false
+                          AND upper(regexp_replace(p.oem_2, '[^A-Za-z0-9]', '', 'g')) = @normalizedQuery
+                    )
+                    SELECT * FROM matching_xrefs",
                     new NpgsqlParameter("@normalizedPattern", NpgsqlDbType.Text) { Value = likePattern },
                     new NpgsqlParameter("@normalizedQuery", NpgsqlDbType.Text) { Value = normalizedQuery })
                 .AsNoTracking()

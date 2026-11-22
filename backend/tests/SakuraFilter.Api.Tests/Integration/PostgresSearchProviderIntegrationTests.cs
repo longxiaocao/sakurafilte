@@ -1,8 +1,10 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Options;
 using Meilisearch;
+using System.Data.Common;
 using System.Text.Json;
 using SakuraFilter.Api.Controllers;
 using SakuraFilter.Core.DTOs;
@@ -428,6 +430,40 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
     }
 
     [Fact]
+    public async Task LoadOemExactBoostHitsAsync_UsesIndexableUnionForOem3AndOem2()
+    {
+        if (!IsEnabled) return;
+
+        var sqlCapture = new SqlCommandCaptureInterceptor();
+        var options = new DbContextOptionsBuilder<ProductDbContext>()
+            .UseNpgsql(ConnectionString)
+            .AddInterceptors(sqlCapture)
+            .Options;
+        await using var db = new ProductDbContext(options);
+        await SeedTestDataAsync(db);
+        var product = await db.Products.SingleAsync(p => p.Mr1 == "MR10001");
+        product.Oem2 = "BOSCH-001";
+        await db.SaveChangesAsync();
+        sqlCapture.Commands.Clear();
+
+        var provider = new MeiliSearchProvider(
+            Options.Create(new MeiliSearchOptions { Endpoint = "http://127.0.0.1:7700" }),
+            NullLogger<MeiliSearchProvider>.Instance,
+            db);
+        var search = (Task<List<AggregateSearchHit>>)typeof(MeiliSearchProvider)
+            .GetMethod("LoadOemExactBoostHitsAsync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(provider, new object[] { "BOSCH001", CancellationToken.None })!;
+
+        var hit = Assert.Single(await search);
+        Assert.Equal(product.Id, hit.ProductId);
+        Assert.Contains(sqlCapture.Commands, sql => sql.Contains("UNION", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(sqlCapture.Commands, sql =>
+            sql.Contains("oem_no_3", StringComparison.OrdinalIgnoreCase)
+            && sql.Contains("oem_2", StringComparison.OrdinalIgnoreCase)
+            && sql.Contains(" OR ", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task LoadOemExactBoostHitsAsync_ContinuesToMatchCrossReferenceOem3()
     {
         if (!IsEnabled) return;
@@ -502,6 +538,21 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
         Assert.Equal(product.Id, hit.ProductId);
         Assert.Equal("SH 56212", hit.Oem2);
         Assert.Equal(1, result.Total);
+    }
+
+    private sealed class SqlCommandCaptureInterceptor : DbCommandInterceptor
+    {
+        public List<string> Commands { get; } = new();
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
     }
 
     [Fact]

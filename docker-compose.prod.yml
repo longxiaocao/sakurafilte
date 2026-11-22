@@ -97,7 +97,7 @@ services:
     networks:
       - sakura-net
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/health/live"]
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:8080/health/live"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -300,7 +300,7 @@ services:
       - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     depends_on:
       - api
     networks:
@@ -323,9 +323,8 @@ services:
       - grafana-data:/var/lib/grafana
       - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
     ports:
-      # 🔧 fix(部署): 宿主 3000 被压测栈 sakurafilter-grafana 长期占用, 生产 grafana 无法启动。
-      #   生产改用宿主 3100 (容器内仍 3000, 与 provisioning 无关)。访问: http://localhost:3100
-      - "3100:3000"
+      # 监控控制台只允许从宿主机访问，避免通过 Docker Desktop 暴露到非管理网络。
+      - "127.0.0.1:3100:3000"
     depends_on:
       - prometheus
     networks:
