@@ -264,10 +264,14 @@ async function go(item: { path?: string; query?: Record<string, string>; action?
     //   高级搜索则直达展开面板并滚动到条件区, 两个入口行为明确区分。
     if (route.path === '/search/aggregate' && query?.advanced === '0') {
       window.scrollTo({ top: 0, behavior: 'smooth' })
-      const input = document.querySelector<HTMLInputElement>('[data-testid="aggregate-search-input"] input')
-      input?.focus()
-      input?.select()
-      void router.replace({ path: '/search/aggregate', query: { ...route.query, advanced: '0' } })
+      // WHY: 面板收起会触发组件重渲染, 提前聚焦会被新 DOM 覆盖 — 必须等路由替换与 nextTick 之后再聚焦。
+      void router.replace({ path: '/search/aggregate', query: { ...route.query, advanced: '0' } }).then(() => {
+        void nextTick(() => {
+          const input = document.querySelector<HTMLInputElement>('[data-testid="aggregate-search-input"] input')
+          input?.focus()
+          input?.select()
+        })
+      })
       return
     }
     void router.push({ path: item.path, query: query ?? {} }).then(() => {
