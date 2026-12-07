@@ -1035,6 +1035,7 @@ export default {
       brand_existing_placeholder: '🔍 在本品牌已有产品中搜索 OEM 3 / MR.1',
       brand_existing_no_data: '该品牌暂无产品, 可用下方"关联产品"搜索添加',
       brand_existing_hint: '选中后自动带出产品与 OEM 3；要添加不在列表中的产品, 用下方"关联产品"搜索',
+      brand_existing_whitelisted: '已在白名单',
       no_brand_data: '无品牌数据',
       select_brand_placeholder: '请选择品牌',
       total_info: '(共 {total} 条, 第 {page}/{totalPages} 页)',

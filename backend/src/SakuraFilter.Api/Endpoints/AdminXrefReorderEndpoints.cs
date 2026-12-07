@@ -210,11 +210,15 @@ public static class AdminXrefReorderEndpoints
         //   边界: pageSize 上限 200, 防止恶意大页请求; 拖拽排序仅在当前页内生效
         //   白名单改造: WHERE 加 x.SortOrder > 0, 仅返回白名单内产品 (sort_order = 0 视为未维护排末尾, 不在此列表)
         //     白名单通常不超过几十条, 分页主要用于边界情况
+        // 🔧 fix(2026-12-07 走查): 加 includeNotWhitelisted — 「添加白名单」弹窗要展示"该品牌有什么",
+        //   而白名单默认是空的 (实测 529,491 条 cross_references 里 is_whitelisted 全为 false),
+        //   只查白名单等于永远给不出候选, 用户反馈"添加界面应该展示这个品牌的东西"就是这个原因。
         group.MapGet("/", async (
             [FromQuery(Name = "oemBrand")] string oemBrand,
             [FromQuery(Name = "page")] int? page,
             [FromQuery(Name = "pageSize")] int? pageSize,
             [FromQuery(Name = "q")] string? q,
+            [FromQuery(Name = "includeNotWhitelisted")] bool? includeNotWhitelisted,
             ProductDbContext db,
             CancellationToken ct) =>
         {
@@ -243,8 +247,10 @@ public static class AdminXrefReorderEndpoints
 
             // 基础查询: join products 取 mr1, 过滤未软删 + 仅白名单内 (sort_order > 0)
             //   q 模糊匹配 oemNo3 (PostgreSQL ILike 不区分大小写)
+            //   includeNotWhitelisted=true 时放开白名单限制 (仅供「添加白名单」挑选用)
+            var onlyWhitelisted = includeNotWhitelisted != true;
             var query = from x in db.CrossReferences.AsNoTracking()
-                        where x.OemBrand == oemBrand && !x.IsDiscontinued && x.IsWhitelisted
+                        where x.OemBrand == oemBrand && !x.IsDiscontinued && (!onlyWhitelisted || x.IsWhitelisted)
                         join p in db.Products.AsNoTracking() on x.ProductId equals p.Id
                         where string.IsNullOrWhiteSpace(q)
                               || (x.OemNo3 != null && EF.Functions.ILike(x.OemNo3, "%" + q + "%"))
@@ -259,6 +265,8 @@ public static class AdminXrefReorderEndpoints
                             sortOrder = x.SortOrder,
                             mr1 = p.Mr1,
                             isPublished = x.IsPublished,
+                            // 🔧 fix(2026-12-07 走查): 一并回传白名单标记, 弹窗里对"已在白名单"的条目给出提示
+                            isWhitelisted = x.IsWhitelisted,
                             rowVersion = x.RowVersion  // xmin 乐观锁令牌, 透传给前端
                         };
 

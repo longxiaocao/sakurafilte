@@ -541,7 +541,8 @@ export const adminXrefApi = {
   //   V24-F86: 加 page/pageSize/q 参数, 返回 XrefOem3Page (含分页元数据)
   listByBrand(
     oemBrand: string,
-    params?: { page?: number; pageSize?: number; q?: string }
+    // includeNotWhitelisted: 「添加白名单」弹窗要列出该品牌全部 OEM 3 (含未加入白名单的)
+    params?: { page?: number; pageSize?: number; q?: string; includeNotWhitelisted?: boolean }
   ): Promise<import('./types').XrefOem3Page> {
     return http
       .get('/admin/xrefs/reorder', { params: { oemBrand, ...params } })

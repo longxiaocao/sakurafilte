@@ -1032,6 +1032,8 @@ export interface XrefOem3Item {
   sortOrder: number
   mr1: string | null
   isPublished: boolean
+  // 🔧 fix(2026-12-07 走查): 添加弹窗展示"该品牌有什么"时, 标记哪些已在白名单
+  isWhitelisted?: boolean
   rowVersion: number  // xmin 乐观锁令牌 (uint, JSON 序列化为 number)
 }
 

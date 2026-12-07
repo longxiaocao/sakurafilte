@@ -147,10 +147,13 @@ async function searchBrandItems(q: string) {
   if (!selectedBrand.value) { brandItemOptions.value = []; return }
   brandItemLoading.value = true
   try {
+    // 🔧 fix(2026-12-07 走查): includeNotWhitelisted=true — 白名单默认为空时,
+    //   只查白名单等于给不出任何候选 (实测 529,491 条 cross_references 里 is_whitelisted 全为 false)。
     const resp = await adminXrefApi.listByBrand(selectedBrand.value, {
       page: 1,
       pageSize: 20,
-      q: q?.trim() || undefined
+      q: q?.trim() || undefined,
+      includeNotWhitelisted: true
     })
     brandItemOptions.value = resp.items
   } catch {
@@ -863,7 +866,15 @@ onBeforeUnmount(() => {
               :key="it.id"
               :label="`${it.oemNo3}${it.mr1 ? ' · ' + it.mr1 : ''}`"
               :value="it.id"
-            />
+            >
+              <span class="flex items-center justify-between gap-2">
+                <span class="truncate">{{ it.oemNo3 }}<span v-if="it.mr1" class="ml-1 text-xs text-gray-400">· {{ it.mr1 }}</span></span>
+                <!-- 已在白名单的条目给出标记: 避免管理员重复添加同一条 -->
+                <el-tag v-if="it.isWhitelisted" size="small" type="success" effect="plain">
+                  {{ t('admin.xrefreorder.brand_existing_whitelisted') }}
+                </el-tag>
+              </span>
+            </el-option>
           </el-select>
           <div class="text-xs text-gray-400 mt-1 dark:text-[var(--color-text-muted)]">
             {{ t('admin.xrefreorder.brand_existing_hint') }}

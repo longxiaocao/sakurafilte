@@ -1029,6 +1029,7 @@ export default {
       brand_existing_placeholder: '🔍 Search OEM 3 / MR.1 within this brand',
       brand_existing_no_data: 'No products in this brand yet — use "Linked product" below',
       brand_existing_hint: 'Picking one fills product and OEM 3; use "Linked product" to add something not listed',
+      brand_existing_whitelisted: 'In whitelist',
       no_brand_data: 'No brand data',
       select_brand_placeholder: 'Select a brand',
       total_info: '({total} items, page {page}/{totalPages})',
