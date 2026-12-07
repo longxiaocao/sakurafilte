@@ -187,7 +187,9 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
       const hits = document.querySelector('[data-testid="batch-hit-cards"]')?.getBoundingClientRect()
       return batch && hits ? batch.top <= hits.top : false
     })).toBe(true)
-    await expect(page.getByText('Air Filter')).toBeVisible()
+    // 断言范围必须限定在命中卡片内: 页头快捷分类按钮也叫 "Air Filter",
+    //   直接用 page.getByText('Air Filter') 会同时命中按钮与卡片名 (strict mode 冲突)。
+    await expect(page.getByTestId('batch-hit-cards').getByText('Air Filter')).toBeVisible()
     await expect.poll(() => page.evaluate(() => {
       const rect = document.querySelector('[data-testid="batch-results-section"]')?.getBoundingClientRect()
       return rect ? rect.bottom : Number.POSITIVE_INFINITY
