@@ -326,6 +326,10 @@ Meili 启用后, 将 `BENCH_THRESHOLD_P95` 调到 `200` 走严格 SLA。
 | `backend/src/SakuraFilter.Core/DTOs/AdminProductSearchRequest.cs` | /api/admin/products/search DTO |
 | `.github/workflows/e2e.yml` | CI workflow (含 `Run Search Benchmark` step) |
 | `docs/bench-baseline.md` | 本文档 |
+| `docs/perf-regression-gate.md` | **Perf Regression 门控口径说明**（数据规模、百万行结论是否作废、单机 runner 运维要点） |
+| `.github/workflows/perf-regression.yml` | Perf Regression 流水线 (自托管 runner, 每日 06:17 + 手动) |
+| `spike-test/perf_regression.py` | 性能回归判定脚本 (搜索 P95<200ms / typeahead P95<100ms) |
+| `docker-compose.perf.yml` | Perf 栈 overlay (独立端口段, 与 E2E 栈隔离) |
 
 ---
 
