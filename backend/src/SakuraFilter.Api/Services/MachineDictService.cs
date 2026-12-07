@@ -50,10 +50,10 @@ public class MachineDictService : BaseDictService<DictMachine>
     public async Task<List<MachineItem>> ListMachinesAsync(
         string? q, bool includeDeleted, int? limit, CancellationToken ct = default, bool includeDisabled = false)
     {
-        // 🔧 fix(2026-12-07 E2E P2.2): 管理字典的 Create/Update/Delete/Restore 全部写 dict_machine,
-        //   列表必须同源。此前无条件优先读 catalog.oem_machine_dictionary (正式 OEM 只读目录),
-        //   导致新建项写入 legacy 表后列表查不到 (Machine CRUD E2E 稳定失败)。
-        //   正式 OEM 目录由 AdminMachineTreeEndpoints 与公开目录维护, 不在此管理端点混用数据源。
+        // 后台管理默认包含停用项 (便于查看/恢复); 公开联想/级联默认只返回启用项
+        var oemRows = await LoadOemItemsAsync(q, limit ?? 100, null, includeDisabled, ct);
+        if (oemRows != null)
+            return oemRows;
         var rows = await ListAsync(q, includeDeleted, limit, ct);
         return rows.Select(b => new MachineItem(
             b.Id, b.MachineBrand, b.MachineModel, b.MachineName, b.MachineCategory, b.SortOrder,
@@ -103,7 +103,9 @@ public class MachineDictService : BaseDictService<DictMachine>
     public async Task<List<MachineTypeaheadItem>> TypeaheadMachinesAsync(
         string? q, int? limit, CancellationToken ct = default)
     {
-        // 与 ListMachinesAsync 同源: 管理联想只读 dict_machine, 避免正式 OEM 目录覆盖新建项。
+        var oemRows = await LoadOemItemsAsync(q, limit ?? 20, null, includeDisabled: false, ct);
+        if (oemRows != null)
+            return oemRows.Select(b => new MachineTypeaheadItem(b.Id, b.MachineBrand, b.MachineModel, b.MachineName)).ToList();
         var rows = await TypeaheadAsync(q, limit ?? 20, ct);
         return rows.Select(b => new MachineTypeaheadItem(b.Id, b.MachineBrand, b.MachineModel, b.MachineName)).ToList();
     }
@@ -263,11 +265,38 @@ public class MachineDictService : BaseDictService<DictMachine>
     }
 
     /// <summary>
-    /// 机型总数 (与 ListMachinesAsync 同源): 管理字典只统计 dict_machine。
+    /// 机型总数 (与 ListMachinesAsync 同源): 正式 OEM 字典存在时按其过滤条件计数,
+    /// 表不存在/不可用时回退 legacy 字典计数。
     /// </summary>
     public async Task<long> CountMachinesAsync(
         string? q, bool includeDeleted, CancellationToken ct = default, bool includeDisabled = false)
-        => await CountAsync(q, includeDeleted, ct);
+    {
+        if (_db.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) == true)
+            return await CountAsync(q, includeDeleted, ct);
+        try
+        {
+            var connection = _db.Database.GetDbConnection();
+            if (connection.State != System.Data.ConnectionState.Open)
+                await connection.OpenAsync(ct);
+            await using var command = connection.CreateCommand();
+            command.CommandText = @"
+                SELECT count(*)
+                FROM catalog.oem_machine_dictionary
+                WHERE (@include_disabled OR is_enabled)
+                  AND (@q = '' OR machine_brand ILIKE '%' || @q || '%'
+                    OR machine_model ILIKE '%' || @q || '%'
+                    OR COALESCE(machine_name, '') ILIKE '%' || @q || '%')";
+            command.Parameters.Add(new NpgsqlParameter("q", NpgsqlDbType.Text) { Value = q?.Trim() ?? "" });
+            command.Parameters.Add(new NpgsqlParameter("include_disabled", NpgsqlDbType.Boolean) { Value = includeDisabled });
+            var result = await command.ExecuteScalarAsync(ct);
+            return result is long count ? count : 0;
+        }
+        catch (PostgresException ex) when (IsLegacyDictionaryFallback(ex))
+        {
+            _logger.LogWarning(ex, "正式 OEM 机型字典尚未迁移，回退旧字典计数");
+            return await CountAsync(q, includeDeleted, ct);
+        }
+    }
 
     /// <summary>
     /// 启用/停用正式 OEM 机型 (幂等)

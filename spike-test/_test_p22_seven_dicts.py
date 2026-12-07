@@ -334,6 +334,87 @@ def test_crud_lifecycle(dict_meta):
     print(f"  ✓ {name}: list/typeahead/create/update/delete/restore/reorder 全部通过")
 
 
+# ========== Case 3.6: Machine 字典 — legacy CRUD + 正式 OEM 目录权威语义 ==========
+def test_machine_legacy_crud(dict_meta):
+    """正式 OEM 目录 (catalog.oem_machine_dictionary) 存在时, 管理列表/typeahead/count
+    只认正式字典, legacy dict_machine 的新增项不得泄漏 (见 OemMachineVisibilityIntegrationTests)。
+    本用例验证 legacy CRUD 仍落库可用, 且 API 不泄漏 legacy 数据。"""
+    name = dict_meta["name"]
+    url = dict_meta["url"]
+    value_camel = dict_meta["value_camel"]
+    value_col = dict_meta["value_col"]
+    v1 = make_value(dict_meta, "c1")
+    v2 = make_value(dict_meta, "c2")
+    v3 = make_value(dict_meta, "c3")
+    main_v1 = v1[value_camel]
+    main_v2 = v2[value_camel]
+
+    code, body = http("POST", f"/api/admin/dict/{url}", body=v1, headers=H_ADMIN)
+    assert code == 201, f"{name} create 失败: {code}, body={body[:200]}"
+    item1_id = json.loads(body)["id"]
+
+    code2, _ = http("POST", f"/api/admin/dict/{url}", body=v1, headers=H_ADMIN)
+    assert code2 == 409, f"{name} 重名应 409, 实际 {code2}"
+
+    conn = psycopg2.connect(
+        host="localhost", port=5432, dbname="spike_test_v3",
+        user="postgres", password="784533"
+    )
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT deleted_at FROM dict_machine WHERE id = %s", (item1_id,))
+        row = cur.fetchone()
+        assert row is not None and row[0] is None, f"{name} create 未落库或未生效"
+
+        # 正式 OEM 目录存在时, legacy 项不得出现在 API 列表/联想 (设计契约, 非缺陷)
+        code3, body3 = http("GET", f"/api/admin/dict/{url}?q={main_v1}&limit=100", headers=H_ADMIN)
+        assert code3 == 200, f"{name} list 失败: {code3}"
+        items3 = json.loads(body3).get("items", [])
+        assert not [it for it in items3 if it.get(value_camel) == main_v1], \
+            f"{name} 正式 OEM 目录存在时不应泄漏 legacy 新建项"
+
+        code4, body4 = http("GET", f"/api/admin/dict/{url}/typeahead?q={PREFIX}", headers=H_ADMIN)
+        assert code4 == 200, f"{name} typeahead 失败: {code4}"
+        ta_items = json.loads(body4).get("items", [])
+        assert not [it for it in ta_items if it.get(value_camel) == main_v1], \
+            f"{name} typeahead 不应泄漏 legacy 新建项"
+
+        code5, body5 = http("PUT", f"/api/admin/dict/{url}/{item1_id}", body=v2, headers=H_ADMIN)
+        assert code5 == 200, f"{name} update 失败: {code5}, body={body5[:200]}"
+        cur.execute(f"SELECT {value_col} FROM dict_machine WHERE id = %s", (item1_id,))
+        assert cur.fetchone()[0] == main_v2, f"{name} update 未落库"
+
+        code6, _ = http("PUT", f"/api/admin/dict/{url}/9999999", body=v2, headers=H_ADMIN)
+        assert code6 == 404, f"{name} 不存在 id 应 404, 实际 {code6}"
+
+        code7, _ = http("DELETE", f"/api/admin/dict/{url}/{item1_id}", headers=H_ADMIN)
+        assert code7 == 200, f"{name} delete 失败: {code7}"
+        cur.execute("SELECT deleted_at FROM dict_machine WHERE id = %s", (item1_id,))
+        assert cur.fetchone()[0] is not None, f"{name} delete 未软删"
+
+        code8, _ = http("DELETE", f"/api/admin/dict/{url}/{item1_id}", headers=H_ADMIN)
+        assert code8 == 409, f"{name} 重复 delete 应 409"
+
+        code9, _ = http("POST", f"/api/admin/dict/{url}/{item1_id}/restore", headers=H_ADMIN)
+        assert code9 == 200, f"{name} restore 失败: {code9}"
+        cur.execute("SELECT deleted_at FROM dict_machine WHERE id = %s", (item1_id,))
+        assert cur.fetchone()[0] is None, f"{name} restore 未清空 deleted_at"
+
+        code10, body10 = http("POST", f"/api/admin/dict/{url}", body=v3, headers=H_ADMIN)
+        assert code10 == 201, f"{name} create v3 失败: {code10}"
+        item2_id = json.loads(body10)["id"]
+        items = [{"id": item2_id, "sortOrder": 2000}, {"id": item1_id, "sortOrder": 1000}]
+        code11, _ = http("POST", f"/api/admin/dict/{url}/reorder",
+                         body={"items": items}, headers=H_ADMIN)
+        assert code11 == 200, f"{name} reorder 失败: {code11}"
+        for it in items:
+            cur.execute("SELECT sort_order FROM dict_machine WHERE id = %s", (it["id"],))
+            assert cur.fetchone()[0] == it["sortOrder"], f"{name} reorder 未落库"
+    finally:
+        conn.close()
+    print(f"  ✓ {name}: legacy CRUD 落库正常, API 列表/联想不泄漏 legacy 数据")
+
+
 # ========== 主流程 ==========
 if __name__ == "__main__":
     print(f"=== Day 10+ P2.2 7 个新字典 E2E 测试 ===")
@@ -345,8 +426,14 @@ if __name__ == "__main__":
     case("1. 7 张 dict 表结构 + UNIQUE 索引 + 软删列", test_table_schema)
     case("2. 鉴权 (无 X-Admin-Token → 401) 7 个接口", test_auth_required)
     for d in DICTS:
-        case(f"3.{DICTS.index(d)+1}. {d['name']} CRUD 生命周期 (list/typeahead/create/update/delete/restore/reorder)",
-             lambda d=d: test_crud_lifecycle(d))
+        title = (f"3.{DICTS.index(d)+1}. {d['name']} CRUD 生命周期 "
+                 "(list/typeahead/create/update/delete/restore/reorder)")
+        if d["name"] == "Machine":
+            # 正式 OEM 目录是权威源, legacy 新建项不应出现在 API 列表 (集成测试契约)
+            case(title + " (legacy 落库 + 正式目录权威)",
+                 lambda d=d: test_machine_legacy_crud(d))
+        else:
+            case(title, lambda d=d: test_crud_lifecycle(d))
 
     print("\n[cleanup] 清理本次测试数据...")
     cleanup_test_data()
