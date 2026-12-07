@@ -890,7 +890,7 @@ export const dictApi = {
       return http.post('/admin/dict/product-name2s/reorder', { items }).then((r) => r.data)
     }
   },
-  // ===== P2.2: Type (固定 5 值: oil/fuel/air/cabin/others) =====
+  // ===== P2.2: Type (10 个产品族: hydraulic/air/fuel/oil/cabin/separator/breather/process/accessory/others) =====
   types: {
     list(q?: string, includeDeleted = false, limit?: number): Promise<{ total: number; count: number; items: TypeItem[] }> {
       const params: Record<string, any> = {}

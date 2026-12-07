@@ -13,7 +13,7 @@ const { t } = useI18n()
 
 // 🔧 fix(切库 2026-10-01): 补 hydraulic — catalog 派生分类含 hydraulic (生产库 5,693 条),
 //   缺失会导致后台误删/误改该分类
-const FIXED_TYPES = ['air', 'oil', 'fuel', 'hydraulic', 'cabin', 'others']
+const FIXED_TYPES = ['hydraulic', 'air', 'fuel', 'oil', 'cabin', 'separator', 'breather', 'process', 'accessory', 'others']
 
 const mgr = useDictManager<TypeItem, TypeReorderItem>({
   api: dictApi.types,
@@ -56,7 +56,7 @@ const columns = [
     :search-placeholder="t('admin.typesview.placeholder.search_type')"
     :create-button-text="t('admin.typesview.string.add_type')"
     :bulk-api="dictApi.types"
-    bulk-template="value,sortOrder,deleted&#10;oil,1,0&#10;fuel,2,0&#10;air,3,0&#10;cabin,4,0&#10;others,5,0"
+    bulk-template="value,sortOrder,deleted&#10;hydraulic,1,0&#10;air,2,0&#10;fuel,3,0&#10;oil,4,0&#10;cabin,5,0&#10;separator,6,0&#10;breather,7,0&#10;process,8,0&#10;accessory,9,0&#10;others,10,0"
   >
     <template #dialog-form="{ form }">
       <el-form-item label="Type" required>

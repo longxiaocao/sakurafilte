@@ -977,7 +977,7 @@ export interface AggregateSearchRequest {
   machineCategory?: string  // agriculture/commercial/construction/industrial/others
   // 12-07: 真实机型类型 (machine_name, 450 种) - 目录二级导航
   machineName?: string
-  type?: string  // oil/fuel/air/cabin/others
+  type?: string  // hydraulic/air/fuel/oil/cabin/separator/breather/process/accessory/others
   d1?: number
   d2?: number
   d3?: number

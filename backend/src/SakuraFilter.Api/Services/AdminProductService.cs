@@ -118,6 +118,9 @@ public class AdminProductService
             var bypassValveHr = NormalizeRawDecimal(form.BypassValveHrRaw, form.BypassValveHr);
             var bypassPressure = NormalizeRawDecimal(form.BypassPressureRaw, form.BypassPressure);
             var collapsePressure = NormalizeRawDecimal(form.CollapsePressureBarRaw, form.CollapsePressureBar);
+            var productType = string.IsNullOrWhiteSpace(form.Type)
+                ? await DeriveTypeFromNameAsync(form.ProductName1, ct)
+                : form.Type.Trim();
 
             var product = new Product
             {
@@ -126,7 +129,7 @@ public class AdminProductService
                 // 分区 1
                 ProductName1 = form.ProductName1?.Trim(),
                 ProductName2 = form.ProductName2?.Trim(),
-                Type = string.IsNullOrWhiteSpace(form.Type) ? DeriveTypeFromName(form.ProductName1) : form.Type.Trim(),
+                Type = productType,
                 Mr1 = form.Mr1?.Trim(),
                 Oem2 = form.Oem2?.Trim(),
                 IsPublished = form.IsPublished,
@@ -1572,15 +1575,19 @@ public class AdminProductService
         return result is bool b && b;
     }
 
-    private static string DeriveTypeFromName(string? productName3)
+    // 12-07: 分类扩到 10 个产品族后, 后台"未填 Type"的兜底不再用 C# 关键词猜,
+    //   改为直接调用数据库的 catalog.product_family_of —— 与批量派生 (迁移 057) 同一套规则,
+    //   避免 C# 与 SQL 两份规则随时间漂移。
+    private async Task<string> DeriveTypeFromNameAsync(string? productName, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(productName3)) return "others";
-        var n = productName3.Trim().ToLower();
-        if (n.Contains("oil")) return "oil";
-        if (n.Contains("fuel")) return "fuel";
-        if (n.Contains("air")) return "air";
-        if (n.Contains("cabin")) return "cabin";
-        return "others";
+        if (string.IsNullOrWhiteSpace(productName)) return "others";
+
+        // 走 EF 的 SqlQueryRaw 而非手写连接: 复用环境事务, 且不干扰 DbContext 的连接生命周期。
+        var rows = await _db.Database
+            .SqlQueryRaw<string>("SELECT catalog.product_family_of({0}) AS \"Value\"", productName.Trim())
+            .ToListAsync(ct);
+
+        return rows.FirstOrDefault() ?? "others";
     }
 
     private static decimal? DeriveVolume(decimal? l, decimal? w, decimal? h)

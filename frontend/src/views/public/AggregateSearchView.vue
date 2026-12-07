@@ -141,12 +141,28 @@ const advancedForm = reactive<AdvancedSearchFormModel>({
 //   而 products.type 实际取值是短码 (air/oil/fuel/hydraulic/cabin/others, 由 catalog 派生分类写入),
 //   Meili 过滤 type = "Air Filter" 恒为 0 结果。改为 value/label 分离, 请求只发短码。
 const quickProductTypes = [
-  { value: 'air', label: 'Air Filter' },
-  { value: 'oil', label: 'Oil Filter' },
-  { value: 'fuel', label: 'Fuel Filter' },
   { value: 'hydraulic', label: 'Hydraulic Filter' },
-  { value: 'cabin', label: 'Cabin Filter' }
+  { value: 'air', label: 'Air Filter' },
+  { value: 'fuel', label: 'Fuel Filter' },
+  { value: 'oil', label: 'Oil Filter' },
+  { value: 'cabin', label: 'Cabin Filter' },
+  { value: 'separator', label: 'Air/Oil Separator' },
+  { value: 'breather', label: 'Breather' },
+  { value: 'process', label: 'Industrial Filter' },
+  { value: 'accessory', label: 'Accessories' },
+  { value: 'others', label: 'Others' }
 ] as const
+
+// 分类短码 → 展示名。卡片上的分类标签用这个, 避免直接暴露 process/accessory 这类内部短码。
+const TYPE_LABEL: Record<string, string> = {
+  hydraulic: 'Hydraulic', air: 'Air', fuel: 'Fuel', oil: 'Oil', cabin: 'Cabin',
+  separator: 'Separator', breather: 'Breather', process: 'Industrial',
+  accessory: 'Accessory', others: 'Others'
+}
+function typeLabel(type: string | null | undefined): string {
+  const key = (type || '').trim().toLowerCase()
+  return TYPE_LABEL[key] || type || ''
+}
 
 function toggleQuickProductType(type: string) {
   advancedForm.type = advancedForm.type === type ? '' : type
@@ -655,6 +671,7 @@ function getPrimaryImageUrl(hit: AggregateSearchHit): string {
 //   用户完全看不懂。改为已知分类 -> 中文/短码, others 退到产品名首词, 再兜底 "FILTER"。
 const TYPE_ABBREV: Record<string, string> = {
   air: 'AIR', oil: 'OIL', fuel: 'FUEL', hydraulic: 'HYD', cabin: 'CAB',
+  separator: 'SEP', breather: 'BRTH', process: 'PROC', accessory: 'ACC', others: 'OTHR',
   airfilter: 'AIR', oilfilter: 'OIL', fuelfilter: 'FUEL', hydraulicfilter: 'HYD', cabinfilter: 'CAB'
 }
 function getTypeAbbrev(hit: AggregateSearchHit): string {
@@ -1396,7 +1413,7 @@ onBeforeUnmount(() => {
                 v-html="getHighlighted(hit, 'product_name_1')"
               ></span>
               <span v-if="hit.productName2" class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">{{ hit.productName2 }}</span>
-              <el-tag size="small" type="info">{{ stripSearchHighlight(hit.type) }}</el-tag>
+              <el-tag size="small" type="info">{{ typeLabel(hit.type) }}</el-tag>
             </div>
             <!-- 第二行: 适配机型 (fix 2026-12-07: 后端一直返回 machineList, 卡片却没展示,
                  用户搜到配件看不出这配件适配什么机器, 只能点进详情) -->

@@ -694,7 +694,7 @@ onBeforeUnmount(() => {
             </el-form-item>
             <el-form-item :label="t('common.action.type')">
               <el-autocomplete v-model="form.type" :fetch-suggestions="queryType"
-                placeholder="oil/fuel/air/cabin/others" clearable size="small" :trigger-on-focus="true" :debounce="200" />
+                placeholder="hydraulic/air/fuel/oil/cabin/separator/breather/process/accessory/others" clearable size="small" :trigger-on-focus="true" :debounce="200" />
             </el-form-item>
             <!-- V2 Task 1.1: MR.1 输入校验 (与后端 AdminProductService.ValidateForm 对齐)
                  - maxlength=10: 防止超长 (后端 PG 22001 + ArgumentException 双兜底)

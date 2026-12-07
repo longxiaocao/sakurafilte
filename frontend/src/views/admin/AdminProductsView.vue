@@ -525,11 +525,15 @@ onBeforeUnmount(() => {
       <el-input model-value="" placeholder="MR.1（待客户定义）" disabled size="small" style="width: 150px" :aria-label="t('admin.productsview.aria.mr_search')" />
       <el-input v-model="filter.productName1" :placeholder="t('common.field.product_name')" clearable size="small" style="width: 160px" :aria-label="t('admin.productsview.aria.product_name_search')" @keyup.enter="quickSearch" />
       <el-select v-model="filter.type" :placeholder="t('common.action.type')" clearable size="small" style="width: 100px" :aria-label="t('admin.productsview.aria.filter_by_type')">
-        <el-option label="air" value="air" />
-        <el-option label="oil" value="oil" />
-        <el-option label="fuel" value="fuel" />
         <el-option label="hydraulic" value="hydraulic" />
+        <el-option label="air" value="air" />
+        <el-option label="fuel" value="fuel" />
+        <el-option label="oil" value="oil" />
         <el-option label="cabin" value="cabin" />
+        <el-option label="separator" value="separator" />
+        <el-option label="breather" value="breather" />
+        <el-option label="process" value="process" />
+        <el-option label="accessory" value="accessory" />
         <el-option label="others" value="others" />
       </el-select>
       <el-button type="primary" size="small" @click="quickSearch">{{ t('common.search') }}</el-button>

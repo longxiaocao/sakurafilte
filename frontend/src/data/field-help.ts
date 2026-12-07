@@ -13,7 +13,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
   // === 分区 1: 基础 ===
   productName1: { label: '产品名 1', description: '产品主名称, 通常为英文 (例: Oil Filter, Fuel Filter)', example: 'Oil Filter' },
   productName2: { label: '产品名 2', description: '产品副名称或型号后缀', example: 'OF100' },
-  type:        { label: '类型 (Type)', description: '产品分类: oil (机油) / fuel (燃油) / air (空气) / cabin (空调) / others (其他)' },
+  type:        { label: '类型 (Type)', description: '产品族: hydraulic (液压滤) / air (空气滤) / fuel (燃油滤) / oil (机油滤) / cabin (空调滤) / separator (油气分离) / breather (呼吸器) / process (工业工艺滤) / accessory (配件耗材) / others (其他)' },
   mr1:         { label: 'MR.1', description: '内部备注编号 1, 用于厂内追溯' },
   oem2:        { label: 'OEM 2', description: '对外发布的 OEM 主编号 (前台公开页用此字段)', example: '11427622448' },
   isPublished: { label: '上架', description: '上架 = 前台可访问; 下架 = 仅后台可见' },
