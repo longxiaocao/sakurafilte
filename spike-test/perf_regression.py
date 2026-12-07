@@ -17,6 +17,8 @@
 """
 import json, subprocess, sys, os, argparse, urllib.request, time
 
+from _server_latency_probe import ServerLatencyProbe
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 AGG_RESULTS = os.path.join(HERE, "_bench_aggregate_results.json")
@@ -88,7 +90,12 @@ def main():
     print(f"=== 性能回归检测 BASE={args.base} rounds={args.rounds} ===\n")
 
     # 1) aggregate 搜索
+    #    2026-12-08: 同时抓服务端直方图, 输出「服务端自身延迟」作为诊断。
+    #      客户端 P95 仍是判定依据; 服务端 P95 用来区分「应用变慢」还是「链路变慢」。
+    probe = ServerLatencyProbe(args.base)
+    probe.start()
     agg = run_aggregate(args.rounds, args.base)
+    server_line = probe.report()
     print()
     for key, m in agg.get("concurrency", {}).items():
         p95 = m["p95_ms"]
@@ -98,6 +105,7 @@ def main():
         print(f"  search {key}: P95={p95}ms P99={m['p99_ms']}ms errors={m['errors']} -> {status}")
         if m.get("errors", 0) > 0:
             violations.append(f"[search] {key} errors={m['errors']}")
+    print(f"\n  {server_line}")
 
     # 2) typeahead
     ta = run_typeahead(args.rounds, args.base)
@@ -131,6 +139,12 @@ def main():
         md.append("### 告警 (非致命, 冷启动瞬态)")
         for w in warnings:
             md.append(f"- {w}")
+    md.append("")
+    md.append("### 服务端自身延迟 (prometheus-net 直方图, 诊断用)")
+    md.append("")
+    md.append("```")
+    md.append(server_line)
+    md.append("```")
     open(os.path.join(HERE, "perf_regression_report.md"), "w").write("\n".join(md) + "\n")
 
     if violations:

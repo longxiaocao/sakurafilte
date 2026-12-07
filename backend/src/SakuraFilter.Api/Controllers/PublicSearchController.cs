@@ -33,19 +33,49 @@ public class PublicSearchController : ControllerBase
     private readonly PostgresSearchProvider _pg;
     // 改进 1.2: max_page_depth 配置缓存 (5 分钟, 避免每次请求查 DB)
     private readonly IMemoryCache _cache;
+    // 2026-12-08: 最终响应字节缓存 + 目录可见性代数 (失效口径与 provider 侧缓存一致)
+    private readonly PublicAggregateResponseCache _publicCache;
+    private readonly EnrichmentCache _enrichCache;
+
+    /// <summary>
+    /// 公开聚合响应的序列化选项。
+    ///   WHY 不直接用 Ok(payload): 需要把序列化结果缓存起来并按 Content-Length 一次写出
+    ///   (chunked 尾块在本机 Docker/WSL2 网关上会多等一个 40ms 延迟 ACK 窗口)。
+    ///   选项与 MVC 默认 (AddControllers() 未定制 JsonOptions) 逐字节对齐:
+    ///     - JsonSerializerDefaults.Web = camelCase 命名 + 数字允许字符串 + 字典键原样保留;
+    ///     - Encoder = UnsafeRelaxedJsonEscaping —— MVC 默认也是它 (JsonOptions 内部如此设置),
+    ///       用默认编码器会把 &lt;mark&gt; 之类的高亮标签转成 &lt;mark&gt;,
+    ///       虽然 JSON 解析后等价, 但会让响应体变大且与既有契约文本不一致。
+    /// </summary>
+    private static readonly System.Text.Json.JsonSerializerOptions PublicJsonOptions =
+        new(System.Text.Json.JsonSerializerDefaults.Web)
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
+
+    /// <summary>
+    /// 公开聚合响应的 Content-Type。
+    ///   与 SystemTextJsonOutputFormatter 的默认值保持一致 (application/json; charset=utf-8),
+    ///   用 FileContentResult 直写字节时必须自己带上 charset, 否则与原响应头不一致。
+    /// </summary>
+    private const string PublicJsonContentType = "application/json; charset=utf-8";
 
     public PublicSearchController(
         ProductDbContext db,
         ILogger<PublicSearchController> logger,
         MeiliSearchProvider meili,
         PostgresSearchProvider pg,
-        IMemoryCache cache)
+        IMemoryCache cache,
+        PublicAggregateResponseCache publicCache,
+        EnrichmentCache enrichCache)
     {
         _db = db;
         _logger = logger;
         _meili = meili;
         _pg = pg;
         _cache = cache;
+        _publicCache = publicCache;
+        _enrichCache = enrichCache;
     }
 
     /// <summary>
@@ -680,6 +710,15 @@ public class PublicSearchController : ControllerBase
                 $"SEARCH_PAGE_TOO_DEEP: 分页深度超过限制 (最大 {maxPageDepth} 页, 当前 page={page})");
         }
 
+        // 2026-12-08: 最终响应字节缓存命中 → 直接 Content-Length 直写。
+        //   省掉: DTO 投影 + 约 90KB JSON 序列化 + 2 次 primaryImage 回填 PG 查询;
+        //   并用 Content-Length 取代 chunked, 消除尾块单独成段写出带来的 40ms 延迟 ACK 停顿。
+        var publicCacheKey = BuildPublicCacheKey(req, page, pageSize, _enrichCache.Generation);
+        if (_publicCache.TryGet(publicCacheKey, out var cachedBytes) && cachedBytes is { Length: > 0 })
+        {
+            return new FileContentResult(cachedBytes, PublicJsonContentType);
+        }
+
         // V2 Task 1.2.5/1.2.6: Meili 主搜索 (含高亮 + XSS 防御)
         //   1s 超时: 与 ResilientSearchProvider 一致,避免公开搜索长耗时
         //   失败降级 PG (修复漏洞 2)
@@ -778,15 +817,38 @@ public class PublicSearchController : ControllerBase
             hit.RankingScore
         });
 
-        return Ok(new
+        // 2026-12-08: 序列化 + 缓存 + 单次写出 (见 PublicAggregateResponseCache 注释)
+        var payloadBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
         {
             response.Total,
             response.Page,
             response.PageSize,
             response.TotalPages,
             Hits = publicHits
-        });
+        }, PublicJsonOptions);
+        _publicCache.Set(publicCacheKey, payloadBytes);
+
+        return new FileContentResult(payloadBytes, PublicJsonContentType);
     }
+
+    /// <summary>
+    /// 公开聚合响应的缓存键 = 完整请求签名 + 目录可见性代数。
+    ///   WHY 要含全部筛选字段: 8 字段(多框)查询走 PG 精确过滤, 其余走 Meili,
+    ///   两条路径的入参不同 → 键必须覆盖全量入参, 否则会串响应。
+    ///   WHY 要含 visibility generation: 品牌/OEM 可见性变化会 bump 代数, 旧响应立即失效
+    ///   (与 provider 侧 SearchResponseCache / EnrichmentCache 的失效口径一致)。
+    /// </summary>
+    private static string BuildPublicCacheKey(
+        AggregateSearchRequest req, int page, int pageSize, int visibilityGeneration)
+        => string.Join('|',
+            visibilityGeneration,
+            req.Q?.Trim() ?? "", req.Type ?? "", req.MachineCategory ?? "",
+            req.OemBrand ?? "", req.OemNo2 ?? "", req.OemNo3 ?? "",
+            req.MachineBrand ?? "", req.MachineModel ?? "", req.ModelName ?? "",
+            req.EngineBrand ?? "", req.EngineType ?? "",
+            req.D1, req.D2, req.D3, req.H1, req.H2, req.H3,
+            req.Tolerance, req.IncludeDiscontinued, page, pageSize,
+            req.D7Thread ?? "", req.D8Thread ?? "");
 
     /// <summary>
     /// 从 system_settings 读取 search.max_page_depth (默认 100)

@@ -7,6 +7,7 @@ using Meilisearch;
 using System.Data.Common;
 using System.Text.Json;
 using SakuraFilter.Api.Controllers;
+using SakuraFilter.Api.Services;
 using SakuraFilter.Core.DTOs;
 using SakuraFilter.Core.Entities;
 using SakuraFilter.Infrastructure.Data;
@@ -329,17 +330,92 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
             NullLogger<PublicSearchController>.Instance,
             meili,
             postgres,
-            new MemoryCache(new MemoryCacheOptions()));
+            new MemoryCache(new MemoryCacheOptions()),
+            new PublicAggregateResponseCache(),
+            new EnrichmentCache());
 
         var action = await controller.Aggregate(
             new AggregateSearchRequest(Q: "BOSCH-001", Page: 1, PageSize: 20),
             CancellationToken.None);
 
-        var ok = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(action);
-        using var response = JsonDocument.Parse(JsonSerializer.Serialize(ok.Value));
-        Assert.Equal(1, response.RootElement.GetProperty("Total").GetInt64());
-        var hit = Assert.Single(response.RootElement.GetProperty("Hits").EnumerateArray());
-        Assert.Contains("BOSCH-001", hit.GetProperty("OemList").ToString());
+        // 2026-12-08: 聚合响应改为「预序列化字节 + FileContentResult」直写
+        //   (省掉每请求的 DTO 投影/JSON 序列化/图片回填, 并用 Content-Length 取代 chunked),
+        //   因此断言对象从 OkObjectResult 变成 FileContentResult, 且 JSON 字段名是真实线缆格式 (camelCase)。
+        var file = Assert.IsType<Microsoft.AspNetCore.Mvc.FileContentResult>(action);
+        using var response = JsonDocument.Parse(file.FileContents!);
+        Assert.Equal(1, response.RootElement.GetProperty("total").GetInt64());
+        var hit = Assert.Single(response.RootElement.GetProperty("hits").EnumerateArray());
+        Assert.Contains("BOSCH-001", hit.GetProperty("oemList").ToString());
+    }
+
+    [Fact]
+    public async Task PublicAggregateSearch_ResponseCache_SameQueryReturnsIdenticalBytes()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        using var meiliHandler = new ThrowingMeiliHandler(
+            new MeilisearchCommunicationError("Meili unavailable", new HttpRequestException("connection failed")));
+        var meili = new MeiliSearchProvider(
+            Options.Create(new MeiliSearchOptions { Endpoint = "http://127.0.0.1:7700", TimeoutMs = 250 }),
+            NullLogger<MeiliSearchProvider>.Instance,
+            db,
+            meiliHandler);
+        var postgres = new PostgresSearchProvider(db, NullLogger<PostgresSearchProvider>.Instance);
+        // 共用一个 PublicAggregateResponseCache 才能验证命中路径
+        var publicCache = new PublicAggregateResponseCache();
+        var controller = new PublicSearchController(
+            db,
+            NullLogger<PublicSearchController>.Instance,
+            meili,
+            postgres,
+            new MemoryCache(new MemoryCacheOptions()),
+            publicCache,
+            new EnrichmentCache());
+
+        var req = new AggregateSearchRequest(Q: "BOSCH-001", Page: 1, PageSize: 20);
+        var first = Assert.IsType<Microsoft.AspNetCore.Mvc.FileContentResult>(
+            await controller.Aggregate(req, CancellationToken.None));
+        var second = Assert.IsType<Microsoft.AspNetCore.Mvc.FileContentResult>(
+            await controller.Aggregate(req, CancellationToken.None));
+
+        // 命中缓存 → 字节完全一致 (缓存的是最终响应体, 不是重新序列化)
+        Assert.Equal(first.FileContents, second.FileContents);
+    }
+
+    [Fact]
+    public async Task PublicAggregateSearch_ResponseCache_DifferentQueryDoesNotCollide()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        using var meiliHandler = new ThrowingMeiliHandler(
+            new MeilisearchCommunicationError("Meili unavailable", new HttpRequestException("connection failed")));
+        var meili = new MeiliSearchProvider(
+            Options.Create(new MeiliSearchOptions { Endpoint = "http://127.0.0.1:7700", TimeoutMs = 250 }),
+            NullLogger<MeiliSearchProvider>.Instance,
+            db,
+            meiliHandler);
+        var postgres = new PostgresSearchProvider(db, NullLogger<PostgresSearchProvider>.Instance);
+        var publicCache = new PublicAggregateResponseCache();
+        var controller = new PublicSearchController(
+            db,
+            NullLogger<PublicSearchController>.Instance,
+            meili,
+            postgres,
+            new MemoryCache(new MemoryCacheOptions()),
+            publicCache,
+            new EnrichmentCache());
+
+        var a = Assert.IsType<Microsoft.AspNetCore.Mvc.FileContentResult>(
+            await controller.Aggregate(new AggregateSearchRequest(Q: "BOSCH-001", Page: 1, PageSize: 20), CancellationToken.None));
+        var b = Assert.IsType<Microsoft.AspNetCore.Mvc.FileContentResult>(
+            await controller.Aggregate(new AggregateSearchRequest(Q: "BOSCH-001", Page: 1, PageSize: 1), CancellationToken.None));
+
+        // 缓存键必须含全部筛选入参 (pageSize 不同 → 不能串响应)
+        Assert.NotEqual(a.FileContents, b.FileContents);
     }
 
     [Fact]
@@ -362,7 +438,9 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
             NullLogger<PublicSearchController>.Instance,
             meili,
             postgres,
-            new MemoryCache(new MemoryCacheOptions()));
+            new MemoryCache(new MemoryCacheOptions()),
+            new PublicAggregateResponseCache(),
+            new EnrichmentCache());
 
         var exception = await Record.ExceptionAsync(() => controller.Aggregate(
             new AggregateSearchRequest(Q: "BOSCH-001", Page: 1, PageSize: 20),
@@ -742,7 +820,9 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
             NullLogger<PublicSearchController>.Instance,
             meili: null!,
             pg: null!,
-            new MemoryCache(new MemoryCacheOptions()));
+            new MemoryCache(new MemoryCacheOptions()),
+            new PublicAggregateResponseCache(),
+            new EnrichmentCache());
 
         var action = await controller.BatchOem(
             new BatchOemRequest(new List<string> { "BOSCH001", "BOSCH 001", "BOSCH-001" }),
@@ -769,7 +849,9 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
             NullLogger<PublicSearchController>.Instance,
             meili: null!,
             pg: null!,
-            new MemoryCache(new MemoryCacheOptions()));
+            new MemoryCache(new MemoryCacheOptions()),
+            new PublicAggregateResponseCache(),
+            new EnrichmentCache());
 
         var action = await controller.EightField(
             oemBrand: null, oemNo2: null, oemNo3: "BOSCH001",
@@ -795,7 +877,9 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
             NullLogger<PublicSearchController>.Instance,
             meili: null!,
             pg: null!,
-            new MemoryCache(new MemoryCacheOptions()));
+            new MemoryCache(new MemoryCacheOptions()),
+            new PublicAggregateResponseCache(),
+            new EnrichmentCache());
 
         var action = await controller.EightField(
             oemBrand: null, oemNo2: "OEMX", oemNo3: null,
@@ -821,7 +905,9 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
             NullLogger<PublicSearchController>.Instance,
             meili: null!,
             pg: null!,
-            new MemoryCache(new MemoryCacheOptions()));
+            new MemoryCache(new MemoryCacheOptions()),
+            new PublicAggregateResponseCache(),
+            new EnrichmentCache());
 
         var action = await controller.EightField(
             oemBrand: null, oemNo2: null, oemNo3: null,

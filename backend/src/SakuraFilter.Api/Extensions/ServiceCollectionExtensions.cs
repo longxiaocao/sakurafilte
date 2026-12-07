@@ -259,6 +259,11 @@ public static class ServiceCollectionExtensions
             ttl: TimeSpan.FromSeconds(enrichCacheTtlSeconds),
             sizeLimit: enrichCacheSize));
         services.AddSingleton<SearchResponseCache>();
+        // 2026-12-08: 公开聚合搜索的「最终响应字节」缓存 —— 命中即省掉每请求的
+        //   DTO 投影 + 90KB JSON 序列化 + 2 次 primaryImage 回填 PG 查询, 并用
+        //   Content-Length 直写取代 chunked (消除 Docker/WSL2 网关上的 40ms 尾块停顿)。
+        //   容量按字节计 (默认 32MB), TTL 30s, 与 SearchResponseCache 对齐。
+        services.AddSingleton<PublicAggregateResponseCache>();
         services.AddScoped<ISearchProvider, ResilientSearchProvider>();
         // v30-20: Meili 主路径性能指标 (Singleton, 与 PerfMetrics 同模式)
         //   WHY Singleton: ring buffer 是无状态共享的, 全局唯一实例, 不需要 Scoped 生命周期

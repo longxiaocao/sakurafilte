@@ -4,10 +4,18 @@
 # 重构说明 (2026-08-20): 原 benchmark 逻辑在模块顶层, import 即执行, 无法被 CI 复用。
 #   现改为 main() + __main__ 守卫, 支持 --base / --json, 供 perf_regression.py 调用。
 import json, time, urllib.request, statistics, sys, argparse, urllib.parse, os
+from urllib.parse import urlparse
+
+from _http_bench_client import KeepAliveHttpClient
 
 # 端口约定 (2026-12-07): perf 栈与本机 E2E 栈端口隔离后, perf backend 为 25148。
 # 可用 BASE_URL 环境变量或 --base 覆盖。
 BASE = os.environ.get('BASE_URL', "http://localhost:25148")
+
+# 2026-12-08: 改用 keep-alive 压测客户端 (理由见 spike-test/_http_bench_client.py 头注):
+#   原 urllib 版本每次新建连接, 单请求本身就带 ~15ms 连接开销, 会挤压 100ms 红线的余量,
+#   测到的不是服务端 typeahead 的真实延迟。
+_CLIENT = None
 
 # field -> 取样 query (尽量命中, 也覆盖高基数字段)
 FIELDS = {
@@ -22,18 +30,18 @@ FIELDS = {
 }
 
 def call(field, q, base=BASE):
-    url = f"{base}/api/public/typeahead/{field}?q={urllib.parse.quote(q)}&limit=20"
-    t0 = time.perf_counter()
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        body = r.read().decode()
-        dt = (time.perf_counter() - t0) * 1000.0
+    global _CLIENT
+    if _CLIENT is None:
+        u = urlparse(base)
+        _CLIENT = KeepAliveHttpClient(u.hostname or "localhost", u.port or 80, "/")
+    path = f"/api/public/typeahead/{field}?q={urllib.parse.quote(q)}&limit=20"
+    r = _CLIENT.get(path)
     try:
-        d = json.loads(body)
+        d = json.loads(r.body.decode())
         cnt = d.get("count", len(d.get("items", [])))
     except Exception:
         cnt = -1
-    return dt, cnt
+    return r.elapsed_ms, cnt
 
 def bench(rounds, base=BASE):
     print(f"{'field':<14} {'rounds':>6} {'p50(ms)':>9} {'p95(ms)':>9} {'max(ms)':>9} {'items':>7}")

@@ -20,6 +20,7 @@ V2 修复点来源: V2 架构迁移 47 项漏洞 (spec.md 第 23 轮审查 30 �
   - 前端 (4): JSON 数据岛 + Vue mount + buildProductUrl + 多入口
   - 安全 (3): XSS 防御 + HMAC Ticks + 错误码
 """
+import os
 import re
 import sys
 import time
@@ -27,7 +28,7 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 
-BASE = "http://localhost:5148"
+BASE = os.environ.get("BASE", "http://localhost:5148")
 TOKEN = "dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C"
 HEADERS = {"Content-Type": "application/json", "X-Admin-Token": TOKEN}
 REPO = Path(__file__).resolve().parent.parent
