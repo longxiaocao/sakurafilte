@@ -11,8 +11,12 @@ import App from './App.vue'
 import router from './router'
 import { installPerfInterceptor } from './utils/perf'
 import { initMonitor, installVueErrorHandler } from './utils/errorMonitor'
+import { installChunkRecovery } from './utils/chunkRecovery'
 import i18n from './i18n'
 import './styles/index.css'
+
+// 部署后旧 bundle 请求已删除的 chunk 会 404 并使导航失效, 自动 reload 拉取新版本 (带防循环)
+installChunkRecovery()
 
 // P5.5: 启动前端性能埋点 (axios 拦截器, 批量上报到 /api/perf/ingest)
 installPerfInterceptor()
