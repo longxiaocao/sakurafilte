@@ -300,6 +300,68 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await expect.poll(() => new URL(page.url()).searchParams.get('machineBrand')).toBe('CAT')
   })
 
+  // 🔧 test(2026-12-07 走查): 目录二级改为真实机型类型 (machine_name) 后的交互契约。
+  //   覆盖: 默认展开首个分类 -> 点类型写 machineName -> 类型内品牌同时带类型+品牌。
+  test('7b. 机型目录二级: 真实机型类型点选写 machineName 且与品牌叠加', async ({ page }) => {
+    await injectZhLocale(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.route('**/api/public/machine-brands/catalog*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          typeCount: 2,
+          categories: [{
+            category: 'Agriculture',
+            brandCount: 1,
+            modelCount: 2,
+            types: [
+              {
+                name: 'Tractor',
+                brandCount: 1,
+                modelCount: 1,
+                productCount: 42,
+                brands: [{ brand: 'JOHN DEERE', models: ['3020'], modelCount: 1 }]
+              },
+              { name: 'Combine harvester', brandCount: 0, modelCount: 1, productCount: 7, brands: [] }
+            ],
+            brands: [{ brand: 'JOHN DEERE', models: ['3020'], modelCount: 1 }]
+          }]
+        })
+      })
+    })
+    const searchBodies: Array<Record<string, unknown>> = []
+    await page.route('**/api/public/oem-catalog/search', async (route) => {
+      searchBodies.push(route.request().postDataJSON() as Record<string, unknown>)
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ total: 0, page: 1, pageSize: 20, totalPages: 0, elapsedMs: 1, countMode: 'exact', hits: [] })
+      })
+    })
+    await page.goto(`${BASE}/search/aggregate`, { waitUntil: 'domcontentloaded', timeout: 40000 })
+
+    const catalog = page.locator('aside[aria-label="机型分类目录"]')
+    await catalog.waitFor({ timeout: 15000 })
+    // 首个分类默认展开, 类型按钮应直接可见 (否则用户还要多点一次才知道目录有内容)
+    const tractorButton = catalog.getByRole('button', { name: 'Tractor', exact: true })
+    await tractorButton.waitFor({ timeout: 10000 })
+    await tractorButton.click()
+
+    await expect.poll(() => new URL(page.url()).searchParams.get('machineName')).toBe('Tractor')
+    await expect.poll(() => new URL(page.url()).searchParams.get('machineCategory')).toBe('agriculture')
+    await expect.poll(() => searchBodies.at(-1)?.machineName).toBe('Tractor')
+    // 点类型不应污染关键词框 (关键词是独立维度, 可叠加)
+    await expect(page.getByPlaceholder('输入关键词 (产品名 / OEM / 机型 / 品牌)')).toHaveValue('')
+
+    // 类型内头部品牌: 展开后点品牌, 类型与品牌同时生效
+    await catalog.getByRole('button', { name: '展开 Tractor 的品牌' }).click()
+    await catalog.getByRole('button', { name: 'JOHN DEERE', exact: true }).click()
+    await expect.poll(() => new URL(page.url()).searchParams.get('machineBrand')).toBe('JOHN DEERE')
+    await expect.poll(() => new URL(page.url()).searchParams.get('machineName')).toBe('Tractor')
+    await expect.poll(() => searchBodies.at(-1)?.machineBrand).toBe('JOHN DEERE')
+  })
+
   test('10. 批量粘贴 → 查询 → 点击命中行 → 跳正确详情 URL', async ({ page }) => {
     // 🔧 fix(2026-08-23 走查回归防护): 曾踩坑 — 批量结果点击行用 row.oem2 作主键,
     //   跳 /seo/FRA-53205 (xrefs 另一条 oem_2) → 404; 必须用 row.oem (用户查询的 OEM)。
