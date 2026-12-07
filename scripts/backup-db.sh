@@ -45,31 +45,35 @@ done
 
 STAMP=$(date +%Y%m%d_%H%M%S)
 OUT_FILE="${BACKUP_DIR}/${PG_DB}_${STAMP}.dump"
-# WHY: Git Bash (MSYS) 会把 "/tmp/x" 自动改写为 "C:/Users/.../Temp/x" 再传给 docker exec,
-#   在 Linux 容器内该路径不存在导致 pg_dump 写入失败。用 "//tmp" 可规避 MSYS 的路径转换,
-#   而 Linux 下 "//tmp" 与 "/tmp" 等价, 不影响原生 bash/CI 环境。
-TMP_IN_CONTAINER="//tmp/sakura_backup_${STAMP}.dump"
 
 mkdir -p "$BACKUP_DIR"
 
 echo "==> 备份 $PG_DB (容器 $CONTAINER) → $OUT_FILE"
 
-docker exec "$CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" -Fc \
-    -f "$TMP_IN_CONTAINER"
-
-docker cp "$CONTAINER:$TMP_IN_CONTAINER" "$OUT_FILE"
-docker exec "$CONTAINER" rm -f "$TMP_IN_CONTAINER"
+# WHY: 原实现先在容器内 pg_dump -f /tmp/... 再 docker cp 出来, 但在 Git Bash (MSYS) 下
+#   "/tmp/x" 会被改写为 "C:/Users/.../Temp/x" 导致容器内写入失败; 改用 "//tmp" 规避后
+#   docker cp 又把目标误判为目录, 生成 "<OUT_FILE>/sakura_backup_..." 而非文件, 校验读不到。
+#   改为 stdout 流式输出: pg_dump 默认写 stdout, docker exec -i 直接重定向到宿主机文件,
+#   完全绕开容器临时路径与 MSYS 转换, Linux CI / Windows Git Bash 均可靠。
+docker exec -i "$CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" -Fc > "$OUT_FILE"
+if [ ! -s "$OUT_FILE" ]; then
+    echo "❌ 备份文件为空或不存在: $OUT_FILE" >&2
+    exit 1
+fi
 
 SIZE=$(du -h "$OUT_FILE" | cut -f1)
 echo "✅ 备份完成: $OUT_FILE ($SIZE)"
 
 if [ -n "$VERIFY" ]; then
     echo "==> 校验归档可读 (pg_restore -l)..."
-    # 🔧 fix(2026-08-24 审核): 原硬编码 "F:/sakurafilter-real/${BACKUP_DIR}" 换目录/机器即挂载失败,
-    #   备份可恢复门禁失效。脚本已 cd 到仓库根, 用 $(pwd) 动态推导, 兼容任意安装位置。
-    BACKUP_ABS="$(pwd)/${BACKUP_DIR}"
-    OBJS=$(docker run --rm -v "${BACKUP_ABS}:/backup:ro" \
-        postgres:16-alpine pg_restore -l "/backup/$(basename "$OUT_FILE")" 2>/dev/null | wc -l)
+    # WHY: 原实现用 docker run -v "$(pwd)/_backups:/backup:ro" 挂载, Git Bash 下 $(pwd)
+    #   产出 /f/... POSIX 路径, Docker Desktop 无法挂载导致 /backup 不存在, 校验假失败。
+    #   改用 stdin 管道传入容器内 pg_restore -l, 无需任何路径挂载。
+    OBJS=$(docker run --rm -i postgres:16-alpine pg_restore -l < "$OUT_FILE" 2>/dev/null | wc -l)
+    if [ "$OBJS" -eq 0 ]; then
+        echo "❌ 归档校验失败: pg_restore -l 未列出任何对象" >&2
+        exit 1
+    fi
     echo "✅ 归档校验通过: $OBJS 个对象"
 fi
 
