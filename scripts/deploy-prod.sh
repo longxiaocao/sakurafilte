@@ -21,7 +21,6 @@ echo "===== SakuraFilter 生产部署 ====="
 # 1. 发布来源校验与拉取最新代码
 echo "[1/9] 拉取 master 最新..."
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-master}"
-ALLOW_DIRTY_DEPLOY="${ALLOW_DIRTY_DEPLOY:-0}"
 CURRENT_BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null || true)
 if [ -z "$CURRENT_BRANCH" ]; then
     echo "[FAIL] 发布目录处于 detached HEAD，拒绝继续"
@@ -32,13 +31,20 @@ if [ "$CURRENT_BRANCH" != "$DEPLOY_BRANCH" ]; then
     echo "       如需发布其他分支，请显式设置 DEPLOY_BRANCH=<branch>"
     exit 1
 fi
-if [ "$ALLOW_DIRTY_DEPLOY" != "1" ] && [ -n "$(git status --porcelain)" ]; then
-    echo "[FAIL] 工作树存在未提交改动，拒绝发布 (如确需应急发布请显式设置 ALLOW_DIRTY_DEPLOY=1)"
+if [ -n "$(git status --porcelain)" ]; then
+    echo "[FAIL] 工作树存在未提交改动，拒绝发布；镜像 revision 标签只表示已提交源码"
     git status --short
     exit 1
 fi
 git fetch origin "$DEPLOY_BRANCH" || { echo "[FAIL] git fetch 失败"; exit 1; }
+REMOTE_REF=$(git rev-parse FETCH_HEAD 2>/dev/null) || { echo "[FAIL] 无法读取 origin/$DEPLOY_BRANCH 的已获取提交"; exit 1; }
 git pull --ff-only origin "$DEPLOY_BRANCH" || { echo "[FAIL] git pull --ff-only 失败 (请先处理分支漂移或本地改动)"; exit 1; }
+if [ "$(git rev-parse HEAD)" != "$REMOTE_REF" ]; then
+    echo "[FAIL] 当前 HEAD 与已获取的 origin/$DEPLOY_BRANCH 不一致，拒绝发布本地独有或已过期提交"
+    exit 1
+fi
+VCS_REF=$(git rev-parse HEAD)
+export VCS_REF
 
 # 2. env 检查。优先 .env.prod，兼容早期文档中的 .env，禁止混用两份不同密钥。
 if [ -f .env.prod ]; then
@@ -59,6 +65,18 @@ COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-sakurafilter-real}"
 echo "    Compose 项目: $COMPOSE_PROJECT_NAME"
 dc() { docker compose -p "$COMPOSE_PROJECT_NAME" -f docker-compose.prod.yml --env-file "$ENV_FILE" "$@"; }
 
+# 在备份和镜像构建前解析完整生产配置；缺少必需变量时立即失败，避免先触发耗时或外部写入型备份。
+echo "    校验生产 Compose 配置..."
+dc config --quiet || { echo "[FAIL] 生产 Compose 配置无效或必需变量缺失 — 尚未执行备份、构建、停机或迁移"; exit 1; }
+
+# 外部网络必须由主机初始化步骤预先创建；在备份、构建、停机或迁移前检查，缺失时安全早退。
+PROD_NETWORK=sakura-prod_sakura-net
+if ! docker network inspect "$PROD_NETWORK" >/dev/null 2>&1; then
+    echo "[FAIL] 缺少生产外部网络: $PROD_NETWORK — 尚未执行备份、停机或数据库迁移"
+    echo "       请先执行: docker network create $PROD_NETWORK"
+    exit 1
+fi
+
 # 3. 备份 — REQUIRE_BACKUP=1 默认阻断 (发布前必须有可恢复备份)
 #    应急: REQUIRE_BACKUP=0 跳过 (仅限明确授权的紧急发布)
 echo "[2/9] 数据库备份 (--verify --upload)..."
@@ -78,9 +96,36 @@ else
     echo "    [WARN] REQUIRE_BACKUP=0 — 跳过备份 (应急模式, 请确认已手工备份)"
 fi
 
-# 4. 构建新 API 镜像 (必须先于 EF 迁移 — 新 C# migration 需要进镜像才能被 --migrate-db 执行)
-echo "[3/9] 构建新 API 镜像 (docker compose build api)..."
-dc build api || { echo "[FAIL] API 镜像构建失败"; exit 1; }
+# 4. 构建并校验 API/Web 候选镜像。revision 闸门必须在停服务或迁移前通过，
+#    避免 Web 镜像缺失/标签错误直到 API 已停机后才被发现。
+echo "[3/9] 构建 API/Web 镜像..."
+dc build api web || { echo "[FAIL] API/Web 镜像构建失败"; exit 1; }
+
+IMAGE_REFS=$(dc config --images) || { echo "[FAIL] 无法解析 Compose 镜像引用"; exit 1; }
+API_IMAGE_REF=$(printf '%s\n' "$IMAGE_REFS" | grep -E '^sakurafilter-api:' | head -n 1 || true)
+WEB_IMAGE_REF=$(printf '%s\n' "$IMAGE_REFS" | grep -E '^sakurafilter-web:' | head -n 1 || true)
+
+verify_image_revision() {
+    local service="$1"
+    local image_ref="$2"
+    local image_revision
+
+    if [ -z "$image_ref" ]; then
+        echo "[FAIL] 找不到 $service 的 Compose 镜像引用"
+        return 1
+    fi
+
+    image_revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image_ref" 2>/dev/null || true)
+    if [ -z "$image_revision" ] || [ "$image_revision" != "$VCS_REF" ]; then
+        echo "[FAIL] $service 镜像 revision 校验失败（期望 $VCS_REF，实际 ${image_revision:-缺失}）"
+        return 1
+    fi
+
+    echo "    [OK] $service 镜像 revision=$image_revision"
+}
+
+verify_image_revision api "$API_IMAGE_REF" || exit 1
+verify_image_revision web "$WEB_IMAGE_REF" || exit 1
 
 # 5. 停止 API (隔离: 迁移期间无新流量, 避免新 API 跑旧 schema)
 echo "[4/9] 停止 API (迁移隔离)..."
@@ -88,7 +133,7 @@ dc stop api || { echo "[FAIL] 停止 API 失败"; exit 1; }
 
 # 6. 迁移 (EF 用新镜像 --migrate-db + SQL, 含迁移后结构验证) — 任何失败立即退出
 echo "[5/9] 应用迁移 (EF --migrate-db 新镜像 + SQL + 结构验证)..."
-if bash scripts/migrate.sh; then
+if MIGRATION_NETWORK="$PROD_NETWORK" bash scripts/migrate.sh; then
     echo "    [OK] 迁移完成"
 else
     echo "[FAIL] 迁移失败 — API 未启动, 修复后重跑 deploy-prod.sh (迁移幂等, 可安全重试)"
@@ -118,8 +163,9 @@ if [ -n "$PS_BIN" ]; then
         exit 1
     fi
 else
-    echo "    [WARN] 未找到 pwsh/powershell — 已跳过自动闸门 (请在部署前人工执行并确认 [PASS]):"
-    echo "           pwsh -File scripts/preflight-schema-check.ps1"
+    echo "[FAIL] 未找到 pwsh/powershell — schema 闸门是强制项，拒绝继续部署"
+    echo "       请先在发布机安装 PowerShell 7 (pwsh)，再重新执行部署脚本"
+    exit 1
 fi
 
 # 7. 启动 API (用刚构建的新镜像; --force-recreate 确保配置/镜像变更生效)
@@ -128,11 +174,11 @@ fi
 echo "[6/9] 启动 api (--no-deps --force-recreate, 新镜像)..."
 dc up -d --no-deps --force-recreate api || { echo "[FAIL] 启动失败"; exit 1; }
 
-# 8. 其余服务常规更新 (web/meilisearch/minio/prometheus/grafana)
-#    2026-10-21: 按服务白名单更新, 不使用裸 `up -d --build` —— 后者会把 postgres 纳入
-#    本工程判定范围 (项目标签不一致时触发重建/停机), 与本脚本“只更新无状态服务”的意图冲突。
-echo "[7/9] 构建并更新其余服务..."
-dc up -d --no-deps --build web meilisearch minio prometheus grafana || { echo "[FAIL] 常规更新失败"; exit 1; }
+# 8. 仅更新本 Compose 项目拥有的 Web。
+#    PostgreSQL/Meili/MinIO/Prometheus/Grafana 由独立 Compose 项目和命名卷管理；
+#    在本项目执行 up 会生成另一组容器/卷，可能造成数据分叉、端口冲突或部分替换，必须单独维护。
+echo "[7/9] 更新 Web (使用已校验镜像)..."
+dc up -d --no-deps --force-recreate web || { echo "[FAIL] Web 更新失败"; exit 1; }
 
 # 9. 验证 max_connections + 健康检查 (业务探针, 失败退出)
 echo "[8/9] 验证 max_connections..."
@@ -147,7 +193,7 @@ echo "[9/9] backend 健康检查 (业务探针)..."
 sleep 8
 READY=0
 for i in 1 2 3; do
-    if docker exec sakura-api wget --quiet --tries=1 --spider http://localhost:8080/health/ready >/dev/null 2>&1; then
+    if docker exec sakura-api curl --fail --silent --show-error http://127.0.0.1:8080/health/ready >/dev/null 2>&1; then
         echo "    [OK] /health/ready 通过"
         READY=1
         break
@@ -159,17 +205,22 @@ if [ "$READY" != "1" ]; then
     exit 1
 fi
 
-# 业务探针: 真实查询验证 — 断言 HTTP 200 + 响应为 JSON 且含 hits 字段 (codex v4: 不只验可达)
-#   用已知查询 q=filter, 期望聚合搜索正常返回 (空结果也算搜索成功, 只要结构正确)
+# 业务探针: 真实查询验证 — 正式 OEM 目录搜索端点要求 POST JSON，并断言 HTTP 200 + hits 字段
+#   用已知查询 filter；空结果也算搜索成功，只要响应结构正确
 PROBE_OK=0
-PROBE_JSON=$(curl -sk -m 15 "https://localhost/api/public/search/aggregate?q=filter" 2>/dev/null || true)
-if echo "$PROBE_JSON" | grep -q '"hits"'; then
-    echo "    [OK] 业务探针: /api/public/search/aggregate 返回 JSON (含 hits)"
+PROBE_RESPONSE=$(curl -sk -m 15 -X POST \
+    -H 'Content-Type: application/json' \
+    --data '{"q":"filter","page":1,"pageSize":1}' \
+    -w $'\n%{http_code}' \
+    "https://localhost/api/public/oem-catalog/search" 2>/dev/null || true)
+PROBE_HTTP_CODE="${PROBE_RESPONSE##*$'\n'}"
+PROBE_JSON="${PROBE_RESPONSE%$'\n'*}"
+if [ "$PROBE_HTTP_CODE" = "200" ] && echo "$PROBE_JSON" | grep -q '"hits"'; then
+    echo "    [OK] 业务探针: /api/public/oem-catalog/search 返回 JSON (含 hits)"
     PROBE_OK=1
-elif echo "$PROBE_JSON" | grep -qi '"error"'; then
-    echo "    [FAIL] 业务探针: 聚合搜索返回错误: $(echo "$PROBE_JSON" | head -c 120)" >&2
 else
-    echo "    [WARN] 业务探针: 响应不含 hits (可能 nginx 未就绪或无数据), 稍后人工确认: $(echo "$PROBE_JSON" | head -c 80)"
+    echo "    [FAIL] 业务探针: OEM 目录搜索 HTTP $PROBE_HTTP_CODE 或响应缺少 hits: $(echo "$PROBE_JSON" | head -c 120)" >&2
+    exit 1
 fi
 if [ "$PROBE_OK" = "1" ]; then
     echo "    [OK] 业务探针通过"

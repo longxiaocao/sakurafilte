@@ -1,0 +1,8 @@
+# 基于固定的 Meilisearch 上游镜像，仅升级已确认受影响的 OpenSSL 运行库。
+# 不修改上游 Meilisearch 可执行文件、启动参数、数据目录或生产 Compose。
+FROM docker.m.daocloud.io/getmeili/meilisearch@sha256:91bf09897482c17205c8faeca8daa8d57999fb9de20d862763cdfa92ba4ec790
+
+# CVE-2026-124709 修复版为 3.5.9-r2；固定包版本避免全量升级引入无关变化。
+RUN apk add --no-cache --upgrade \
+    libcrypto3=3.5.9-r2 \
+    libssl3=3.5.9-r2

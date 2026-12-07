@@ -39,8 +39,6 @@ services:
       POSTGRES_DB: ${DB_NAME:-spike_test_v3}
       POSTGRES_USER: ${DB_USER:-postgres}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-784533}
-    ports:
-      - "5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -58,8 +56,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
       - minio_data:/data
     healthcheck:
@@ -80,7 +78,7 @@ services:
       MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-}
       MEILI_NO_ANALYTICS: "true"
     ports:
-      - "7700:7700"
+      - "127.0.0.1:7700:7700"
     volumes:
       - meili_data:/meili_data
     restart: unless-stopped
@@ -124,7 +122,7 @@ services:
       # 首次启动时开启自动迁移建表; 表就绪后迁移幂等, 不影响后续重启
       - Db__AutoMigrateOnStartup=true
     ports:
-      - "5148:5148"
+      - "127.0.0.1:5148:5148"
     # P1-10.1: 日志持久化卷 (容器重启后日志不丢失)
     volumes:
       - backend_logs:/app/logs
@@ -151,7 +149,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     # P1-10.1: nginx 日志持久化卷
     volumes:
       - frontend_logs:/var/log/nginx
@@ -176,7 +174,7 @@ services:
     image: grafana/grafana:11.0.0
     container_name: sakurafilter-grafana
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}

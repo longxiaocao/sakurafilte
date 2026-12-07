@@ -13,7 +13,7 @@
 #
 # 用法:
 #   bash scripts/migrate.sh --baseline --confirm  # 首次: 标记现有 SQL 迁移已应用 (需确认+结构校验)
-#   bash scripts/migrate.sh                       # 应用全部未应用迁移 (EF + SQL)
+#   MIGRATION_NETWORK=<已验证网络名> bash scripts/migrate.sh # 应用全部未应用迁移 (EF + SQL)
 #   bash scripts/migrate.sh --list                # 仅列出未应用迁移, 不执行
 #
 # 前置: postgres 容器运行中; 需要 PG 用户/库 (默认读 .env.prod)
@@ -66,8 +66,22 @@ psql() { docker exec -i "$PG_CONTAINER" psql -U "$PG_USER" -d "$PG_DB" "$@"; }
 if [ "$MODE" = "apply" ]; then
     echo "==> [1/2] EF Core C# 迁移 (--migrate-db)..."
     API_IMAGE="${API_IMAGE_TAG:+sakurafilter-api:${API_IMAGE_TAG}}"
-    # compose 网络名 = {项目名}_sakura-net (项目名默认目录名, 动态探测)
-    NET_NAME=$(docker network ls --format '{{.Name}}' | grep '_sakura-net$' | head -1 || true)
+    # 必须复用部署脚本已验证的网络；主机可能同时存在多个候选/E2E 网络，不能按首个匹配项猜测。
+    NET_NAME="${MIGRATION_NETWORK:-}"
+    if [ -z "$NET_NAME" ]; then
+        echo "❌ 未指定 MIGRATION_NETWORK — 拒绝猜测网络并连接错误数据库" >&2
+        echo "   生产部署应通过 deploy-prod.sh 传入已验证的生产网络" >&2
+        exit 1
+    fi
+    if ! docker network inspect "$NET_NAME" >/dev/null 2>&1; then
+        echo "❌ 迁移网络不存在: $NET_NAME — 已中止" >&2
+        exit 1
+    fi
+    NETWORK_ALIASES=$(docker inspect --format "{{with index .NetworkSettings.Networks \"$NET_NAME\"}}{{range .Aliases}}{{println .}}{{end}}{{end}}" "$PG_CONTAINER" 2>/dev/null || true)
+    if ! printf '%s\n' "$NETWORK_ALIASES" | grep -Fxq 'postgres'; then
+        echo "❌ PostgreSQL 容器 $PG_CONTAINER 未在网络 $NET_NAME 上提供 postgres 别名 — 已中止" >&2
+        exit 1
+    fi
     # V3(2026-08-25) codex v3: EF 条件不满足必须 exit 1, 不允许降级继续 —
     #   "EF 未执行 + SQL 成功 + 返回成功" 会让新 API 在旧 schema 上启动.
     #   应急绕行: SKIP_EF=1 (仅限明确授权, 且确认无 pending EF 迁移)
@@ -85,7 +99,7 @@ if [ "$MODE" = "apply" ]; then
     else
         echo "❌ 无法执行 EF 迁移 (API_IMAGE=$API_IMAGE NET_NAME=$NET_NAME PG_PASS=${PG_PASS:+set}) — 阻断部署" >&2
         echo "   原因排查: ①API 镜像未构建 (deploy-prod.sh 已先 build api) ②.env.prod 缺 API_IMAGE_TAG ③docker 网络未创建 ④PG_PASSWORD 未配置" >&2
-        echo "   应急绕行: SKIP_EF=1 bash scripts/migrate.sh (仅限明确授权)" >&2
+        echo "   应急绕行: MIGRATION_NETWORK=<已验证网络名> SKIP_EF=1 bash scripts/migrate.sh (仅限明确授权)" >&2
         exit 1
     fi
 elif [ "$MODE" = "list" ]; then

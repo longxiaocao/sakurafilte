@@ -22,23 +22,29 @@ set -e
 
 PSQL() { psql -v ON_ERROR_STOP=1 -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"; }
 
+apply_migration() {
+    f="$1"
+    name=$(basename "$f")
+    if PSQL -tAc "SELECT 1 FROM __sakura_migrations WHERE basename='$name'" | grep -q 1; then
+        echo "===== SKIP (already applied): $name ====="
+        return
+    fi
+    echo "===== Executing $f ====="
+    psql -v ON_ERROR_STOP=1 -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f "$f"
+    PSQL -c "INSERT INTO __sakura_migrations(basename) VALUES ('$name')" >/dev/null
+    echo "===== Applied: $name ====="
+}
+
 # 1. 建历史表 (IF NOT EXISTS 幂等)
 PSQL -c "CREATE TABLE IF NOT EXISTS __sakura_migrations (
     basename   text PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now()
 );" >/dev/null
 
-# 2. 按文件名顺序执行未应用的脚本
+# 2. 文件采用全局唯一的三位数字编号；CI、E2E 与生产均按相同文件名顺序执行。
 for f in /migrations/*.sql; do
     name=$(basename "$f")
-    if PSQL -tAc "SELECT 1 FROM __sakura_migrations WHERE basename='$name'" | grep -q 1; then
-        echo "===== SKIP (already applied): $name ====="
-        continue
-    fi
-    echo "===== Executing $f ====="
-    psql -v ON_ERROR_STOP=1 -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f "$f"
-    PSQL -c "INSERT INTO __sakura_migrations(basename) VALUES ('$name')" >/dev/null
-    echo "===== Applied: $name ====="
+    apply_migration "$f"
 done
 
 echo "===== All SQL migrations checked ====="

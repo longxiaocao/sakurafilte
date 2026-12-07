@@ -6,9 +6,14 @@
 **/dist
 **/.git
 **/.ai
+# 本地 TLS 私钥只在运行时挂载，禁止进入镜像构建上下文。
+/docker/certs/
 frontend/test-results
+frontend/test-results-*/
 frontend/playwright-report
 frontend/coverage
+.candidate-e2e-*/
+.optimistic-lock-repro-*/
 *.log
 .dsv
 .env

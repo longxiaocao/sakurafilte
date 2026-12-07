@@ -16,24 +16,13 @@ docker/
         └── sakurafilter-main.json # 业务仪表盘
 ```
 
-## 一键部署
+## 生产环境操作边界
 
-```bash
-# 1. 准备环境变量
-cp .env.prod.example .env.prod
-# 编辑 .env.prod, 修改所有 [CHANGE-ME] 字段
-# 建议: openssl rand -base64 48 生成随机密钥
+当前生产环境的 API/Web 与 PostgreSQL、Meilisearch、MinIO、监控服务由不同 Compose 项目管理，且共享既有网络和持久卷。此文件虽然描述多个服务，**不能**据此对整个文件执行 `docker compose up`、`down`、`pull` 或 `--build`；这可能创建同名容器冲突、切换到另一套命名卷或中断现有服务。
 
-# 2. 构建并启动
-docker-compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+在当前生产拓扑下，应用发布入口是仓库根目录的 `scripts/deploy-prod.sh`，它仅更新 API/Web，并包含源码 revision、备份、迁移与健康检查门禁。只有在生产上线清单达到 GO、候选与回滚演练通过且维护窗口已批准后，才能按正式发布单执行。**目前清单未完成时，不要运行生产发布脚本。**
 
-# 3. 查看状态
-docker-compose -f docker-compose.prod.yml ps
-curl http://localhost/health       # Web
-curl http://localhost/api/health/live  # API
-curl http://localhost:9090/         # Prometheus
-open http://localhost:3000          # Grafana (admin / .env.prod 中设置的密码)
-```
+基础设施服务没有可安全独立操作的权威 Compose 入口；在 Compose 所有权、卷映射和恢复流程被正式收敛前，应由值守人员按已批准的单独变更单处理，不要从本文件直接重建。
 
 ## 端口规划
 
@@ -52,19 +41,7 @@ open http://localhost:3000          # Grafana (admin / .env.prod 中设置的密
 
 ## 升级 / 回滚
 
-```bash
-# 拉取新镜像
-docker-compose -f docker-compose.prod.yml pull
-
-# 滚动重启 (保留数据卷)
-docker-compose -f docker-compose.prod.yml up -d --no-deps api
-
-# 回滚
-docker-compose -f docker-compose.prod.yml down
-docker tag sakurafilter-api:1.0.0 bak:sakurafilter-api:1.0.0
-docker load < sakurafilter-api-1.0.0.tar
-docker-compose -f docker-compose.prod.yml up -d
-```
+生产升级或回滚必须使用与固定镜像 digest、数据库兼容边界、Meilisearch 索引恢复方案和备份标识绑定的发布单。不要通过整栈 `down/up` 回滚；这不能保证恢复原容器、外部 Compose 项目或原数据卷。当前版本的隔离回滚演练与正式发布单尚未闭环，相关操作保持禁用。
 
 ## 备份
 

@@ -29,7 +29,9 @@ ENV VITE_INQUIRY_EMAIL=$VITE_INQUIRY_EMAIL \
 RUN npm run build
 
 # ========== 阶段 2: Nginx 部署 ==========
-FROM nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de AS runtime
+FROM nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3 AS runtime
+ARG VCS_REF
+LABEL org.opencontainers.image.revision="${VCS_REF}"
 
 # WHY 固定基础镜像并在构建时安装 Alpine 安全更新，避免发布陈旧的系统包。
 RUN apk upgrade --no-cache

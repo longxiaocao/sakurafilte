@@ -20,6 +20,7 @@ obj/
 .env.local
 .env.*.local
 .env.*-backup
+.env.*.bak
 !.env.example
 !.env.prod.example
 # 生产环境敏感配置 (P1-2 Docker 化)
@@ -59,6 +60,11 @@ spike-test/_*_commit*.txt
 ## 根目录临时产物 (可重建, 不提交)
 /test-results/
 /metrics-dump.txt
+
+# 本地候选 E2E / Playwright 诊断产物可能含页面快照或会话数据，保留在磁盘但不提交。
+/.candidate-e2e-*/
+/.optimistic-lock-repro-*/
+/frontend/test-results-*/
 
 ## E2E / 主题测试截图 (可重建, 不提交)
 #   WHY: 每次 E2E 跑都会重新生成, 提交会污染历史

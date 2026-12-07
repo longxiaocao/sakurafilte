@@ -1,45 +1,69 @@
 # 写入型专项 E2E 隔离栈
 # 启动: docker compose -p sakurafilter-e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d --build
 # 停止: docker compose -p sakurafilter-e2e -f docker-compose.yml -f docker-compose.e2e.yml down
-# WHY: 通过独立项目名、端口和卷，避免误连生产栈或复用生产数据。
+# WHY: 通过独立项目名、端口、数据库和卷，避免误连生产栈、集成测试清库或复用生产数据。
 services:
-  e2e-migrate:
+  e2e-createdb:
     image: postgres:16-alpine
     restart: "no"
     depends_on:
       postgres:
         condition: service_healthy
-    volumes:
-      - ./backend/migrations:/migrations:ro
     environment:
       PGPASSWORD: e2e-only-password
       POSTGRES_USER: postgres
-      POSTGRES_DB: sakurafilter_int_tests
-    command: ["sh", "/migrations/run-migrations.sh"]
+      POSTGRES_DB: sakurafilter_e2e
+    command:
+      - sh
+      - -ec
+      - |
+        if ! psql -h postgres -U "$${POSTGRES_USER}" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$${POSTGRES_DB}'" | grep -q 1; then
+          createdb -h postgres -U "$${POSTGRES_USER}" "$${POSTGRES_DB}"
+        fi
+
+  e2e-migrate:
+    image: postgres:16-alpine
+    restart: "no"
+    depends_on:
+      backend:
+        condition: service_healthy
+    volumes:
+      - ./backend/migrations:/migrations:ro
+      - ./backend/tests/fixtures/e2e:/fixtures:ro
+    environment:
+      PGPASSWORD: e2e-only-password
+      POSTGRES_USER: postgres
+      POSTGRES_DB: sakurafilter_e2e
+    command:
+      - sh
+      - -ec
+      - |
+        /migrations/run-migrations.sh
+        psql -v ON_ERROR_STOP=1 -h postgres -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" -f /fixtures/e2e-catalog-fixture.sql
 
   postgres:
     ports: !override
-      - "55432:5432"
+      - "127.0.0.1:55432:5432"
     environment:
-      POSTGRES_DB: sakurafilter_int_tests
+      POSTGRES_DB: sakurafilter_e2e
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: e2e-only-password
 
   minio:
     ports: !override
-      - "59000:9000"
-      - "59001:9001"
+      - "127.0.0.1:59000:9000"
+      - "127.0.0.1:59001:9001"
 
   meilisearch:
     ports: !override
-      - "57700:7700"
+      - "127.0.0.1:57700:7700"
 
   backend:
     image: sakurafilter-e2e-backend:latest
     ports: !override
-      - "55148:5148"
+      - "127.0.0.1:55148:5148"
     environment:
-      ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=sakurafilter_int_tests;Username=postgres;Password=e2e-only-password
+      ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=sakurafilter_e2e;Username=postgres;Password=e2e-only-password
       RateLimit__Enabled: "false"
       RateLimit__AuthPermitsPerMinute: "999"
       Cors__AllowedOrigins__0: http://localhost:58080
@@ -51,14 +75,20 @@ services:
       INITIAL_OPERATOR_PASSWORD: Operator@2026
 
     depends_on:
-      e2e-migrate:
+      e2e-createdb:
         condition: service_completed_successfully
 
   frontend:
+    depends_on:
+      backend:
+        condition: service_healthy
+      e2e-migrate:
+        condition: service_completed_successfully
+
     ports: !override
-      - "58080:80"
+      - "127.0.0.1:58080:80"
 
   grafana:
     container_name: sakurafilter-e2e-grafana
     ports: !override
-      - "53000:3000"
+      - "127.0.0.1:53000:3000"
