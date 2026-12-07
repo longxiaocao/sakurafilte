@@ -1,0 +1,6 @@
+# 回滚演练覆盖层：仅将 backend 镜像换为干净旧 HEAD，其余配置继承候选栈。
+# 演练: docker compose -p sakurafilter-cand-20261207 -f docker-compose.yml -f docker-compose.e2e.yml
+#       -f scripts/compose-candidate-20261207.overlay.yml -f scripts/compose-candidate-20261207-rollback.yml up -d --force-recreate --no-deps backend
+services:
+  backend:
+    image: sakurafilter-api:candidate-clean-59436475a081-20261121

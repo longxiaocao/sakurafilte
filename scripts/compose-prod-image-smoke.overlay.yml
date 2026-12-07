@@ -1,0 +1,47 @@
+# 生产 Dockerfile 镜像的隔离冒烟栈；使用独立 Compose 项目名和端口，不连接生产网络/卷。
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:56442:5432"
+
+  minio:
+    ports: !override
+      - "127.0.0.1:59020:9000"
+      - "127.0.0.1:59021:9001"
+
+  meilisearch:
+    ports: !override
+      - "127.0.0.1:57720:7700"
+
+  backend:
+    image: sakurafilter-api:candidate-go-20261130-r3
+    ports: !override
+      - "127.0.0.1:56155:8080"
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      Cors__AllowedOrigins__0: http://localhost:58092
+      Cors__AllowedOrigins__1: http://localhost:5175
+    networks:
+      default:
+        aliases:
+          - api
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:8080/health/live"]
+
+  frontend:
+    image: sakurafilter-web:candidate-go-20261130-r4
+    ports: !override
+      - "127.0.0.1:58092:80"
+      - "127.0.0.1:58444:443"
+    volumes: !override
+      - ./docker/certs:/etc/nginx/certs:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+      e2e-migrate:
+        condition: service_completed_successfully
+
+  grafana:
+    container_name: sakurafilter-prod-image-smoke-grafana
+    ports: !override
+      - "127.0.0.1:53012:3000"

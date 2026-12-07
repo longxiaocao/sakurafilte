@@ -1,0 +1,32 @@
+# 本地源码候选的隔离验收覆盖层；独立项目名与端口，不复用既有测试卷。
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:56432:5432"
+
+  minio:
+    ports: !override
+      - "127.0.0.1:59010:9000"
+      - "127.0.0.1:59011:9001"
+
+  meilisearch:
+    ports: !override
+      - "127.0.0.1:57710:7700"
+
+  backend:
+    image: sakurafilter-current-e2e-api:5b078d59473f
+    ports: !override
+      - "127.0.0.1:56148:5148"
+    environment:
+      Cors__AllowedOrigins__0: http://localhost:58090
+      Cors__AllowedOrigins__1: http://localhost:5175
+
+  frontend:
+    image: sakurafilter-current-e2e-web:5b078d59473f
+    ports: !override
+      - "127.0.0.1:58090:80"
+
+  grafana:
+    container_name: sakurafilter-current-e2e-grafana
+    ports: !override
+      - "127.0.0.1:53010:3000"

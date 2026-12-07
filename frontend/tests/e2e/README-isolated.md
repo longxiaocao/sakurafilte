@@ -11,6 +11,9 @@ $env:E2E_MUTATION_TESTS = "1"
 $env:BASE_URL = "http://localhost:<测试前端端口>"
 $env:BACKEND_URL = "http://localhost:<测试后端端口>"
 $env:PG_TEST_CONNECTION_STRING = "Host=localhost;Port=<测试PG端口>;Database=sakurafilter_int_tests;Username=postgres;Password=..."
+$env:PG_DB = "sakurafilter_int_tests"
+$env:BACKEND_CONTAINER = "<docker inspect 可识别的隔离 API 容器 ID 或名称>"
+$env:PG_CONTAINER = "<docker inspect 可识别的隔离 PostgreSQL 容器 ID 或名称>"
 $env:MEILI_CONTAINER = "<独立测试Meili容器名>"
 npx playwright test tests/e2e/real-auth-security.spec.ts
 ```
@@ -22,10 +25,23 @@ docker compose -p sakurafilter-e2e -f docker-compose.yml -f docker-compose.e2e.y
 $env:TEST_ENV = "isolated"
 $env:E2E_MUTATION_TESTS = "1"
 $env:BASE_URL = "http://localhost:58080"
+$env:E2E_FRONTEND_URL = "http://localhost:58080"
 $env:BACKEND_URL = "http://localhost:55148"
-$env:PG_TEST_CONNECTION_STRING = "Host=localhost;Port=55432;Database=sakurafilter_int_tests;Username=postgres;Password=e2e-only-password"
+$env:PG_DB = "sakurafilter_e2e"
+$env:PG_TEST_CONNECTION_STRING = "Host=localhost;Port=55432;Database=sakurafilter_e2e;Username=postgres;Password=e2e-only-password"
+$env:BACKEND_CONTAINER = (docker compose -p sakurafilter-e2e -f docker-compose.yml -f docker-compose.e2e.yml ps -q backend)
+$env:PG_CONTAINER = (docker compose -p sakurafilter-e2e -f docker-compose.yml -f docker-compose.e2e.yml ps -q postgres)
 $env:MEILI_CONTAINER = "sakurafilter-e2e-meilisearch-1"
 ```
+
+如需额外运行“真实 `docker inspect` 隔离闸门”单测，在 `frontend/` 目录执行：
+
+```powershell
+$env:E2E_VALIDATE_DOCKER_ISOLATION = "1"
+npx vitest run tests/unit/e2e-temporary-product.test.ts
+```
+
+该单测用 `E2E_FRONTEND_URL` 读取前端目标；Vitest 会把保留变量 `BASE_URL` 设为应用 base（通常是 `/`），不能直接用它做绝对 URL 验证。
 
 测试完成后停止隔离栈：
 

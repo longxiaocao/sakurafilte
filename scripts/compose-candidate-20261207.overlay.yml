@@ -1,0 +1,65 @@
+# 2026-12-07 候选镜像隔离验收覆盖层
+# 启动: docker compose -p sakurafilter-cand-20261207 -f docker-compose.yml -f docker-compose.e2e.yml -f scripts/compose-candidate-20261207.overlay.yml up -d
+# 停止: docker compose -p sakurafilter-cand-20261207 -f docker-compose.yml -f docker-compose.e2e.yml -f scripts/compose-candidate-20261207.overlay.yml down -v
+# WHY: 全新项目名/端口/卷/数据库，使用刚构建的 20261207 候选镜像；不复用任何现有测试栈或生产资源。
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:56452:5432"
+    environment:
+      POSTGRES_DB: sakurafilter_candidate_20261207
+
+  minio:
+    ports: !override
+      - "127.0.0.1:59030:9000"
+      - "127.0.0.1:59031:9001"
+
+  meilisearch:
+    ports: !override
+      - "127.0.0.1:57730:7700"
+
+  e2e-createdb:
+    environment:
+      POSTGRES_DB: sakurafilter_candidate_20261207
+
+  e2e-migrate:
+    environment:
+      POSTGRES_DB: sakurafilter_candidate_20261207
+
+  backend:
+    image: sakurafilter-api:candidate-20261207-wt
+    # WHY e2e.yml 的 healthcheck 探测 5148，但新 Dockerfile.api 监听 8080；
+    #   生产 compose 已用 8080，这里同步修正以复现生产行为。
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:8080/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    ports: !override
+      - "127.0.0.1:56158:8080"
+    # WHY 候选 nginx 上游硬编码 api:8080（生产 compose 服务名）；E2E 基础 compose 服务名为
+    #   backend，添加 api 网络别名以复刻生产的 Docker DNS 解析，避免 502。
+    networks:
+      default:
+        aliases:
+          - api
+    environment:
+      ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=sakurafilter_candidate_20261207;Username=postgres;Password=e2e-only-password
+      Cors__AllowedOrigins__0: http://localhost:58100
+      Cors__AllowedOrigins__1: http://localhost:5175
+
+  frontend:
+    image: sakurafilter-web:candidate-20261207-wt
+    # WHY 候选 Web 镜像的 nginx 含 443 TLS 段，需要证书；生产 compose 已挂载，
+    #   这里补齐以复现生产行为（使用仓库内演练证书，非生产凭据）。
+    volumes:
+      - ./docker/certs:/etc/nginx/certs:ro
+    ports: !override
+      - "127.0.0.1:58100:80"
+      - "127.0.0.1:58101:443"
+
+  grafana:
+    container_name: sakurafilter-cand-20261207-grafana
+    ports: !override
+      - "127.0.0.1:53020:3000"
