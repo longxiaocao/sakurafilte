@@ -891,15 +891,50 @@ export interface MachineCatalogBrand {
   modelCount?: number
 }
 
+// 🔧 fix(2026-12-07 走查): 目录二级导航改成真实机型类型 (machine_name, 生产库 450 种)。
+//   原来只有「分类 → 品牌」两层, Industrial 一类 1,516 个品牌, 用户要滚 3,960 个品牌才能找到东西。
+export interface MachineCatalogType {
+  name: string
+  brandCount: number
+  modelCount: number
+  /** 该类型下适配的 OEM 产品数之和, 后端按此降序 (热门类型靠前) */
+  productCount: number
+  /** 类型下的头部品牌快捷入口 (后端只给前几个) */
+  brands: MachineCatalogBrand[]
+}
+
 export interface MachineCatalogCategory {
   category: string
+  /** 每类只含头部 80 个品牌 (控制 JSON 体积), 全量检索走 machine-catalog/search */
   brands: MachineCatalogBrand[]
   brandCount?: number
   modelCount?: number
+  types?: MachineCatalogType[]
 }
 
 export interface MachineCatalogResponse {
   categories: MachineCatalogCategory[]
+  typeCount?: number
+}
+
+/** 目录内搜索: 一次同时命中品牌与机型类型 (后端全量, 不受头部截断影响) */
+export interface MachineCatalogSearchBrand {
+  brand: string
+  category: string
+  modelCount: number
+}
+
+export interface MachineCatalogSearchType {
+  name: string
+  category: string
+  brandCount: number
+  modelCount: number
+  productCount: number
+}
+
+export interface MachineCatalogSearchResponse {
+  brands: MachineCatalogSearchBrand[]
+  types: MachineCatalogSearchType[]
 }
 
 // ===== P1 Task 3: 后台机型三级树 + MR.1 批量绑定 (admin 端点) =====
@@ -940,6 +975,8 @@ export interface AggregateSearchRequest {
   tolerance?: number
   includeDiscontinued?: boolean
   machineCategory?: string  // agriculture/commercial/construction/industrial/others
+  // 12-07: 真实机型类型 (machine_name, 450 种) - 目录二级导航
+  machineName?: string
   type?: string  // oil/fuel/air/cabin/others
   d1?: number
   d2?: number

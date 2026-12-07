@@ -169,6 +169,34 @@ public sealed class PublicOemCatalogEndpointsContractTests
         }
     }
 
+    // 🔧 fix(2026-12-07 走查 P0): 回归拦网 —— SQL 对列做了 regexp_replace 去符号, 参数必须同步归一化。
+    //   漏掉时表现为「含空格的品牌/型号点进去 0 结果」, 无任何报错, 极难发现
+    //   (生产实测: JOHN DEERE 未归一化 0 条 / 归一化 916 条; 3,960 品牌中 653 个含空格)。
+    [Theory]
+    [InlineData("JOHN DEERE", "johndeere")]
+    [InlineData("  New Holland  ", "newholland")]
+    [InlineData("320-D", "320d")]
+    [InlineData("CASE IH", "caseih")]
+    [InlineData("10-300", "10300")]
+    [InlineData("油 滤", "油滤")]
+    public void NormalizeLoose_StripsNonAlphanumeric_LikeSqlColumnNormalization(string input, string expected)
+    {
+        PublicOemCatalogEndpoints.NormalizeLoose(input).Should().Be(expected);
+    }
+
+    [Fact]
+    public void FuzzyFilterFields_AllUseNormalizeLoose()
+    {
+        // 这些字段在 SQL 里走 LIKE '%' || @param || '%', 参数必须去符号归一化
+        var source = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "PublicOemCatalogEndpoints.cs"));
+        foreach (var field in new[] { "Q", "OemBrand", "OemNo3", "MachineBrand", "MachineModel", "ModelName", "EngineBrand", "EngineType", "Type" })
+        {
+            source.Should().Contain($"NormalizeLoose(request.{field})",
+                $"{field} 走 LIKE 匹配, 参数未归一化会导致含空格输入永远查不到");
+        }
+        // oemNo2 在 SQL 里恒为 NULL (不参与过滤), 不做要求
+    }
+
     private static string FindRepoFile(params string[] segments)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

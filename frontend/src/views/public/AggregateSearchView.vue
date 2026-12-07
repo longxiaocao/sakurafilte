@@ -21,6 +21,8 @@ import type {
   MachineCatalogBrand,
   MachineCatalogCategory,
   MachineCatalogResponse,
+  MachineCatalogSearchResponse,
+  MachineCatalogType,
   BatchOemResult
 } from '@/api/types'
 import { sanitizeFormatted } from '@/utils/html-sanitizer'
@@ -83,6 +85,8 @@ type DimensionKey = 'd1' | 'd2' | 'd3' | 'd4' | 'h1' | 'h2' | 'h3' | 'h4'
 interface AdvancedSearchFormModel {
   type: string
   machineCategory: string
+  // 真实机型类型 (machine_name, 450 种) - 目录二级导航点选即写这里
+  machineName: string
   tolerance: number
   oemBrand: string
   oemNo2: string
@@ -117,6 +121,7 @@ function queryNum(key: string): number | undefined {
 const advancedForm = reactive<AdvancedSearchFormModel>({
   type: queryStr('type'),
   machineCategory: queryStr('machineCategory'),
+  machineName: queryStr('machineName'),
   tolerance: [1, 5, 10].includes(routeTolerance) ? routeTolerance : 5,
   // 8 字段 (与融合搜索框可叠加, 互不替代)
   oemBrand: queryStr('oemBrand'),
@@ -156,7 +161,7 @@ function toggleQuickProductType(type: string) {
 const hasEightField = computed(() => EIGHT_FIELDS.some((f) => !!advancedForm[f.key].trim()))
 const hasDimension = computed(() => DIMENSIONS.some((d) => advancedForm[d.key] !== undefined))
 const hasCondition = computed(() =>
-  !!q.value.trim() || !!advancedForm.type || !!advancedForm.machineCategory
+  !!q.value.trim() || !!advancedForm.type || !!advancedForm.machineCategory || !!advancedForm.machineName
   || hasEightField.value || hasDimension.value
 )
 
@@ -181,43 +186,94 @@ function toggleBrand(brand: string) {
   expandedBrands.value = new Set(expandedBrands.value)
 }
 
-// 🔧 fix(2026-12-07 走查): 目录品牌分批渲染 + 目录内搜索
-//   WHY: 后端目录含 3,222 品牌, 全量 v-for 后实测 DOM 节点 50,573 个,
-//     点击/滚动/输入都要重排 5 万节点 (用户反馈"product 点击后显示比较慢")。
-//   策略: 每个分类先渲染 30 个 (后端已按机型数降序, 头部即热门品牌), 需要时再追加。
+// ===== 机型目录: 分类 -> 真实机型类型 -> 品牌 =====
+// fix(2026-12-07 走查 P0): 原来只有「分类 -> 品牌」两层, Industrial 一类就有 1,516 个品牌,
+//   用户必须滚过约 3,960 个品牌才能找到目标 —— 而真实机型类型 (machine_name, 450 种) 完全没用起来。
+//   现改为 分类(折叠) -> 类型(前 12, 可展开) -> 类型内热门品牌, 2~3 次点击即可命中。
 const CATALOG_BRAND_PAGE = 30
+const CATALOG_TYPE_PAGE = 12
 const catalogKeyword = ref('')
 const catalogBrandLimit = ref<Record<string, number>>({})
+const catalogTypeLimit = ref<Record<string, number>>({})
+// 展开状态用 Set 而非对象: 分类/类型数量固定且需要频繁判断
+const catalogOpenCategories = ref<Set<string>>(new Set())
+const catalogExpandedTypes = ref<Set<string>>(new Set())
 const catalogSearching = computed(() => catalogKeyword.value.trim().length > 0)
 
-// 目录内搜索: 命中跨分类的品牌名 (3,222 品牌内存过滤, 不请求后端)
-const catalogCategories = computed(() => {
-  const kw = catalogKeyword.value.trim().toLowerCase()
-  if (!kw) return machineCatalog.value.categories
-  return machineCatalog.value.categories
-    .map((category) => ({
-      ...category,
-      brands: category.brands.filter((brand) => brand.brand.toLowerCase().includes(kw))
-    }))
-    .filter((category) => category.brands.length > 0)
-})
+// 有类型的分类集合 (老数据结构没有 types 时回退到品牌列表)
+const catalogCategories = computed(() => machineCatalog.value.categories)
+const firstCatalogCategory = computed(() =>
+  catalogCategories.value.find((category) => (category.types?.length ?? 0) > 0)?.category
+  ?? catalogCategories.value[0]?.category ?? '')
+function isCatalogCategoryOpen(category: string): boolean {
+  if (catalogOpenCategories.value.has(category)) return true
+  // 初始 (用户还没点过任何分类) 时默认展开第一个, 否则首屏一片折叠、看不出目录有内容
+  return catalogOpenCategories.value.size === 0 && category === firstCatalogCategory.value
+}
+function toggleCatalogCategory(category: string) {
+  const next = new Set(catalogOpenCategories.value)
+  if (next.has(category)) next.delete(category)
+  else next.add(category)
+  catalogOpenCategories.value = next
+}
+
+function catalogTypesOf(category: MachineCatalogCategory): MachineCatalogType[] {
+  const types = category.types ?? []
+  return types.slice(0, catalogTypeLimit.value[category.category] ?? CATALOG_TYPE_PAGE)
+}
+function showMoreCatalogTypes(category: MachineCatalogCategory) {
+  const current = catalogTypeLimit.value[category.category] ?? CATALOG_TYPE_PAGE
+  catalogTypeLimit.value = { ...catalogTypeLimit.value, [category.category]: current + CATALOG_TYPE_PAGE }
+}
+function catalogTypeKey(category: string, typeName: string): string {
+  return category + '|' + typeName
+}
+function isCatalogTypeOpen(category: string, typeName: string): boolean {
+  return catalogExpandedTypes.value.has(catalogTypeKey(category, typeName))
+}
+function toggleCatalogType(category: string, typeName: string) {
+  const key = catalogTypeKey(category, typeName)
+  const next = new Set(catalogExpandedTypes.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  catalogExpandedTypes.value = next
+}
 
 function catalogBrandsOf(category: MachineCatalogCategory): MachineCatalogBrand[] {
-  // 搜索命中时全量展示 (命中集本身很小), 否则按分页窗口截断
-  if (catalogSearching.value) return category.brands
   const limit = catalogBrandLimit.value[category.category] ?? CATALOG_BRAND_PAGE
   return category.brands.slice(0, limit)
 }
-
 function showMoreCatalogBrands(category: MachineCatalogCategory) {
   const current = catalogBrandLimit.value[category.category] ?? CATALOG_BRAND_PAGE
   catalogBrandLimit.value = { ...catalogBrandLimit.value, [category.category]: current + CATALOG_BRAND_PAGE }
 }
 
-// 目录总量 (页头展示"共 N 品牌 / M 机型", 让用户知道目录不是空的)
+// 目录内搜索走后端全量: 每个分类只带 80 个头部品牌, 内存过滤会漏掉长尾品牌与机型类型
+const catalogSearchResult = ref<MachineCatalogSearchResponse | null>(null)
+const catalogSearchLoading = ref(false)
+let catalogSearchTimer: ReturnType<typeof setTimeout> | null = null
+watch(catalogKeyword, (raw) => {
+  if (catalogSearchTimer) clearTimeout(catalogSearchTimer)
+  const keyword = raw.trim()
+  if (keyword.length < 2) {
+    catalogSearchResult.value = null
+    catalogSearchLoading.value = false
+    return
+  }
+  catalogSearchTimer = setTimeout(() => {
+    catalogSearchLoading.value = true
+    publicSearchApi.machineCatalogSearch(keyword, 8)
+      .then((resp) => { catalogSearchResult.value = resp })
+      .catch(() => { catalogSearchResult.value = null })
+      .finally(() => { catalogSearchLoading.value = false })
+  }, 300)
+})
+
+// 目录总量: 页头给"共 N 类型 / M 品牌", 让用户一眼看出目录不是空的
 const catalogTotals = computed(() => {
   const categories = machineCatalog.value.categories
   return {
+    types: machineCatalog.value.typeCount ?? categories.reduce((sum, c) => sum + (c.types?.length ?? 0), 0),
     brands: categories.reduce((sum, category) => sum + (category.brandCount ?? category.brands.length), 0),
     models: categories.reduce((sum, category) => sum + (category.modelCount ?? 0), 0)
   }
@@ -226,7 +282,7 @@ const catalogTotals = computed(() => {
 // 🔧 fix(2026-08-23 走查): 目录选中态 — 之前点击品牌/机型无任何视觉反馈
 //   (el-button text 无 active 样式), 用户不知道当前选中了什么。
 //   selectedCatalog 记录最近一次目录选择, 模板按钮按需高亮 (暗色底 + 主题色文字)。
-const selectedCatalog = ref<{ category: string; brand?: string; model?: string } | null>(null)
+const selectedCatalog = ref<{ category: string; type?: string; brand?: string; model?: string } | null>(null)
 
 // 🔧 fix(2026-08-23 走查): 批量粘贴对话框 — 旧 SearchView 含此功能 (P3.2 Task 10),
 //   重构成 AggregateSearchView 时未迁移, /search 又重定向到 /search/aggregate → 用户报"批量查询界面没了"。
@@ -434,6 +490,7 @@ async function doSearch() {
         tolerance: advancedForm.tolerance,
         type: advancedForm.type || undefined,
         machineCategory: advancedForm.machineCategory || undefined,
+        machineName: advancedForm.machineName || undefined,
         // W4/W5: 8 字段多框条件 (后端任一非空 → 走 PG 精确过滤; 与 q 可叠加)
         oemBrand: advancedForm.oemBrand.trim() || undefined,
         oemNo3: advancedForm.oemNo3.trim() || undefined,
@@ -543,6 +600,8 @@ function syncUrl() {
   if (page.value > 1) query.page = String(page.value)
   if (advancedForm.type) query.type = advancedForm.type
   if (advancedForm.machineCategory) query.machineCategory = advancedForm.machineCategory
+  // 机型类型也进 URL: 分享"某类机型适配产品"的链接要能还原
+  if (advancedForm.machineName) query.machineName = advancedForm.machineName
   if (advancedForm.tolerance !== 5) query.tolerance = String(advancedForm.tolerance)
   // 面板展开状态进入 URL: 分享链接可直接打开条件区, Product 入口则用 advanced=0 收起。
   if (showAdvanced.value) query.advanced = '1'
@@ -592,9 +651,39 @@ function getPrimaryImageUrl(hit: AggregateSearchHit): string {
 }
 
 // 🔧 fix(2026-08-24): 无主图产品的占位块缩写 (OIL FILTER → OIL), 未配图产品全覆盖
+// fix(2026-12-07 走查): 无主图时占位块原来直接取 type 前 4 字母, type=others 会显示 "OTHE",
+//   用户完全看不懂。改为已知分类 -> 中文/短码, others 退到产品名首词, 再兜底 "FILTER"。
+const TYPE_ABBREV: Record<string, string> = {
+  air: 'AIR', oil: 'OIL', fuel: 'FUEL', hydraulic: 'HYD', cabin: 'CAB',
+  airfilter: 'AIR', oilfilter: 'OIL', fuelfilter: 'FUEL', hydraulicfilter: 'HYD', cabinfilter: 'CAB'
+}
 function getTypeAbbrev(hit: AggregateSearchHit): string {
-  const t = (hit.type || hit.productName1 || 'FILTER').trim().toUpperCase()
-  return t.split(/\s+/)[0]?.slice(0, 4) || 'FILTER'
+  const raw = (hit.type || '').trim().toLowerCase().replace(/[^a-z]/g, '')
+  if (raw && TYPE_ABBREV[raw]) return TYPE_ABBREV[raw]
+  // others / 空: 用产品名首词, 比 "OTHE" 有信息量
+  const name = (hit.productName1 || '').trim().split(/\s+/)[0] || ''
+  if (name.length >= 2) return name.slice(0, 4).toUpperCase()
+  return 'FILTER'
+}
+
+// 卡片"适配机型"摘要: 后端已按 (brand, model) 去重返回, 这里只取前几个做预览
+function machineLabels(hit: AggregateSearchHit, max = 2): string[] {
+  const labels: string[] = []
+  const seen = new Set<string>()
+  for (const app of hit.machineList || []) {
+    const brand = (app.machineBrand || '').trim()
+    const model = (app.machineModel || app.modelName || '').trim()
+    if (!brand && !model) continue
+    const label = [brand, model].filter(Boolean).join(' ')
+    if (seen.has(label)) continue
+    seen.add(label)
+    labels.push(label)
+    if (labels.length >= max) break
+  }
+  return labels
+}
+function machineTotal(hit: AggregateSearchHit): number {
+  return (hit.machineList || []).length
 }
 
 function usePlaceholder(event: Event): void {
@@ -631,6 +720,7 @@ function clearSearch() {
   q.value = ''
   advancedForm.type = ''
   advancedForm.machineCategory = ''
+  advancedForm.machineName = ''
   advancedForm.tolerance = 5
   // W5: 合并面板新增条件必须一并清空, 否则"清空"后仍被 8 字段/尺寸过滤 (用户会以为清空无效)
   for (const f of EIGHT_FIELDS) advancedForm[f.key] = ''
@@ -649,9 +739,12 @@ async function loadMachineCatalog() {
     //   配合后端 MemoryCache (30 分钟 TTL) 双重减少传输与构建开销。
     // 🔧 fix(2026-12-07 走查): key v1 → v2 — 目录结构变了 (只含有数据分类 + 品牌/机型计数),
     //   浏览器里残留的 v1 缓存会让用户继续看到"5 个分类全空、机型都在 others"的旧数据。
-    const CACHE_KEY = 'machine-catalog-v2'
-    const LEGACY_CACHE_KEY = 'machine-catalog-v1'
-    try { sessionStorage.removeItem(LEGACY_CACHE_KEY) } catch { /* ignore */ }
+    // v3: 目录新增真实机型类型 (machine_name) 二级结构。老缓存的 categories[].types 为空,
+    //   前端会回退到品牌列表渲染 -> 用户看不到新的类型导航, 所以必须换 key 并清掉旧版本。
+    const CACHE_KEY = 'machine-catalog-v3'
+    for (const legacy of ['machine-catalog-v1', 'machine-catalog-v2']) {
+      try { sessionStorage.removeItem(legacy) } catch { /* ignore */ }
+    }
     const cachedRaw = sessionStorage.getItem(CACHE_KEY)
     if (cachedRaw) {
       machineCatalog.value = JSON.parse(cachedRaw)
@@ -669,7 +762,7 @@ async function loadMachineCatalog() {
   }
 }
 
-function selectMachine(category: string, brand?: string, model?: string) {
+function selectMachine(category: string, brand?: string, model?: string, machineType?: string) {
   // 🔧 fix(审查): 程序性批量更新标志 — selectMachine 同时改 machineCategory + 机型字段,
   //   watch(advancedForm)(立即) + watch(q)(500ms 防抖) 会触发两次 doSearch (用户实测 "快速显示两遍")
   //   setTimeout 0 是宏任务: watch 回调(微任务)执行时标志仍为 true → 跳过; 随后清除 → 后续手动输入不受影响
@@ -686,8 +779,10 @@ function selectMachine(category: string, brand?: string, model?: string) {
   //   现改为 machineBrand / machineModel 精确过滤 (与高级搜索 8 字段同一套条件), 关键词保持不变可叠加。
   advancedForm.machineBrand = brand || ''
   advancedForm.machineModel = model || ''
+  // 目录二级 = 真实机型类型。点类型时只按类型过滤(品牌/型号留空); 点类型下的品牌时三者叠加。
+  advancedForm.machineName = machineType || ''
   // 🔧 fix(2026-08-23 走查): 记录目录选中态供按钮高亮
-  selectedCatalog.value = { category, brand, model }
+  selectedCatalog.value = { category, type: machineType, brand, model }
   page.value = 1
   syncUrl()
   doSearch()
@@ -760,7 +855,15 @@ function getHighlighted(hit: AggregateSearchHit, field: string): string {
   return typeof fallback === 'string' ? fallback : ''
 }
 
+// 滚动到底自动加载下一页 (长列表连续浏览); 按钮保留作为显式入口与兜底
+function onResultsScroll() {
+  if (!hasMore.value || loading.value || batchTotal.value > 0) return
+  const doc = document.documentElement
+  if (doc.scrollHeight - (doc.scrollTop + window.innerHeight) < 320) void loadMore()
+}
+
 onMounted(() => {
+  window.addEventListener('scroll', onResultsScroll, { passive: true })
   restoreBatchState()
   loadMachineCatalog()
   // W5: 首屏条件判断改用 hasCondition — 合并面板后 URL 可能只带 oemBrand/尺寸等条件 (原判断会漏掉不搜索)
@@ -770,7 +873,9 @@ onMounted(() => {
 onBeforeUnmount(persistBatchState)
 
 onBeforeUnmount(() => {
+  window.removeEventListener('scroll', onResultsScroll)
   if (debounceTimer) window.clearTimeout(debounceTimer)
+  if (catalogSearchTimer) clearTimeout(catalogSearchTimer)
   if (abortCtrl) abortCtrl.abort()
 })
 </script>
@@ -788,90 +893,208 @@ onBeforeUnmount(() => {
         <div class="pb-2 mb-2 border-b border-gray-200 dark:border-[var(--color-border)]">
           <div class="text-sm font-medium">机型目录</div>
           <div class="text-xs text-muted mt-1" data-testid="machine-catalog-summary">
-            共 {{ catalogTotals.brands }} 品牌 / {{ catalogTotals.models }} 机型
+            共 {{ catalogTotals.types }} 机型类型 / {{ catalogTotals.brands }} 品牌
           </div>
         </div>
-        <!-- 🔧 fix(2026-12-07 走查): 目录内搜索 — 3,222 品牌靠滚动找不到, 输入品牌名直接过滤 -->
+        <!-- 目录内搜索: 走后端全量 (每类只带 80 个头部品牌, 内存过滤会漏长尾) -->
         <el-input
           v-model="catalogKeyword"
           size="small"
           clearable
-          placeholder="搜品牌"
+          placeholder="搜机型类型 / 品牌"
           class="!mb-2"
           data-testid="machine-catalog-search"
         />
-        <div v-if="catalogCategories.length === 0" class="py-3 text-xs text-muted">没有匹配的品牌</div>
-        <section
-          v-for="category in catalogCategories"
-          :key="category.category"
-          class="py-2 border-b border-gray-100 last:border-b-0 dark:border-[var(--color-border-subtle)]"
-          :data-category="category.category"
-        >
-          <!-- 🔧 fix(2026-08-23 走查): 选中态高亮 — 选中分类/品牌/机型时按钮暗色底 + 主题色文字 -->
-          <el-button
-            text
-            size="small"
-            class="!px-0 !font-medium catalog-node"
-            :class="{ 'is-selected': selectedCatalog?.category === category.category && !selectedCatalog?.brand }"
-            :title="`${category.category}: ${category.brandCount ?? category.brands.length} 品牌`"
-            :aria-label="category.category"
-            @click="selectMachine(category.category)"
-          >
-            {{ category.category }}
-            <span class="text-xs text-muted font-normal ml-1">{{ category.brandCount ?? category.brands.length }}</span>
-          </el-button>
-          <div v-for="brand in catalogBrandsOf(category)" :key="brand.brand" class="mt-1 text-xs">
-            <el-button
-              text
-              size="small"
-              class="!h-auto !px-0 catalog-node"
-              :class="{ 'is-selected': selectedCatalog?.brand === brand.brand }"
-              :title="`${brand.brand}: ${brand.modelCount ?? brand.models.length} 机型`"
-              :aria-label="brand.brand"
-              @click="toggleBrand(brand.brand); selectMachine(category.category, brand.brand)"
-            >
-              {{ brand.brand }}
-              <span class="text-[10px] text-muted font-normal">{{ brand.modelCount ?? brand.models.length }}</span>
-            </el-button>
-            <div v-if="brand.models.length && expandedBrands.has(brand.brand)" class="ml-2 mt-1 space-y-1">
+
+        <div v-if="catalogSearching" data-testid="machine-catalog-search-result">
+          <div v-if="catalogSearchLoading" class="py-2 text-xs text-muted">搜索中…</div>
+          <template v-else-if="catalogSearchResult">
+            <div v-if="catalogSearchResult.types.length" class="pb-2 mb-2 border-b border-gray-100 dark:border-[var(--color-border-subtle)]">
+              <div class="text-[11px] text-muted mb-1">机型类型</div>
               <el-button
-                v-for="model in brand.models.slice(0, 8)"
-                :key="model"
+                v-for="type in catalogSearchResult.types"
+                :key="type.name"
                 text
                 size="small"
-                class="!h-auto !px-0 block text-left text-gray-500 dark:text-[var(--color-text-muted)] catalog-node"
-                :class="{ 'is-selected': selectedCatalog?.model === model }"
-                @click="selectMachine(category.category, brand.brand, model)"
+                class="!h-auto !px-0 block text-left catalog-node"
+                :aria-label="type.name"
+                :class="{ 'is-selected': selectedCatalog?.type === type.name }"
+                @click="selectMachine(type.category, undefined, undefined, type.name)"
               >
-                {{ model }}
+                {{ type.name }}
+                <span class="ml-1 text-[10px] text-muted font-normal">{{ type.modelCount }}</span>
               </el-button>
             </div>
-          </div>
-          <!-- 分批渲染: 剩余品牌点"显示更多"再追加, 避免 3,222 个按钮一次性进 DOM -->
-          <el-button
-            v-if="!catalogSearching && category.brands.length > (catalogBrandLimit[category.category] ?? CATALOG_BRAND_PAGE)"
-            text
-            size="small"
-            class="!h-auto !px-0 mt-1 text-xs"
-            @click="showMoreCatalogBrands(category)"
+            <div v-if="catalogSearchResult.brands.length">
+              <div class="text-[11px] text-muted mb-1">品牌</div>
+              <el-button
+                v-for="brand in catalogSearchResult.brands"
+                :key="brand.brand + '|' + brand.category"
+                text
+                size="small"
+                class="!h-auto !px-0 block text-left catalog-node"
+                :aria-label="brand.brand"
+                :class="{ 'is-selected': selectedCatalog?.brand === brand.brand }"
+                @click="selectMachine(brand.category, brand.brand)"
+              >
+                {{ brand.brand }}
+                <span class="ml-1 text-[10px] text-muted font-normal">{{ brand.modelCount }}</span>
+              </el-button>
+            </div>
+            <div
+              v-if="!catalogSearchResult.types.length && !catalogSearchResult.brands.length"
+              class="py-3 text-xs text-muted"
+            >
+              没有匹配的机型类型或品牌
+            </div>
+          </template>
+        </div>
+
+        <template v-else>
+          <section
+            v-for="category in catalogCategories"
+            :key="category.category"
+            class="py-2 border-b border-gray-100 last:border-b-0 dark:border-[var(--color-border-subtle)]"
+            :data-category="category.category"
           >
-            显示更多 (+{{ Math.min(CATALOG_BRAND_PAGE, category.brands.length - (catalogBrandLimit[category.category] ?? CATALOG_BRAND_PAGE)) }})
-          </el-button>
-        </section>
+            <div class="flex items-center">
+              <!-- 分类名按钮保持"点即按分类搜索"语义 (折叠用右侧独立按钮, 避免一次点击两种含义) -->
+              <el-button
+                text
+                size="small"
+                class="!px-0 !font-medium catalog-node"
+                :class="{ 'is-selected': selectedCatalog?.category === category.category && !selectedCatalog?.brand && !selectedCatalog?.type }"
+                :title="`${category.category}: ${category.brandCount ?? category.brands.length} 品牌 / ${category.modelCount ?? 0} 机型`"
+                :aria-label="category.category"
+                @click="selectMachine(category.category)"
+              >
+                {{ category.category }}
+                <span class="ml-1 text-[10px] text-muted font-normal">{{ category.brandCount ?? category.brands.length }}</span>
+              </el-button>
+              <el-button
+                text
+                size="small"
+                class="!px-1 text-[10px]"
+                :aria-label="`展开 ${category.category}`"
+                @click.stop="toggleCatalogCategory(category.category)"
+              >
+                {{ isCatalogCategoryOpen(category.category) ? '▾' : '▸' }}
+              </el-button>
+            </div>
+
+            <div v-if="isCatalogCategoryOpen(category.category)" class="mt-1 ml-2">
+              <!-- 二级: 真实机型类型 (machine_name) -->
+              <template v-if="(category.types?.length ?? 0) > 0">
+                <div v-for="type in catalogTypesOf(category)" :key="type.name" class="mt-1">
+                  <div class="flex items-center">
+                    <el-button
+                      text
+                      size="small"
+                      class="!h-auto !px-0 catalog-node"
+                      :class="{ 'is-selected': selectedCatalog?.type === type.name && !selectedCatalog?.brand }"
+                      :title="`${type.name}: ${type.brandCount} 品牌 / ${type.modelCount} 机型`"
+                      :aria-label="type.name"
+                      @click="selectMachine(category.category, undefined, undefined, type.name)"
+                    >
+                      {{ type.name }}
+                      <span class="ml-1 text-[10px] text-muted font-normal">{{ type.modelCount }}</span>
+                    </el-button>
+                    <el-button
+                      v-if="type.brands.length"
+                      text
+                      size="small"
+                      class="!px-1 text-[10px]"
+                      :aria-label="`展开 ${type.name} 的品牌`"
+                      @click.stop="toggleCatalogType(category.category, type.name)"
+                    >
+                      {{ isCatalogTypeOpen(category.category, type.name) ? '▾' : '▸' }}
+                    </el-button>
+                  </div>
+                  <div v-if="isCatalogTypeOpen(category.category, type.name)" class="ml-3">
+                    <el-button
+                      v-for="brand in type.brands"
+                      :key="brand.brand"
+                      text
+                      size="small"
+                      class="!h-auto !px-0 block text-left text-gray-500 dark:text-[var(--color-text-muted)] catalog-node"
+                      :aria-label="brand.brand"
+                      :class="{ 'is-selected': selectedCatalog?.brand === brand.brand && selectedCatalog?.type === type.name }"
+                      @click="selectMachine(category.category, brand.brand, undefined, type.name)"
+                    >
+                      {{ brand.brand }}
+                      <span class="ml-1 text-[10px]">{{ brand.modelCount }}</span>
+                    </el-button>
+                  </div>
+                </div>
+                <el-button
+                  v-if="(category.types?.length ?? 0) > (catalogTypeLimit[category.category] ?? CATALOG_TYPE_PAGE)"
+                  text
+                  size="small"
+                  class="!h-auto !px-0 mt-1 text-xs"
+                  @click="showMoreCatalogTypes(category)"
+                >
+                  更多机型类型 (+{{ (category.types?.length ?? 0) - (catalogTypeLimit[category.category] ?? CATALOG_TYPE_PAGE) }})
+                </el-button>
+              </template>
+
+              <!-- 回退: 后端没给 types 时 (旧缓存/旧数据) 仍然列品牌, 不至于空白 -->
+              <template v-else>
+                <div v-for="brand in catalogBrandsOf(category)" :key="brand.brand" class="mt-1 text-xs">
+                  <el-button
+                    text
+                    size="small"
+                    class="!h-auto !px-0 catalog-node"
+                    :class="{ 'is-selected': selectedCatalog?.brand === brand.brand }"
+                    :title="`${brand.brand}: ${brand.modelCount ?? brand.models.length} 机型`"
+                    :aria-label="brand.brand"
+                    @click="toggleBrand(brand.brand); selectMachine(category.category, brand.brand)"
+                  >
+                    {{ brand.brand }}
+                    <span class="ml-1 text-[10px] text-muted font-normal">{{ brand.modelCount ?? brand.models.length }}</span>
+                  </el-button>
+                  <div v-if="brand.models.length && expandedBrands.has(brand.brand)" class="ml-2 mt-1 space-y-1">
+                    <el-button
+                      v-for="model in brand.models.slice(0, 8)"
+                      :key="model"
+                      text
+                      size="small"
+                      class="!h-auto !px-0 block text-left text-gray-500 dark:text-[var(--color-text-muted)] catalog-node"
+                      :class="{ 'is-selected': selectedCatalog?.model === model }"
+                      @click="selectMachine(category.category, brand.brand, model)"
+                    >
+                      {{ model }}
+                    </el-button>
+                  </div>
+                </div>
+                <el-button
+                  v-if="category.brands.length > (catalogBrandLimit[category.category] ?? CATALOG_BRAND_PAGE)"
+                  text
+                  size="small"
+                  class="!h-auto !px-0 mt-1 text-xs"
+                  @click="showMoreCatalogBrands(category)"
+                >
+                  显示更多 (+{{ Math.min(CATALOG_BRAND_PAGE, category.brands.length - (catalogBrandLimit[category.category] ?? CATALOG_BRAND_PAGE)) }})
+                </el-button>
+              </template>
+            </div>
+          </section>
+        </template>
       </aside>
 
       <div class="min-w-0">
     <!-- 标题 + 搜索框 -->
     <div class="border-b border-gray-200 pb-3 mb-4 dark:border-[var(--color-border)]">
       <h1 class="text-xl font-medium mb-3">聚合搜索</h1>
-      <div class="flex gap-2 items-center">
+      <!-- fix(2026-12-07 走查): 390px 下 flex-1 被 3 个按钮挤到宽度 0, 搜索框无法输入。
+           改为 flex-wrap + min-w-[12rem]: 窄屏自动换行, 输入框永远保底可输入宽度。 -->
+      <div class="flex flex-wrap gap-2 items-center">
         <el-input
           v-model="q"
           data-testid="aggregate-search-input"
           placeholder="输入关键词 (产品名 / OEM / 机型 / 品牌)"
           clearable
           size="large"
-          class="flex-1"
+          class="flex-1 min-w-[12rem]"
           @keyup.enter="page = 1; syncUrl(); doSearch()"
         />
         <el-button type="primary" size="large" @click="page = 1; syncUrl(); doSearch()" :loading="loading">
@@ -1002,41 +1225,77 @@ onBeforeUnmount(() => {
     <el-collapse v-if="hasMachineCatalog" class="mb-4 lg:hidden">
       <el-collapse-item title="机型目录" name="machine-catalog">
         <div class="flex flex-wrap gap-2 mb-2">
-          <el-input v-model="catalogKeyword" size="small" clearable placeholder="搜品牌" style="width: 180px" />
+          <el-input v-model="catalogKeyword" size="small" clearable placeholder="搜机型类型 / 品牌" class="flex-1 min-w-[10rem]" />
         </div>
-        <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <section v-for="category in catalogCategories" :key="category.category" class="min-w-0">
-            <el-button text size="small" class="!px-0 !font-medium" @click="selectMachine(category.category)">
-              {{ category.category }}
-              <span class="text-xs text-muted font-normal ml-1">{{ category.brandCount ?? category.brands.length }}</span>
-            </el-button>
-            <!-- 移动端同样分批: 全量 3,222 品牌会把移动端主线程卡死 -->
-            <div v-for="brand in catalogBrandsOf(category)" :key="brand.brand" class="mt-1 text-xs">
-              <el-button text size="small" class="!h-auto !px-0" @click="selectMachine(category.category, brand.brand)">
-                {{ brand.brand }}
-              </el-button>
-              <div v-if="brand.models.length && expandedBrands.has(brand.brand)" class="ml-2 flex flex-wrap gap-x-2">
+        <!-- 搜索结果 (后端全量) -->
+        <div v-if="catalogSearching" class="space-y-2">
+          <div v-if="catalogSearchLoading" class="text-xs text-muted">搜索中…</div>
+          <template v-else-if="catalogSearchResult">
+            <div v-if="catalogSearchResult.types.length">
+              <div class="text-[11px] text-muted mb-1">机型类型</div>
+              <div class="flex flex-wrap gap-1">
                 <el-button
-                  v-for="model in brand.models.slice(0, 8)"
-                  :key="model"
-                  text
+                  v-for="type in catalogSearchResult.types"
+                  :key="type.name"
                   size="small"
-                  class="!h-auto !px-0 text-gray-500 dark:text-[var(--color-text-muted)]"
-                  @click="selectMachine(category.category, brand.brand, model)"
+                  @click="selectMachine(type.category, undefined, undefined, type.name)"
                 >
-                  {{ model }}
+                  {{ type.name }} ({{ type.modelCount }})
                 </el-button>
               </div>
             </div>
-            <el-button
-              v-if="!catalogSearching && category.brands.length > (catalogBrandLimit[category.category] ?? CATALOG_BRAND_PAGE)"
-              text
-              size="small"
-              class="!h-auto !px-0 mt-1 text-xs"
-              @click="showMoreCatalogBrands(category)"
+            <div v-if="catalogSearchResult.brands.length">
+              <div class="text-[11px] text-muted mb-1">品牌</div>
+              <div class="flex flex-wrap gap-1">
+                <el-button
+                  v-for="brand in catalogSearchResult.brands"
+                  :key="brand.brand + '|' + brand.category"
+                  size="small"
+                  @click="selectMachine(brand.category, brand.brand)"
+                >
+                  {{ brand.brand }} ({{ brand.modelCount }})
+                </el-button>
+              </div>
+            </div>
+            <div
+              v-if="!catalogSearchResult.types.length && !catalogSearchResult.brands.length"
+              class="text-xs text-muted"
             >
-              显示更多
+              没有匹配的机型类型或品牌
+            </div>
+          </template>
+        </div>
+        <!-- 浏览: 分类折叠 -> 类型按钮 (移动端不做品牌展开, 避免主线程卡顿) -->
+        <div v-else class="grid gap-3 md:grid-cols-2">
+          <section v-for="category in catalogCategories" :key="category.category" class="min-w-0">
+            <el-button text size="small" class="!px-0 !font-medium" @click="selectMachine(category.category)">
+              {{ category.category }}
+              <span class="ml-1 text-[10px] text-muted font-normal">{{ category.brandCount ?? category.brands.length }}</span>
             </el-button>
+            <template v-if="(category.types?.length ?? 0) > 0">
+              <div v-for="type in catalogTypesOf(category)" :key="type.name" class="mt-1">
+                <el-button text size="small" class="!h-auto !px-0" @click="selectMachine(category.category, undefined, undefined, type.name)">
+                  {{ type.name }}
+                  <span class="ml-1 text-[10px] text-muted font-normal">{{ type.modelCount }}</span>
+                </el-button>
+              </div>
+              <el-button
+                v-if="(category.types?.length ?? 0) > (catalogTypeLimit[category.category] ?? CATALOG_TYPE_PAGE)"
+                text
+                size="small"
+                class="!h-auto !px-0 mt-1 text-xs"
+                @click="showMoreCatalogTypes(category)"
+              >
+                更多机型类型
+              </el-button>
+            </template>
+            <template v-else>
+              <div v-for="brand in catalogBrandsOf(category)" :key="brand.brand" class="mt-1 text-xs">
+                <el-button text size="small" class="!h-auto !px-0" @click="selectMachine(category.category, brand.brand)">
+                  {{ brand.brand }}
+                </el-button>
+              </div>
+            </template>
           </section>
         </div>
       </el-collapse-item>
@@ -1139,7 +1398,21 @@ onBeforeUnmount(() => {
               <span v-if="hit.productName2" class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">{{ hit.productName2 }}</span>
               <el-tag size="small" type="info">{{ stripSearchHighlight(hit.type) }}</el-tag>
             </div>
-            <!-- 第二行: OEM 2 (可选) -->
+            <!-- 第二行: 适配机型 (fix 2026-12-07: 后端一直返回 machineList, 卡片却没展示,
+                 用户搜到配件看不出这配件适配什么机器, 只能点进详情) -->
+            <div
+              v-if="machineLabels(hit).length"
+              class="text-xs text-gray-600 dark:text-[var(--color-text-muted)] truncate"
+              :title="machineLabels(hit, 8).join(' · ')"
+              data-testid="hit-machine-summary"
+            >
+              <span class="text-muted">适配</span>
+              {{ machineLabels(hit).join(' · ') }}
+              <span v-if="machineTotal(hit) > machineLabels(hit).length" class="text-muted">
+                +{{ machineTotal(hit) - machineLabels(hit).length }}
+              </span>
+            </div>
+            <!-- 第三行: OEM 2 (可选) -->
             <div v-if="hit.oem2" class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">OEM 2: {{ hit.oem2 }}</div>
             <!-- 第三行: 操作区 (相关度 + 展开 OEM 按钮), justify-between 分隔 -->
             <div class="flex items-center justify-between gap-2">
@@ -1231,19 +1504,16 @@ onBeforeUnmount(() => {
       <div v-else class="text-xs text-gray-500 py-2 dark:text-[var(--color-text-muted)]">全部命中, 无未匹配项</div>
     </div>
 
-    <!-- 分页 -->
-    <div v-if="batchTotal === 0 && totalPages > 1" class="mt-6 flex justify-center">
-      <el-pagination
-        v-model:current-page="page"
-        :page-size="pageSize"
-        :total="total"
-        layout="prev, pager, next, total"
-        background
-      />
-    </div>
-    <!-- 🔧 fix(2026-08-23 走查): 加载更多按钮 — 累积结果不替换 (避免再次全量重置图片加载) -->
+    <!-- fix(2026-12-07 走查): 分页器 + 加载更多曾经并存, 两套状态互相打架
+         (分页切页会重置数组, 加载更多又追加到同一数组 → 用户看到"已显示 6 / 870"和"145 页"两种口径)。
+         现在只保留连续追加: 滚到底自动加载, 按钮作为兜底入口。 -->
     <div v-if="batchTotal === 0 && hasMore" class="mt-3 flex justify-center">
-      <el-button :loading="loading" @click="loadMore">加载更多 (已显示 {{ results.length }} / {{ total }})</el-button>
+      <el-button :loading="loading" data-testid="load-more" @click="loadMore">
+        加载更多 (已显示 {{ results.length }} / {{ total }})
+      </el-button>
+    </div>
+    <div v-else-if="batchTotal === 0 && results.length > 0" class="mt-3 text-center text-xs text-muted">
+      已显示全部 {{ results.length }} 条
     </div>
       </div>
     </div>

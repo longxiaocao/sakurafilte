@@ -36,6 +36,13 @@ public class PublicMachineBrandsController : ControllerBase
     private static readonly string[] AllCategories =
         { "Agriculture", "Commercial", "Construction", "Industrial", "others" };
 
+    // 🔧 fix(2026-12-07 走查): 目录二级导航 = 真实机型类型 (machine_name)。
+    //   字典里 machine_name 为空的行走这个占位类型, 保证数据不被静默丢弃。
+    private const string UnknownMachineType = "未标注类型";
+    private const int TypeBrandPreview = 6;        // 每个机型类型下给出的快捷品牌数
+    private const int TypeBrandModelPreview = 3;   // 快捷品牌下带的机型数
+    private const int CategoryBrandPreview = 80;   // 每个分类保留的头部品牌数 (全量检索走 /search)
+
     /// <summary>
     /// 按 5 大类聚合 brand 列表
     /// 返: MachineBrandsAggregatedDto:
@@ -123,7 +130,7 @@ public class PublicMachineBrandsController : ControllerBase
                 .OrderBy(m => m.SortOrder)
                 .ThenBy(m => m.MachineBrand)
                 .ThenBy(m => m.MachineModel)
-                .Select(m => new MachineCatalogRow(m.MachineCategory, m.MachineBrand, m.MachineModel ?? "", 0))
+                .Select(m => new MachineCatalogRow(m.MachineCategory, m.MachineBrand, m.MachineModel ?? "", 0, null))
                 .ToListAsync(ct);
 
             if (rows.Count == 0)
@@ -133,7 +140,7 @@ public class PublicMachineBrandsController : ControllerBase
                     .Where(a => a.MachineBrand != null && a.MachineBrand != "")
                     .OrderBy(a => a.MachineBrand)
                     .ThenBy(a => a.MachineModel)
-                    .Select(a => new MachineCatalogRow(a.MachineCategory ?? "others", a.MachineBrand ?? "", a.MachineModel ?? "", 0))
+                    .Select(a => new MachineCatalogRow(a.MachineCategory ?? "others", a.MachineBrand ?? "", a.MachineModel ?? "", 0, null))
                     .Distinct()
                     .ToListAsync(ct);
             }
@@ -142,11 +149,57 @@ public class PublicMachineBrandsController : ControllerBase
         // 🔧 fix(2026-12-07 走查): 只返回真实有数据的分类。
         //   WHY: 后端此前恒返 5 个 key (含空分类), 前台把空分类也渲染成可点目录 →
         //     用户点 Agriculture/Commercial/... 得到 0 结果, 误判"目录是残留的/点不动"。
+        // 🔧 fix(2026-12-07 走查 P0): 目录原来只有「分类 → 品牌」两层, Industrial 一类就有 1,516 个品牌,
+        //   用户必须在 3,960 个品牌里滚动才能找到目标 —— 而真正的机型类型 (machine_name, 450 种) 完全没被用起来。
+        //   (migration 052 的注释也写明: 源 Excel 没有分类列, machine_name 才是真实的 450 种取值。)
+        //   现在输出 分类 → 机型类型 → 热门品牌 三级, 用户 2~3 次点击即可命中。
         var categories = AllCategories
             .Select(category =>
             {
-                var brands = rows
+                var categoryRows = rows
                     .Where(row => NormalizeCategory(row.MachineCategory) == category)
+                    .ToList();
+                if (categoryRows.Count == 0) return null;
+
+                // 二级: 真实机型类型 (machine_name)。空值归入统一占位, 不丢数据。
+                var types = categoryRows
+                    .GroupBy(
+                        row => string.IsNullOrWhiteSpace(row.MachineName) ? UnknownMachineType : row.MachineName!.Trim(),
+                        StringComparer.OrdinalIgnoreCase)
+                    .Select(typeGroup =>
+                    {
+                        var typeBrandNames = typeGroup
+                            .GroupBy(row => row.MachineBrand, StringComparer.OrdinalIgnoreCase)
+                            .Select(brandGroup =>
+                            {
+                                var typeModels = brandGroup
+                                    .Where(row => !string.IsNullOrWhiteSpace(row.MachineModel))
+                                    .OrderByDescending(row => row.OemProductCount)
+                                    .ThenBy(row => row.MachineModel, StringComparer.OrdinalIgnoreCase)
+                                    .Select(row => row.MachineModel!)
+                                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                                    .Take(TypeBrandModelPreview)
+                                    .ToList();
+                                return new MachineCatalogBrandDto(brandGroup.First().MachineBrand, typeModels,
+                                    brandGroup.Count(row => !string.IsNullOrWhiteSpace(row.MachineModel)));
+                            })
+                            .OrderByDescending(brand => brand.ModelCount)
+                            .ThenBy(brand => brand.Brand, StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                        return new MachineCatalogTypeDto(
+                            typeGroup.Key,
+                            typeBrandNames.Count,
+                            typeGroup.Count(row => !string.IsNullOrWhiteSpace(row.MachineModel)),
+                            typeGroup.Sum(row => row.OemProductCount),
+                            // 类型下只给前几个品牌做快捷入口, 全量靠"点类型搜索"或后端品牌搜索
+                            typeBrandNames.Take(TypeBrandPreview).ToList());
+                    })
+                    .OrderByDescending(type => type.ProductCount)
+                    .ThenByDescending(type => type.ModelCount)
+                    .ThenBy(type => type.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                var allBrands = categoryRows
                     .GroupBy(row => row.MachineBrand, StringComparer.OrdinalIgnoreCase)
                     .Select(group =>
                     {
@@ -158,7 +211,7 @@ public class PublicMachineBrandsController : ControllerBase
                             .ThenBy(row => row.MachineModel, StringComparer.OrdinalIgnoreCase);
                         // 截断 models 为 8 个 — 全量返回会到 15.5MB, 首屏解析 + sessionStorage 都慢
                         var models = orderedModels
-                            .Select(row => row.MachineModel)
+                            .Select(row => row.MachineModel!)
                             .Distinct(StringComparer.OrdinalIgnoreCase)
                             .Take(8)
                             .ToList();
@@ -169,12 +222,18 @@ public class PublicMachineBrandsController : ControllerBase
                     .OrderByDescending(brand => brand.ModelCount)
                     .ThenBy(brand => brand.Brand, StringComparer.OrdinalIgnoreCase)
                     .ToList();
-                return new MachineCatalogCategoryDto(category, brands, brands.Count, brands.Sum(brand => brand.ModelCount));
+                // 每类只保留头部品牌 (类型层已经是主路径), 避免 JSON 再次膨胀到 15MB;
+                //   品牌全量检索走 GET /api/public/machine-brands/search
+                var brands = allBrands.Take(CategoryBrandPreview).ToList();
+                // 计数用全量, 不能用截断后的 brands (否则 Industrial 会显示 80 而不是 1,516)
+                return new MachineCatalogCategoryDto(
+                    category, brands, allBrands.Count, allBrands.Sum(brand => brand.ModelCount), types);
             })
-            .Where(category => category.Brands.Count > 0)
+            .Where(category => category is not null)
+            .Select(category => category!)
             .ToList();
 
-        var result = new MachineCatalogDto(categories);
+        var result = new MachineCatalogDto(categories, categories.Sum(c => c.Types.Count));
         // 全局共享缓存配置了 SizeLimit (10000), Set 必须显式指定 Size
         _cache.Set(cacheKey, result, new MemoryCacheEntryOptions
         {
@@ -184,8 +243,99 @@ public class PublicMachineBrandsController : ControllerBase
         return Ok(result);
     }
 
-    private static string NormalizeCategory(string? value) => value?.Trim().ToLowerInvariant() switch
+    /// <summary>
+    /// 目录内搜索: 一次同时命中「品牌」与「机型类型」。
+    /// WHY: 目录为控制 JSON 体积, 每个分类只带回头部 80 个品牌 (全库 3,960 个),
+    ///   所以前端不能再用内存过滤 —— 关键词检索必须走后端全量。
+    /// </summary>
+    [HttpGet("search")]
+    public async Task<IActionResult> Search(
+        [FromQuery(Name = "q")] string? q,
+        [FromQuery(Name = "limit")] int? limit,
+        CancellationToken ct)
     {
+        var keyword = (q ?? string.Empty).Trim();
+        var take = Math.Clamp(limit ?? 8, 1, 30);
+        if (keyword.Length == 0)
+            return Ok(new MachineCatalogSearchDto(new(), new()));
+        if (keyword.Length > 64) keyword = keyword[..64];
+
+        if (_db.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) == true)
+            return Ok(new MachineCatalogSearchDto(new(), new()));
+
+        try
+        {
+            await using var connection = _db.Database.GetDbConnection();
+            if (connection.State != System.Data.ConnectionState.Open)
+                await connection.OpenAsync(ct);
+
+            var brands = new List<MachineCatalogSearchBrandDto>();
+            await using (var command = connection.CreateCommand())
+            {
+                // 表达式索引 idx_oem_dictionary_brand_norm_trgm 正好覆盖这个 regexp_replace + LIKE
+                command.CommandText = """
+                    SELECT machine_brand, machine_category, count(*) AS model_count
+                    FROM catalog.oem_machine_dictionary
+                    WHERE is_enabled
+                      AND regexp_replace(lower(machine_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%'
+                    GROUP BY 1, 2
+                    ORDER BY 3 DESC, 1
+                    LIMIT @take
+                    """;
+                var qp = command.CreateParameter();
+                qp.ParameterName = "q";
+                qp.Value = keyword.ToLowerInvariant();
+                command.Parameters.Add(qp);
+                var tp = command.CreateParameter();
+                tp.ParameterName = "take";
+                tp.Value = take;
+                command.Parameters.Add(tp);
+                await using var reader = await command.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct))
+                    brands.Add(new MachineCatalogSearchBrandDto(
+                        reader.GetString(0), NormalizeCategory(reader.GetString(1)), (int)reader.GetInt64(2)));
+            }
+
+            var types = new List<MachineCatalogSearchTypeDto>();
+            await using (var command = connection.CreateCommand())
+            {
+                command.CommandText = """
+                    SELECT machine_name, machine_category,
+                           count(DISTINCT machine_brand) AS brand_count,
+                           count(*) AS model_count,
+                           sum(oem_product_count) AS product_count
+                    FROM catalog.oem_machine_dictionary
+                    WHERE is_enabled AND machine_name IS NOT NULL AND btrim(machine_name) <> ''
+                      AND lower(machine_name) LIKE '%' || @q || '%'
+                    GROUP BY 1, 2
+                    ORDER BY 5 DESC, 4 DESC
+                    LIMIT @take
+                    """;
+                var qp = command.CreateParameter();
+                qp.ParameterName = "q";
+                qp.Value = keyword.ToLowerInvariant();
+                command.Parameters.Add(qp);
+                var tp = command.CreateParameter();
+                tp.ParameterName = "take";
+                tp.Value = take;
+                command.Parameters.Add(tp);
+                await using var reader = await command.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct))
+                    types.Add(new MachineCatalogSearchTypeDto(
+                        reader.GetString(0), NormalizeCategory(reader.GetString(1)),
+                        (int)reader.GetInt64(2), (int)reader.GetInt64(3), reader.GetInt64(4)));
+            }
+
+            return Ok(new MachineCatalogSearchDto(brands, types));
+        }
+        catch (PostgresException ex) when (IsLegacyDictionaryFallback(ex))
+        {
+            _logger.LogWarning(ex, "正式 OEM 机型字典尚未迁移，目录搜索返回空");
+            return Ok(new MachineCatalogSearchDto(new(), new()));
+        }
+    }
+
+    private static string NormalizeCategory(string? value) => value?.Trim().ToLowerInvariant() switch    {
         "agriculture" => "Agriculture",
         "commercial" or "commercial vehicle" or "commercial vehicles" => "Commercial",
         "construction" or "construction equipment" => "Construction",
@@ -228,7 +378,7 @@ public class PublicMachineBrandsController : ControllerBase
         {
             await using var command = _db.Database.GetDbConnection().CreateCommand();
             command.CommandText = @"
-                SELECT machine_category, machine_brand, machine_model, oem_product_count
+                SELECT machine_category, machine_brand, machine_model, oem_product_count, machine_name
                 FROM catalog.oem_machine_dictionary
                 WHERE is_enabled
                 ORDER BY machine_category, machine_brand, machine_model";
@@ -239,7 +389,10 @@ public class PublicMachineBrandsController : ControllerBase
             while (await reader.ReadAsync(ct))
                 result.Add(new MachineCatalogRow(
                     reader.GetString(0), reader.GetString(1), reader.GetString(2),
-                    reader.IsDBNull(3) ? 0 : reader.GetInt64(3)));
+                    reader.IsDBNull(3) ? 0 : reader.GetInt64(3),
+                    // 🔧 fix(2026-12-07 走查): 目录需要 machine_name (真实机型类型, 450 种) 作为二级导航,
+                    //   否则只能在 3,960 个品牌里滚动。
+                    reader.IsDBNull(4) ? null : reader.GetString(4)));
             return result;
         }
         catch (PostgresException ex) when (IsLegacyDictionaryFallback(ex))
@@ -253,7 +406,7 @@ public class PublicMachineBrandsController : ControllerBase
         ex.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.InvalidSchemaName;
 
     private sealed record MachineBrandRow(string MachineBrand, string MachineCategory);
-    private sealed record MachineCatalogRow(string MachineCategory, string MachineBrand, string? MachineModel, long OemProductCount);
+    private sealed record MachineCatalogRow(string MachineCategory, string MachineBrand, string? MachineModel, long OemProductCount, string? MachineName);
 }
 
 /// <summary>P2.3: 按 category 聚合的 brand 响应</summary>
@@ -262,7 +415,21 @@ public record MachineBrandsAggregatedDto(
     int TotalCount
 );
 
-public record MachineCatalogDto(List<MachineCatalogCategoryDto> Categories);
+public record MachineCatalogDto(List<MachineCatalogCategoryDto> Categories, int TypeCount = 0);
 // BrandCount/ModelCount 用于前台目录显示"该分类有 N 个品牌 / M 个机型", 避免用户点进空目录
-public record MachineCatalogCategoryDto(string Category, List<MachineCatalogBrandDto> Brands, int BrandCount, int ModelCount);
+// Types: 真实机型类型 (machine_name) 二级导航; 老前端忽略即可
+public record MachineCatalogCategoryDto(
+    string Category, List<MachineCatalogBrandDto> Brands, int BrandCount, int ModelCount,
+    List<MachineCatalogTypeDto>? Types = null);
 public record MachineCatalogBrandDto(string Brand, List<string> Models, int ModelCount);
+// ProductCount: 该类型下适配的 OEM 产品数之和, 用于目录排序 (热门类型靠前)
+public record MachineCatalogTypeDto(
+    string Name, int BrandCount, int ModelCount, long ProductCount, List<MachineCatalogBrandDto> Brands);
+
+/// <summary>目录内搜索: 品牌命中 + 机型类型命中 (前端目录搜索框一次请求拿两类)</summary>
+public record MachineCatalogSearchDto(
+    List<MachineCatalogSearchBrandDto> Brands,
+    List<MachineCatalogSearchTypeDto> Types);
+public record MachineCatalogSearchBrandDto(string Brand, string Category, int ModelCount);
+public record MachineCatalogSearchTypeDto(
+    string Name, string Category, int BrandCount, int ModelCount, long ProductCount);

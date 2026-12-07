@@ -184,7 +184,14 @@ public static class PublicOemCatalogEndpoints
                   AND (CAST(@model_name AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.model_name), '[^[:alnum:]]', '', 'g') LIKE '%' || @model_name || '%'))
                   AND (CAST(@engine_brand AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.engine_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @engine_brand || '%'))
                   AND (CAST(@engine_type AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.engine_type), '[^[:alnum:]]', '', 'g') LIKE '%' || @engine_type || '%'))
-                  AND (CAST(@machine_category AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a JOIN catalog.oem_machine_dictionary d ON d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled WHERE a.oem_product_id=p.id AND d.machine_category=@machine_category))
+                  AND (CAST(@machine_category AS text) IS NULL OR p.id IN (
+                    SELECT a.oem_product_id FROM catalog.oem_machine_dictionary d
+                    JOIN catalog.oem_machine_applications a ON a.machine_brand=d.machine_brand AND a.machine_model=d.machine_model
+                    WHERE d.is_enabled AND d.machine_category=@machine_category))
+                  AND (CAST(@machine_name AS text) IS NULL OR p.id IN (
+                    SELECT a.oem_product_id FROM catalog.oem_machine_dictionary d
+                    JOIN catalog.oem_machine_applications a ON a.machine_brand=d.machine_brand AND a.machine_model=d.machine_model
+                    WHERE d.is_enabled AND d.machine_name=@machine_name))
                   AND (CAST(@type AS text) IS NULL OR regexp_replace(lower(p.product_category), '[^[:alnum:]]', '', 'g')=@type)
                 """;
             var whereDim = $"""
@@ -468,15 +475,37 @@ public static class PublicOemCatalogEndpoints
         return app;
     }
 
-    private static Dictionary<string, string?> Normalize(CatalogSearchRequest request) => new()
+    // 🔧 fix(2026-12-07 走查 P0): 模糊匹配类条件在 SQL 里都对**列**做了
+    //   regexp_replace(lower(col), '[^[:alnum:]]', '', 'g'), 但参数一直是原样传入。
+    //   于是含空格/连字符的输入永远匹配不上 —— 生产库 3,960 个品牌里 653 个含空格,
+    //   点 JOHN DEERE / NEW HOLLAND / CASE IH 全部返回 0 条 (实测: 未归一化 0 条, 归一化后 916 条)。
+    //   这就是用户报的"点很多目录都没有任何数据"的另一半原因。
+    //   统一: 凡是走 LIKE 的字段, 参数必须做与列一致的归一化。
+    internal static Dictionary<string, string?> Normalize(CatalogSearchRequest request) => new()
     {
-        ["q"] = NormalizeText(request.Q), ["oemBrand"] = NormalizeText(request.OemBrand),
-        ["oemNo2"] = NormalizeText(request.OemNo2), ["oemNo3"] = NormalizeText(request.OemNo3),
-        ["machineBrand"] = NormalizeText(request.MachineBrand), ["machineModel"] = NormalizeText(request.MachineModel),
-        ["modelName"] = NormalizeText(request.ModelName), ["engineBrand"] = NormalizeText(request.EngineBrand),
-                ["engineType"] = NormalizeText(request.EngineType), ["type"] = NormalizeText(request.Type)?.ToLowerInvariant(),
-                ["machineCategory"] = NormalizeText(request.MachineCategory)?.ToLowerInvariant()
+        ["q"] = NormalizeLoose(request.Q), ["oemBrand"] = NormalizeLoose(request.OemBrand),
+        ["oemNo2"] = NormalizeText(request.OemNo2), ["oemNo3"] = NormalizeLoose(request.OemNo3),
+        ["machineBrand"] = NormalizeLoose(request.MachineBrand), ["machineModel"] = NormalizeLoose(request.MachineModel),
+        ["modelName"] = NormalizeLoose(request.ModelName), ["engineBrand"] = NormalizeLoose(request.EngineBrand),
+                ["engineType"] = NormalizeLoose(request.EngineType), ["type"] = NormalizeLoose(request.Type),
+                ["machineCategory"] = NormalizeText(request.MachineCategory)?.ToLowerInvariant(),
+                // 🔧 fix(2026-12-07 走查): 目录二级导航是真实机型类型 (machine_name), 需要能按类型精确过滤
+                ["machineName"] = NormalizeText(request.MachineName)
     };
+
+    /// <summary>
+    /// 与 SQL 侧 regexp_replace(lower(col), '[^[:alnum:]]', '', 'g') 对齐的归一化:
+    /// 去空格、连字符、点号等一切非字母数字字符。中文等 Unicode 字母数字保留 (PG 的 [:alnum:] 同样包含)。
+    /// </summary>
+    public static string? NormalizeLoose(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim().ToLowerInvariant();
+        var buffer = new System.Text.StringBuilder(trimmed.Length);
+        foreach (var ch in trimmed)
+            if (char.IsLetterOrDigit(ch)) buffer.Append(ch);
+        return buffer.Length == 0 ? null : buffer.ToString();
+    }
 
     private static string? NormalizeText(string? value)
     {
@@ -545,7 +574,9 @@ public static class PublicOemCatalogEndpoints
             {
                 "oemBrand" => "oem_brand", "oemNo2" => "oem_no_2", "oemNo3" => "oem_no_3",
                 "machineBrand" => "machine_brand", "machineModel" => "machine_model", "modelName" => "model_name",
-                "engineBrand" => "engine_brand", "engineType" => "engine_type", "machineCategory" => "machine_category", _ => filter.Key
+                "engineBrand" => "engine_brand", "engineType" => "engine_type", "machineCategory" => "machine_category",
+                // SQL 里用的是 @machine_name (下划线), 键是 machineName — 漏映射会直接 Npgsql 参数不存在 500
+                "machineName" => "machine_name", _ => filter.Key
             }, NpgsqlDbType.Text, (object?)filter.Value ?? DBNull.Value);
         }
         command.Parameters.AddWithValue("tolerance", tolerance);
@@ -571,5 +602,7 @@ public sealed record CatalogSearchRequest(
     string? Type = null, string? MachineCategory = null, string? OemBrand = null, string? OemNo2 = null, string? OemNo3 = null,
     string? MachineBrand = null, string? MachineModel = null, string? ModelName = null,
     string? EngineBrand = null, string? EngineType = null,
+    // 🔧 fix(2026-12-07 走查): 机型类型 (machine_name, 450 种真实取值) — 目录二级导航点选即用它过滤
+    string? MachineName = null,
     decimal? D1 = null, decimal? D2 = null, decimal? D3 = null, decimal? D4 = null,
     decimal? H1 = null, decimal? H2 = null, decimal? H3 = null, decimal? H4 = null);

@@ -409,10 +409,17 @@ export const publicOemCatalogCompareApi = {
 // ===== P3.4 (Task 11.5): 公开搜索 (8 字段多框, 无需 token) =====
 //   GET /api/public/search?oemBrand=...&oemNo2=...&oemNo3=...&machineBrand=...&machineModel=...&modelName=...&engineBrand=...&engineType=...
 //   返: { total, page, pageSize, totalPages, elapsedMs, countMode, items: [{id, oemNoDisplay, oem2, productName1, type, d1Mm, h1Mm}] }
-import type { MachineCatalogResponse, PublicEightRequest, PublicEightResponse } from './types'
+import type { MachineCatalogResponse, MachineCatalogSearchResponse, PublicEightRequest, PublicEightResponse } from './types'
 export const publicSearchApi = {
   machineCatalog(): Promise<MachineCatalogResponse> {
     return http.get('/public/machine-brands/catalog').then((r) => r.data)
+  },
+
+  // 目录内搜索: 一次同时命中品牌与真实机型类型 (后端全量, 不受每类 80 个头部品牌的截断影响)
+  machineCatalogSearch(q: string, limit = 8): Promise<MachineCatalogSearchResponse> {
+    return http.get('/public/machine-brands/search', { params: { q, limit } })
+      .then((r) => r.data)
+      .catch(() => ({ brands: [], types: [] }))
   },
 
   async eightField(req: PublicEightRequest, config?: { signal?: AbortSignal }): Promise<PublicEightResponse> {
