@@ -102,9 +102,13 @@ public class TypeDictService : BaseDictService<DictType>
     }
 
     /// <summary>
-    /// 待裁决队列: 名称无品类信息且无前缀共识的产品。
-    /// 这些多为竞品自有编号被当成产品建档 (无规格、无机型适配、名称是竞品通用叫法),
-    /// 不做强行归类, 交由业务决定是否保留/合并/补录。
+    /// 待裁决队列: 三级派生后仍无类型证据的产品。
+    /// WHY 带 unclassified_reason / source_row (迁移 060): 这 38 条既不是"竞品编号混入"
+    ///   也不是分类算法缺陷 —— 三份源文件里这批号的名称只有 "Filter"/"Complete Filter"、
+    ///   无规格、无机型适配, 语料里根本没有可推出品类的证据。既然如此, 它的价值就不在
+    ///   "归到某个族", 而在"告诉补录方缺什么、去源表第几行补"。
+    ///   source_row 直接取自 xref 的 source_row_nos, 业务方打开 OEM NUMBER0827.xlsx
+    ///   即可定位 (实测 72/72 行号精确命中)。
     /// </summary>
     public async Task<List<UnclassifiedRow>> ListUnclassifiedAsync(int limit, CancellationToken ct = default)
     {
@@ -114,8 +118,10 @@ public class TypeDictService : BaseDictService<DictType>
                 """
                 SELECT coalesce(jsonb_agg(jsonb_build_object(
                            'Id', id, 'OemNo', oem_no, 'ProductName', product_name,
+                           'UnclassifiedReason', unclassified_reason, 'Brands', brands,
                            'XrefRows', xref_rows, 'BrandCount', brand_count,
-                           'AppRows', app_rows, 'SpecMissing', spec_missing)
+                           'AppRows', app_rows, 'SpecMissing', spec_missing,
+                           'SourceRow', source_row)
                            ORDER BY oem_no), '[]'::jsonb)::text AS "Value"
                   FROM (SELECT * FROM catalog.unclassified_products LIMIT {0}) u
                 """, limit)
@@ -123,6 +129,27 @@ public class TypeDictService : BaseDictService<DictType>
 
         return JsonSerializer.Deserialize<List<UnclassifiedRow>>(json.FirstOrDefault() ?? "[]")
                ?? new List<UnclassifiedRow>();
+    }
+
+    /// <summary>
+    /// 待裁决缺口的诊断分布 (按原因汇总)。
+    /// 用途: 后台不必逐条看表就知道"要补 32 条具体品类 + 6 条整条名称"。
+    /// </summary>
+    public async Task<List<UnclassifiedSummaryRow>> GetUnclassifiedSummaryAsync(CancellationToken ct = default)
+    {
+        var json = await _db.Database
+            .SqlQueryRaw<string>(
+                """
+                SELECT coalesce(jsonb_agg(jsonb_build_object(
+                           'Reason', reason, 'Products', products, 'WithSpec', with_spec,
+                           'WithApp', with_app, 'WithMultiXref', with_multi_xref)
+                           ORDER BY products DESC, reason), '[]'::jsonb)::text AS "Value"
+                  FROM catalog.unclassified_summary
+                """)
+            .ToListAsync(ct);
+
+        return JsonSerializer.Deserialize<List<UnclassifiedSummaryRow>>(json.FirstOrDefault() ?? "[]")
+               ?? new List<UnclassifiedSummaryRow>();
     }
 }
 
@@ -138,7 +165,15 @@ public record TypeUpdateRequest(string? Type, int? SortOrder);
 /// <summary>产品族 × 分类依据 的一行。</summary>
 public record FamilySummaryRow(string Family, string Source, long Products);
 
-/// <summary>待裁决产品。</summary>
+/// <summary>
+/// 待裁决产品。
+/// UnclassifiedReason: name_missing(三源皆无名称) / name_generic(名称不含品类词)。
+/// SourceRow: 该号在 OEM NUMBER0827.xlsx 中的行号, 供补录方直接定位。
+/// </summary>
 public record UnclassifiedRow(
-    long Id, string OemNo, string? ProductName,
-    int XrefRows, int BrandCount, int AppRows, bool SpecMissing);
+    long Id, string OemNo, string? ProductName, string? UnclassifiedReason, string? Brands,
+    int XrefRows, int BrandCount, int AppRows, bool SpecMissing, int? SourceRow);
+
+/// <summary>待裁决缺口按原因汇总的一行。</summary>
+public record UnclassifiedSummaryRow(
+    string Reason, long Products, long WithSpec, long WithApp, long WithMultiXref);

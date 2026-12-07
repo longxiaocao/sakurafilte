@@ -6,9 +6,16 @@
 //   行数: 222 → ~55 (减少 75%)
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { ElMessage } from 'element-plus'
 import { useDictManager } from '@/composables/useDictManager'
 import DictManagerLayout from '@/components/DictManagerLayout.vue'
-import { dictApi, type TypeItem, type TypeReorderItem, type UnclassifiedProductRow } from '@/api'
+import {
+  dictApi,
+  type TypeItem,
+  type TypeReorderItem,
+  type UnclassifiedProductRow,
+  type UnclassifiedSummaryRow,
+} from '@/api'
 
 const { t } = useI18n()
 
@@ -42,14 +49,18 @@ const columns = [
   { label: 'Type', width: '1fr', render: (row: TypeItem) => row.type },
 ]
 
-// ===== 分类依据可观测 (迁移 059) =====
+// ===== 分类依据可观测 (迁移 059/060) =====
 // WHY: 产品族由"名称表→正则→OEM 前缀家族共识"三级派生。名称无品类信息、前缀也无
 //   家族共识的产品会静默落 others。若不在后台暴露, 每次都要有人扫全表才能发现;
 //   这里给出分布 + 待裁决清单, 让"未归类"成为一个可见、可处理的状态。
+// 060 补的是"为什么没归类": 38 条的一致特征是**类型证据为零**(名称只有 Filter /
+//   Complete Filter, 无规格, 无机型适配), 不是"源表混进了竞品号"—— 所以这里给出
+//   原因 + 源表行号 + 导出清单, 让人能按行去补, 而不是靠猜品类硬塞。
 const summaryLoading = ref(false)
 const summary = ref<{ total: number; unclassified: number } | null>(null)
 const bySource = ref<Record<string, number>>({})
 const unclassified = ref<UnclassifiedProductRow[]>([])
+const reasons = ref<UnclassifiedSummaryRow[]>([])
 const collapse = ref<string[]>([])
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -58,6 +69,16 @@ const SOURCE_LABEL: Record<string, string> = {
   prefix: 'OEM 前缀家族共识',
   unclassified: '待裁决',
   unknown: '未知',
+}
+
+// 缺失原因 → 说明 (与后端 catalog.unclassified_reason_of 的取值一一对应)
+const REASON_LABEL: Record<string, string> = {
+  name_missing: '三源皆无名称',
+  name_generic: '名称不含品类词',
+}
+const REASON_HINT: Record<string, string> = {
+  name_missing: '需补产品名(含品类)',
+  name_generic: '需把名称改成具体品类',
 }
 
 async function loadFamilyObservability() {
@@ -72,11 +93,25 @@ async function loadFamilyObservability() {
     for (const row of sum.items) agg[row.source] = (agg[row.source] ?? 0) + row.products
     bySource.value = agg
     unclassified.value = unc.items
+    reasons.value = unc.reasons ?? []
   } catch {
     // 只读观测面板, 失败不阻塞字典管理
     summary.value = null
   } finally {
     summaryLoading.value = false
+  }
+}
+
+async function onExportUnclassified() {
+  try {
+    const blob = await dictApi.types.unclassifiedExport()
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = `unclassified-products-${new Date().toISOString().slice(0, 10)}.csv`
+    a.click()
+    URL.revokeObjectURL(a.href)
+  } catch {
+    ElMessage.error('导出失败, 请稍后重试')
   }
 }
 
@@ -105,30 +140,82 @@ onMounted(loadFamilyObservability)
           </span>
         </div>
 
+        <!-- 缺口原因分布 (迁移 060): 直接回答"要补什么、补多少" -->
+        <div
+          v-if="reasons.length"
+          class="flex flex-wrap items-center gap-x-4 gap-y-1 mb-2 text-xs"
+          data-testid="unclassified-reason-summary"
+        >
+          <span class="text-gray-500">待裁决原因:</span>
+          <span v-for="r in reasons" :key="r.reason" class="text-gray-600 dark:text-[var(--color-text-secondary)]">
+            <span class="font-medium">{{ REASON_LABEL[r.reason] ?? r.reason }}</span>
+            <span class="ml-1 tabular-nums">{{ r.products }}</span>
+            <span class="ml-1 text-gray-400">({{ REASON_HINT[r.reason] ?? '需人工裁决' }})</span>
+          </span>
+        </div>
+
         <div class="text-xs text-gray-500 mb-2 leading-relaxed">
           产品族按「名称表（717 条人工裁决）→ 正则兜底 → OEM 前缀家族共识（前缀 ≥90% 一致且样本 ≥30）」三级派生。
-          下面这些产品名称不含任何品类信息、所属前缀也没有家族共识，因此保持「其他」，不做强行归类。
-          多数为竞品自有编号被当成产品建档（无规格、无机型适配）。
+          下面这些产品三级链路都没给出结论，因此保持「其他」，不做强行归类。
+          <br />
+          已核对源文件：它们的共同特征是<strong>类型证据为零</strong>——名称只有 Filter / Complete Filter，
+          无规格、无机型适配；这不是"源表混入竞品编号"（自引用、无 HIFI 品牌在正常数据里同样普遍）。
+          要归类只需按「源表行号」在 <code>OEM NUMBER0827.xlsx</code> 补齐名称或手工指定分类，重跑派生即可自动归位。
+        </div>
+
+        <div class="mb-2">
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            :disabled="!unclassified.length"
+            data-testid="unclassified-export"
+            @click="onExportUnclassified"
+          >
+            导出待裁决清单 (CSV)
+          </el-button>
         </div>
 
         <el-table :data="unclassified" size="small" border max-height="300" data-testid="unclassified-table">
-          <el-table-column prop="oemNo" label="OEM 号" width="180" />
-          <el-table-column label="产品名" min-width="140">
+          <el-table-column prop="oemNo" label="OEM 号" width="170" />
+          <el-table-column label="产品名" min-width="130">
             <template #default="{ row }">
               <span :class="{ 'text-gray-400': !row.productName }">{{ row.productName || '(无名称)' }}</span>
             </template>
           </el-table-column>
+          <el-table-column label="缺失原因" width="140" data-testid="unclassified-reason">
+            <template #default="{ row }">
+              <el-tag
+                v-if="row.unclassifiedReason"
+                size="small"
+                :type="row.unclassifiedReason === 'name_missing' ? 'danger' : 'warning'"
+                effect="plain"
+              >
+                {{ REASON_LABEL[row.unclassifiedReason] ?? row.unclassifiedReason }}
+              </el-tag>
+              <span v-else class="text-gray-400">-</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="源表行号" width="100" align="right">
+            <template #default="{ row }">
+              <span class="tabular-nums text-gray-600 dark:text-[var(--color-text-secondary)]">
+                {{ row.sourceRow ?? '-' }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="brands" label="涉及品牌" min-width="150" show-overflow-tooltip />
           <el-table-column prop="brandCount" label="品牌数" width="80" align="center" />
           <el-table-column prop="xrefRows" label="交叉引用" width="90" align="center" />
           <el-table-column prop="appRows" label="机型适配" width="90" align="center" />
-          <el-table-column label="规格" width="80" align="center">
+          <el-table-column label="规格" width="70" align="center">
             <template #default="{ row }">
               <span :class="row.specMissing ? 'text-gray-400' : 'text-green-600'">{{ row.specMissing ? '缺失' : '有' }}</span>
             </template>
           </el-table-column>
         </el-table>
         <div class="text-xs text-gray-400 mt-1">
-          仅展示前 200 条（共 {{ summary?.unclassified ?? 0 }} 条）。来源视图 catalog.unclassified_products。
+          仅展示前 200 条（共 {{ summary?.unclassified ?? 0 }} 条）。来源视图 catalog.unclassified_products；
+          源表行号已核对 OEM NUMBER0827.xlsx 可精确定位。
         </div>
       </el-collapse-item>
     </el-collapse>

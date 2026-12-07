@@ -194,6 +194,22 @@ public static class DictionaryEndpoints
         return s;
     }
 
+    /// <summary>待裁决原因的对外说明 (导出 CSV 用; 后台 JSON 仍返回枚举值, 由前端 i18n 渲染)。</summary>
+    private static string ReasonLabelZh(string? reason) => reason switch
+    {
+        "name_missing" => "三源皆无产品名",
+        "name_generic" => "名称不含品类词",
+        _ => "未归类",
+    };
+
+    /// <summary>按原因给出补录动作 —— 让清单可执行, 而不是只罗列问题。</summary>
+    private static string NextActionZh(string? reason) => reason switch
+    {
+        "name_missing" => "补产品名(含品类), 或确认该号是否应保留在目录",
+        "name_generic" => "把名称改为具体品类(如 Air Filter / Hydraulic Filter), 或手工指定产品分类",
+        _ => "人工裁决",
+    };
+
     // 🔧 fix(审查): CSV 字段导入解析 — 剥离 ="..." 公式 (导出端数字安全) 与 ' 前缀, 再 Trim
     private static string CsvUnwrap(string? s)
     {
@@ -577,13 +593,42 @@ public static class DictionaryEndpoints
             return Results.Ok(new { total, unclassified, items });
         }).WithName("AdminTypeFamilySummary").RequireAuthorization("ReadOnly");
 
-        // 待裁决队列: 名称无品类信息且无前缀共识的产品。
+        // 待裁决队列: 三级派生后仍无类型证据的产品 + 缺口原因分布 (迁移 060)。
+        // WHY 合并返回 reasons: 后台首屏就要显示"缺什么、缺多少", 再打一次请求没必要。
         g.MapGet("/unclassified", async (
             [FromQuery] int? limit, TypeDictService svc, CancellationToken ct) =>
         {
             var items = await svc.ListUnclassifiedAsync(limit ?? 200, ct);
-            return Results.Ok(new { count = items.Count, items });
+            var reasons = await svc.GetUnclassifiedSummaryAsync(ct);
+            return Results.Ok(new { count = items.Count, items, reasons });
         }).WithName("AdminListUnclassifiedProducts").RequireAuthorization("ReadOnly");
+
+        // 待裁决清单导出 (迁移 060): 交给数据方按源表行号补录类型, 补完重跑派生即可自动归类。
+        // WHY 服务器端导出而不是前端拼: 清单需要完整 38 条 (前端只取前 200/500 用于展示),
+        //   且 oem_no 含纯数字号, 必须做 CSV 防科学计数法处理。
+        g.MapGet("/unclassified/export", async (TypeDictService svc, CancellationToken ct) =>
+        {
+            var items = await svc.ListUnclassifiedAsync(500, ct);
+            var sb = new StringBuilder();
+            sb.Append('\uFEFF'); // BOM: 中文表头在 Excel 直接打开不乱码
+            sb.AppendLine("OEM号,产品名,缺失原因,涉及品牌,交叉引用行数,品牌数,机型适配行数,规格,源表行号,建议动作");
+            foreach (var it in items)
+            {
+                var reason = ReasonLabelZh(it.UnclassifiedReason);
+                sb.AppendLine(string.Join(",",
+                    CsvSafe(it.OemNo),
+                    CsvSafe(it.ProductName),
+                    reason,
+                    CsvSafe(it.Brands),
+                    it.XrefRows,
+                    it.BrandCount,
+                    it.AppRows,
+                    it.SpecMissing ? "缺失" : "有",
+                    it.SourceRow?.ToString() ?? "",
+                    NextActionZh(it.UnclassifiedReason)));
+            }
+            return Results.Text(sb.ToString(), "text/csv; charset=utf-8");
+        }).WithName("AdminExportUnclassifiedProducts").RequireAuthorization("ReadOnly");
 
         g.MapPost("/", async (
             TypeCreateRequest body, TypeDictService svc, HttpContext ctx, CancellationToken ct) =>

@@ -162,14 +162,26 @@ export interface TypeReorderItem { id: number; sortOrder: number }
 
 // 分类依据可观测 (迁移 059): 名称表 / 正则 / 前缀推断 / 待裁决
 export interface FamilySummaryRow { family: string; source: string; products: number }
+// 待裁决 (迁移 060): 带缺失原因与源表行号 —— 这三列决定"谁来补、补什么、去哪补"
 export interface UnclassifiedProductRow {
   id: number
   oemNo: string
   productName: string | null
+  unclassifiedReason: 'name_missing' | 'name_generic' | null
+  brands: string | null
   xrefRows: number
   brandCount: number
   appRows: number
   specMissing: boolean
+  sourceRow: number | null
+}
+// 待裁决缺口按原因汇总
+export interface UnclassifiedSummaryRow {
+  reason: string
+  products: number
+  withSpec: number
+  withApp: number
+  withMultiXref: number
 }
 
 export interface OemNo3Item {
@@ -949,8 +961,12 @@ export const dictApi = {
     familySummary(): Promise<{ total: number; unclassified: number; items: FamilySummaryRow[] }> {
       return http.get('/admin/dict/types/family-summary').then((r) => r.data)
     },
-    unclassified(limit = 200): Promise<{ count: number; items: UnclassifiedProductRow[] }> {
+    unclassified(limit = 200): Promise<{ count: number; items: UnclassifiedProductRow[]; reasons: UnclassifiedSummaryRow[] }> {
       return http.get('/admin/dict/types/unclassified', { params: { limit } }).then((r) => r.data)
+    },
+    // 待裁决清单导出 (迁移 060): 交给数据方按「源表行号」补录品类, 补完重跑派生即自动归类
+    unclassifiedExport(): Promise<Blob> {
+      return http.get('/admin/dict/types/unclassified/export', { responseType: 'blob' }).then((r) => r.data)
     }
   },
   // ===== P2.2: OEM 3 =====
