@@ -1412,6 +1412,12 @@ onBeforeUnmount(() => {
                 class="text-sm text-gray-700 dark:text-[var(--color-text)]"
                 v-html="getHighlighted(hit, 'product_name_1')"
               ></span>
+              <!-- 12-07: _formatted 只在有关键词命中时才存在。纯筛选搜索 (如只点"液压滤")
+                   原先整行不渲染, 卡片上完全没有产品名 —— 补一条无高亮回退。 -->
+              <span
+                v-else-if="hit.productName1"
+                class="text-sm text-gray-700 dark:text-[var(--color-text)]"
+              >{{ stripSearchHighlight(hit.productName1) }}</span>
               <span v-if="hit.productName2" class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">{{ hit.productName2 }}</span>
               <el-tag size="small" type="info">{{ typeLabel(hit.type) }}</el-tag>
             </div>
