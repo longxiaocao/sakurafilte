@@ -100,6 +100,40 @@ public sealed class PublicOemCatalogEndpointsContractTests
         select.Should().Contain("COALESCE(o.override_values->>'productName1', p.product_name_candidates->>0, '')");
     }
 
+    /// <summary>
+    /// 全局关键词 q 的候选集合必须「一张源表一个 UNION 分支」。
+    ///
+    /// WHY 需要契约测试 (2026-12-07 走查「点开页面比较慢」):
+    ///   人工产品名覆盖 (oem_product_overrides) 的 EXISTS 曾被塞进 products 分支的 OR 里，
+    ///   OR 中混入相关子查询后整条条件无法走 trigram → PG 退化为 oem_products 全表顺序扫描
+    ///   (实测 48,733 行 × 4 次 regexp_replace = 214ms)。拆成独立 UNION 分支后同一查询 780ms → 325ms。
+    ///   这个退化没有任何报错，只有"搜索变慢"这一条线索，因此在此拦住「再塞回 OR」的改动。
+    /// </summary>
+    [Fact]
+    public void GlobalKeywordPredicate_KeepsOneUnionBranchPerSourceTable()
+    {
+        var source = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "PublicOemCatalogEndpoints.cs"));
+        var predicateStart = source.IndexOf("var queryPredicate", StringComparison.Ordinal);
+        var whereStart = source.IndexOf("var where", predicateStart, StringComparison.Ordinal);
+        var queryPredicate = source[predicateStart..whereStart];
+
+        // products 分支内不得出现 overrides 的 EXISTS (会拖垮 trigram)
+        queryPredicate.Should().NotContain("OR EXISTS (SELECT 1 FROM catalog.oem_product_overrides");
+        // 但覆盖名必须仍然参与匹配，只是作为独立分支
+        queryPredicate.Should().Contain("SELECT manual_name.oem_product_id FROM catalog.oem_product_overrides manual_name");
+        // 四张源表各一个分支
+        foreach (var marker in new[]
+                 {
+                     "SELECT product.id FROM catalog.oem_products product",
+                     "SELECT manual_name.oem_product_id FROM catalog.oem_product_overrides manual_name",
+                     "SELECT x.oem_product_id FROM catalog.oem_cross_references x",
+                     "SELECT a.oem_product_id FROM catalog.oem_machine_applications a"
+                 })
+        {
+            queryPredicate.Should().Contain(marker);
+        }
+    }
+
     private static string FindRepoFile(params string[] segments)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

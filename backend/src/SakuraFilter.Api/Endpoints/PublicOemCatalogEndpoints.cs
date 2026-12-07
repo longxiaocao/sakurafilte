@@ -121,6 +121,11 @@ public static class PublicOemCatalogEndpoints
 
             // WHY: 把不同关系表上的全文本 OR/EXISTS 都挂在 products 行过滤上时，PG 会误估行数
             //      并扫描整张产品表。先在每张源表分别用 trigram 索引找候选，再合并产品 ID。
+            // ⚠️ 每个分支内部只允许出现「同一张表、同一组列」的 OR：
+            //   人工产品名覆盖(oem_product_overrides) 曾经塞在 products 分支的 OR 里，
+            //   导致整条 OR 无法走 trigram → 退化为 oem_products 全表顺序扫描
+            //   (实测 48,733 行 × 4 次 regexp_replace = 214ms，占 q 搜索耗时的大头)。
+            //   拆成独立 UNION 分支后同一查询 780ms → 325ms (2026-12-07 EXPLAIN 实测)。
             var queryPredicate = string.IsNullOrEmpty(filters["q"])
                 ? "TRUE"
                 : """
@@ -129,9 +134,9 @@ public static class PublicOemCatalogEndpoints
                         WHERE regexp_replace(lower(product.oem_no_1_display), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%'
                            OR regexp_replace(lower(product.oem_no_1_normalized), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%'
                            OR regexp_replace(lower(product.product_name_candidates::text), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%'
-                           OR EXISTS (SELECT 1 FROM catalog.oem_product_overrides manual_name
-                                      WHERE manual_name.oem_product_id=product.id
-                                        AND regexp_replace(lower(manual_name.override_values->>'productName1'), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%')
+                        UNION
+                        SELECT manual_name.oem_product_id FROM catalog.oem_product_overrides manual_name
+                        WHERE regexp_replace(lower(manual_name.override_values->>'productName1'), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%'
                         UNION
                         SELECT x.oem_product_id FROM catalog.oem_cross_references x
                         WHERE NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b WHERE b.brand=x.oem_brand AND b.deleted_at IS NOT NULL)
