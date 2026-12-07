@@ -191,7 +191,9 @@ public static class PublicOemCatalogEndpoints
                   AND (CAST(@machine_name AS text) IS NULL OR p.id IN (
                     SELECT a.oem_product_id FROM catalog.oem_machine_dictionary d
                     JOIN catalog.oem_machine_applications a ON a.machine_brand=d.machine_brand AND a.machine_model=d.machine_model
-                    WHERE d.is_enabled AND d.machine_name=@machine_name))
+                    -- ⚠️ 必须 lower(): 参数经 NormalizeText 已小写化 ("Tractor" -> "tractor"),
+                    --   而字典里存的是首字母大写 ("Tractor")。直接等值比较会恒 0 条 (2026-12-07 实测)。
+                    WHERE d.is_enabled AND lower(d.machine_name) = @machine_name))
                   AND (CAST(@type AS text) IS NULL OR regexp_replace(lower(p.product_category), '[^[:alnum:]]', '', 'g')=@type)
                 """;
             var whereDim = $"""

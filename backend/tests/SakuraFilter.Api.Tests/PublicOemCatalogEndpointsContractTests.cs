@@ -197,6 +197,17 @@ public sealed class PublicOemCatalogEndpointsContractTests
         // oemNo2 在 SQL 里恒为 NULL (不参与过滤), 不做要求
     }
 
+    // 🔧 fix(2026-12-07 走查): 机型类型等值匹配必须大小写不敏感。
+    //   NormalizeText 会把参数小写化 ("Tractor" -> "tractor"), 而字典 machine_name 存首字母大写
+    //   → 大小写敏感等值比较恒 0 条 (生产实测: 点目录 Tractor 类型返回 0 条, SQL 直查 2,719 条)。
+    [Fact]
+    public void MachineNameFilter_ComparesLowercased_AgainstDictionaryColumn()
+    {
+        var source = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "PublicOemCatalogEndpoints.cs"));
+        source.Should().Contain("lower(d.machine_name) = @machine_name");
+        source.Should().NotContain("d.machine_name=@machine_name");
+    }
+
     private static string FindRepoFile(params string[] segments)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
