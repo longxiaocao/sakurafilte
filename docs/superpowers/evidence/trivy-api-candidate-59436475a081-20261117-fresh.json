@@ -1,0 +1,3330 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.76.2"
+  },
+  "ReportID": "01a1e89f-7ee7-780b-ae27-601594ccf471",
+  "CreatedAt": "2026-11-17T16:28:49.2555273+08:00",
+  "ArtifactID": "sha256:ae2420eb493d301d22dc99af9fc3b76ab82f8c7d73b2f2ac2739855b8efb914d",
+  "ArtifactName": "sakurafilter-api:candidate-59436475a081-oci-20261117-r2",
+  "ArtifactType": "container_image",
+  "Metadata": {
+    "Size": 182649344,
+    "OS": {
+      "Family": "alpine",
+      "Name": "3.24.4"
+    },
+    "ImageID": "sha256:51fa7174602d15ae1d1b347721580121789570bef07deb37b7700b81792e4eee",
+    "DiffIDs": [
+      "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064",
+      "sha256:71b715bbbe9a92e8016421bf445ee2e98233a9b29a1e301c9b8fc397f14bf7b7",
+      "sha256:c7f01fa4c445cd6ef785b32706a4b91a540d3c9a79bfc826aee5453bf440734e",
+      "sha256:b353e46b5711dfa9afe0d94e6252cc4922cc4c218389f47811299af6e827dfde",
+      "sha256:ee187818a17bd6b19509c293be7103aa000b1fc1681bca8fa44a09ea1821f3f2",
+      "sha256:be16240789bd53aeabff0af299f68234e3a4a3cea4542df263db44ecb347a561",
+      "sha256:e1b0222149618c6a874022da028a3c38898280404baa1527b978137706193efc",
+      "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37",
+      "sha256:1f3a039e9ee7605d48496098a212c7e46f663ef158703f237318b58024b0b84d",
+      "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+    ],
+    "RepoTags": [
+      "sakurafilter-api:candidate-59436475a081-oci-20261117-r2"
+    ],
+    "RepoDigests": [
+      "sakurafilter-api@sha256:51fa7174602d15ae1d1b347721580121789570bef07deb37b7700b81792e4eee"
+    ],
+    "Reference": "sakurafilter-api:candidate-59436475a081-oci-20261117-r2",
+    "ImageConfig": {
+      "architecture": "amd64",
+      "created": "2026-11-16T23:46:56.197712907Z",
+      "history": [
+        {
+          "created": "2026-11-05T18:00:28Z",
+          "created_by": "ADD alpine-minirootfs-3.24.4-x86_64.tar.gz / # buildkit",
+          "comment": "buildkit.dockerfile.v0"
+        },
+        {
+          "created": "2026-11-05T18:00:28Z",
+          "created_by": "CMD [\"/bin/sh\"]",
+          "comment": "buildkit.dockerfile.v0",
+          "empty_layer": true
+        },
+        {
+          "created": "2026-11-10T15:56:12Z",
+          "created_by": "ENV APP_UID=1654 ASPNETCORE_HTTP_PORTS=8080 DOTNET_RUNNING_IN_CONTAINER=true DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true",
+          "comment": "buildkit.dockerfile.v0",
+          "empty_layer": true
+        },
+        {
+          "created": "2026-11-10T15:56:12Z",
+          "created_by": "RUN /bin/sh -c apk add --upgrade --no-cache         ca-certificates-bundle                 libgcc         libssl3         libstdc++         zlib # buildkit",
+          "comment": "buildkit.dockerfile.v0"
+        },
+        {
+          "created": "2026-11-10T15:56:13Z",
+          "created_by": "RUN /bin/sh -c addgroup         --gid=$APP_UID         app     \u0026\u0026 adduser         --uid=$APP_UID         --ingroup=app         --disabled-password         app # buildkit",
+          "comment": "buildkit.dockerfile.v0"
+        },
+        {
+          "created": "2026-11-10T15:56:23Z",
+          "created_by": "ENV DOTNET_VERSION=8.0.34",
+          "comment": "buildkit.dockerfile.v0",
+          "empty_layer": true
+        },
+        {
+          "created": "2026-11-10T15:56:23Z",
+          "created_by": "COPY /dotnet /usr/share/dotnet # buildkit",
+          "comment": "buildkit.dockerfile.v0"
+        },
+        {
+          "created": "2026-11-10T15:56:23Z",
+          "created_by": "RUN /bin/sh -c ln -s /usr/share/dotnet/dotnet /usr/bin/dotnet # buildkit",
+          "comment": "buildkit.dockerfile.v0"
+        },
+        {
+          "created": "2026-11-10T15:56:36Z",
+          "created_by": "ENV ASPNET_VERSION=8.0.34",
+          "comment": "buildkit.dockerfile.v0",
+          "empty_layer": true
+        },
+        {
+          "created": "2026-11-10T15:56:36Z",
+          "created_by": "COPY /dotnet /usr/share/dotnet # buildkit",
+          "comment": "buildkit.dockerfile.v0"
+        },
+        {
+          "created": "2026-11-13T07:52:59Z",
+          "created_by": "WORKDIR /app",
+          "comment": "buildkit.dockerfile.v0"
+        },
+        {
+          "created": "2026-11-16T20:20:04Z",
+          "created_by": "RUN /bin/sh -c sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories     \u0026\u0026 apk add --no-cache tzdata icu-libs icu-data-full     \u0026\u0026 apk add --no-cache curl # buildkit",
+          "comment": "buildkit.dockerfile.v0"
+        },
+        {
+          "created": "2026-11-16T20:20:10Z",
+          "created_by": "RUN /bin/sh -c adduser -D -u 1000 sakura \u0026\u0026     chown -R sakura:sakura /app # buildkit",
+          "comment": "buildkit.dockerfile.v0"
+        },
+        {
+          "created": "2026-11-16T23:46:56Z",
+          "created_by": "COPY --chown=sakura:sakura /app/publish . # buildkit",
+          "comment": "buildkit.dockerfile.v0"
+        },
+        {
+          "created": "2026-11-16T23:46:56Z",
+          "created_by": "USER sakura",
+          "comment": "buildkit.dockerfile.v0",
+          "empty_layer": true
+        },
+        {
+          "created": "2026-11-16T23:46:56Z",
+          "created_by": "ENV ASPNETCORE_URLS=http://+:8080 ASPNETCORE_ENVIRONMENT=Production DOTNET_RUNNING_IN_CONTAINER=true DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false",
+          "comment": "buildkit.dockerfile.v0",
+          "empty_layer": true
+        },
+        {
+          "created": "2026-11-16T23:46:56Z",
+          "created_by": "EXPOSE [8080/tcp]",
+          "comment": "buildkit.dockerfile.v0",
+          "empty_layer": true
+        },
+        {
+          "created": "2026-11-16T23:46:56Z",
+          "created_by": "HEALTHCHECK {Test:[CMD-SHELL wget --quiet --tries=1 --spider http://localhost:8080/health/live || exit 1] Interval:30s Timeout:5s StartPeriod:20s StartInterval:0s Retries:3}",
+          "comment": "buildkit.dockerfile.v0",
+          "empty_layer": true
+        },
+        {
+          "created": "2026-11-16T23:46:56Z",
+          "created_by": "ENTRYPOINT [\"dotnet\" \"SakuraFilter.Api.dll\"]",
+          "comment": "buildkit.dockerfile.v0",
+          "empty_layer": true
+        }
+      ],
+      "os": "linux",
+      "rootfs": {
+        "type": "layers",
+        "diff_ids": [
+          "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064",
+          "sha256:71b715bbbe9a92e8016421bf445ee2e98233a9b29a1e301c9b8fc397f14bf7b7",
+          "sha256:c7f01fa4c445cd6ef785b32706a4b91a540d3c9a79bfc826aee5453bf440734e",
+          "sha256:b353e46b5711dfa9afe0d94e6252cc4922cc4c218389f47811299af6e827dfde",
+          "sha256:ee187818a17bd6b19509c293be7103aa000b1fc1681bca8fa44a09ea1821f3f2",
+          "sha256:be16240789bd53aeabff0af299f68234e3a4a3cea4542df263db44ecb347a561",
+          "sha256:e1b0222149618c6a874022da028a3c38898280404baa1527b978137706193efc",
+          "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37",
+          "sha256:1f3a039e9ee7605d48496098a212c7e46f663ef158703f237318b58024b0b84d",
+          "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+        ]
+      },
+      "config": {
+        "Healthcheck": {
+          "Test": [
+            "CMD-SHELL",
+            "wget --quiet --tries=1 --spider http://localhost:8080/health/live || exit 1"
+          ],
+          "Interval": 30000000000,
+          "Timeout": 5000000000,
+          "StartPeriod": 20000000000,
+          "Retries": 3
+        },
+        "Entrypoint": [
+          "dotnet",
+          "SakuraFilter.Api.dll"
+        ],
+        "Env": [
+          "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          "APP_UID=1654",
+          "ASPNETCORE_HTTP_PORTS=8080",
+          "DOTNET_RUNNING_IN_CONTAINER=true",
+          "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false",
+          "DOTNET_VERSION=8.0.34",
+          "ASPNET_VERSION=8.0.34",
+          "ASPNETCORE_URLS=http://+:8080",
+          "ASPNETCORE_ENVIRONMENT=Production"
+        ],
+        "Labels": {
+          "org.opencontainers.image.revision": "59436475a081636b8fb58b9a4bc3853547526f9d"
+        },
+        "User": "sakura",
+        "WorkingDir": "/app",
+        "ExposedPorts": {
+          "8080/tcp": {}
+        }
+      }
+    },
+    "Layers": [
+      {
+        "Size": 8713728,
+        "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+        "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+      },
+      {
+        "Size": 3118592,
+        "Digest": "sha256:1ef2245ced40ce83a739fff4cff6e22a46890f091ab10f70544ff9c9411b3d13",
+        "DiffID": "sha256:71b715bbbe9a92e8016421bf445ee2e98233a9b29a1e301c9b8fc397f14bf7b7"
+      },
+      {
+        "Size": 10752,
+        "Digest": "sha256:1a3eb3bf1eaba98b6d39b7e3adabe5b0fcf67b14eb65639238b7b4db005c473b",
+        "DiffID": "sha256:c7f01fa4c445cd6ef785b32706a4b91a540d3c9a79bfc826aee5453bf440734e"
+      },
+      {
+        "Size": 72632320,
+        "Digest": "sha256:9047d0629b30b470b198a20a4af30867b10359f8203342fcd3521ae552090897",
+        "DiffID": "sha256:b353e46b5711dfa9afe0d94e6252cc4922cc4c218389f47811299af6e827dfde"
+      },
+      {
+        "Size": 3072,
+        "Digest": "sha256:88f40060b8ceff7685875ee61496cd13ac0e48a49fde716d757fe9a74dc6d00e",
+        "DiffID": "sha256:ee187818a17bd6b19509c293be7103aa000b1fc1681bca8fa44a09ea1821f3f2"
+      },
+      {
+        "Size": 24334848,
+        "Digest": "sha256:e5a08089e2d861afbf3cff8f1a07bdf2736edb2b4604ddcc469b88d30c16c7c2",
+        "DiffID": "sha256:be16240789bd53aeabff0af299f68234e3a4a3cea4542df263db44ecb347a561"
+      },
+      {
+        "Size": 1536,
+        "Digest": "sha256:9711f0ef50a218368d5d617fa4d7c189bb86f231417ae20a8e549b9df59b75eb",
+        "DiffID": "sha256:e1b0222149618c6a874022da028a3c38898280404baa1527b978137706193efc"
+      },
+      {
+        "Size": 44224000,
+        "Digest": "sha256:34e70bed21c177c012709ff488198fc5530db8f786d96a0c6fb60e13642f8cd0",
+        "DiffID": "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37"
+      },
+      {
+        "Size": 11264,
+        "Digest": "sha256:37fffb0a30601ce5465dc20d7720655c2b637b649857dce81353697f67ca88f6",
+        "DiffID": "sha256:1f3a039e9ee7605d48496098a212c7e46f663ef158703f237318b58024b0b84d"
+      },
+      {
+        "Size": 29599232,
+        "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+        "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+      }
+    ]
+  },
+  "Results": [
+    {
+      "Target": "sakurafilter-api:candidate-59436475a081-oci-20261117-r2 (alpine 3.24.4)",
+      "Class": "os-pkgs",
+      "Type": "alpine",
+      "Packages": [
+        {
+          "ID": "alpine-baselayout@3.7.2-r1",
+          "Name": "alpine-baselayout",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/alpine-baselayout@3.7.2-r1?arch=x86_64\u0026distro=3.24.4",
+            "UID": "1b9c543300f8073e"
+          },
+          "Version": "3.7.2-r1",
+          "Arch": "x86_64",
+          "SrcName": "alpine-baselayout",
+          "SrcVersion": "3.7.2-r1",
+          "Licenses": [
+            "GPL-2.0-only"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "alpine-baselayout-data@3.7.2-r1",
+            "busybox-binsh@1.37.0-r31"
+          ],
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:f0fcfdc2f4da058af6473bc45c4eab62916225b2",
+          "InstalledFiles": [
+            "etc/motd",
+            "etc/crontabs/root",
+            "etc/modprobe.d/aliases.conf",
+            "etc/modprobe.d/blacklist.conf",
+            "etc/modprobe.d/i386.conf",
+            "etc/profile.d/20locale.sh",
+            "etc/profile.d/README",
+            "etc/profile.d/color_prompt.sh.disabled",
+            "usr/lib/sysctl.d/00-alpine.conf",
+            "var/lock",
+            "var/run",
+            "var/spool/mail",
+            "var/spool/cron/crontabs"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "alpine-baselayout-data@3.7.2-r1",
+          "Name": "alpine-baselayout-data",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/alpine-baselayout-data@3.7.2-r1?arch=x86_64\u0026distro=3.24.4",
+            "UID": "fcc3cd90122d8aa7"
+          },
+          "Version": "3.7.2-r1",
+          "Arch": "x86_64",
+          "SrcName": "alpine-baselayout",
+          "SrcVersion": "3.7.2-r1",
+          "Licenses": [
+            "GPL-2.0-only"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:c6f9bded17d844b6f1b0bb5766d2c35c0d5c8508",
+          "InstalledFiles": [
+            "etc/fstab",
+            "etc/group",
+            "etc/hostname",
+            "etc/hosts",
+            "etc/inittab",
+            "etc/modules",
+            "etc/mtab",
+            "etc/nsswitch.conf",
+            "etc/passwd",
+            "etc/profile",
+            "etc/protocols",
+            "etc/services",
+            "etc/shadow",
+            "etc/shells",
+            "etc/sysctl.conf"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "alpine-keys@2.6-r0",
+          "Name": "alpine-keys",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/alpine-keys@2.6-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "cb1f6c8fa74713e0"
+          },
+          "Version": "2.6-r0",
+          "Arch": "x86_64",
+          "SrcName": "alpine-keys",
+          "SrcVersion": "2.6-r0",
+          "Licenses": [
+            "MIT"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:d8d6b80e53c059a77e4915da78ba964f3ffea240",
+          "InstalledFiles": [
+            "etc/apk/keys/alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
+            "etc/apk/keys/alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub",
+            "etc/apk/keys/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-5243ef4b.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-524d27bb.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-58199dcc.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-58cbb476.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-58e4f17d.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-5e69ca50.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-60ac2099.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-61666e3f.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-616a9724.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-616abc23.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-616ac3bc.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-616adfeb.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-616ae350.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-616db30d.rsa.pub",
+            "usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-66ba20fe.rsa.pub",
+            "usr/share/apk/keys/aarch64/alpine-devel@lists.alpinelinux.org-58199dcc.rsa.pub",
+            "usr/share/apk/keys/aarch64/alpine-devel@lists.alpinelinux.org-616ae350.rsa.pub",
+            "usr/share/apk/keys/armhf/alpine-devel@lists.alpinelinux.org-524d27bb.rsa.pub",
+            "usr/share/apk/keys/armhf/alpine-devel@lists.alpinelinux.org-616a9724.rsa.pub",
+            "usr/share/apk/keys/armv7/alpine-devel@lists.alpinelinux.org-524d27bb.rsa.pub",
+            "usr/share/apk/keys/armv7/alpine-devel@lists.alpinelinux.org-616adfeb.rsa.pub",
+            "usr/share/apk/keys/loongarch64/alpine-devel@lists.alpinelinux.org-66ba20fe.rsa.pub",
+            "usr/share/apk/keys/mips64/alpine-devel@lists.alpinelinux.org-5e69ca50.rsa.pub",
+            "usr/share/apk/keys/ppc64le/alpine-devel@lists.alpinelinux.org-58cbb476.rsa.pub",
+            "usr/share/apk/keys/ppc64le/alpine-devel@lists.alpinelinux.org-616abc23.rsa.pub",
+            "usr/share/apk/keys/riscv64/alpine-devel@lists.alpinelinux.org-60ac2099.rsa.pub",
+            "usr/share/apk/keys/riscv64/alpine-devel@lists.alpinelinux.org-616db30d.rsa.pub",
+            "usr/share/apk/keys/s390x/alpine-devel@lists.alpinelinux.org-58e4f17d.rsa.pub",
+            "usr/share/apk/keys/s390x/alpine-devel@lists.alpinelinux.org-616ac3bc.rsa.pub",
+            "usr/share/apk/keys/x86/alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
+            "usr/share/apk/keys/x86/alpine-devel@lists.alpinelinux.org-5243ef4b.rsa.pub",
+            "usr/share/apk/keys/x86/alpine-devel@lists.alpinelinux.org-61666e3f.rsa.pub",
+            "usr/share/apk/keys/x86_64/alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
+            "usr/share/apk/keys/x86_64/alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub",
+            "usr/share/apk/keys/x86_64/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "alpine-release@3.24.4-r0",
+          "Name": "alpine-release",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/alpine-release@3.24.4-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "15b8e9817f0698d8"
+          },
+          "Version": "3.24.4-r0",
+          "Arch": "x86_64",
+          "SrcName": "alpine-base",
+          "SrcVersion": "3.24.4-r0",
+          "Licenses": [
+            "MIT"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "alpine-keys@2.6-r0"
+          ],
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:87bf87b1072870b784437d26bbbb7ab4df851590",
+          "InstalledFiles": [
+            "etc/alpine-release",
+            "etc/issue",
+            "etc/os-release",
+            "etc/secfixes.d/alpine",
+            "usr/lib/os-release"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "apk-tools@3.0.9-r0",
+          "Name": "apk-tools",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/apk-tools@3.0.9-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "e1d7f3bb96b96be"
+          },
+          "Version": "3.0.9-r0",
+          "Arch": "x86_64",
+          "SrcName": "apk-tools",
+          "SrcVersion": "3.0.9-r0",
+          "Licenses": [
+            "GPL-2.0-only"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "ca-certificates-bundle@20261020-r0",
+            "libapk@3.0.9-r0",
+            "libcrypto3@3.5.9-r0",
+            "musl@1.2.6-r3",
+            "zlib@1.4-r0"
+          ],
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:27bc7866754fcf6b1eb12774b5c8e6c0842390d6",
+          "InstalledFiles": [
+            "sbin/apk"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "brotli-libs@1.2.1-r0",
+          "Name": "brotli-libs",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/brotli-libs@1.2.1-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "ea7f1b0dd8326b2a"
+          },
+          "Version": "1.2.1-r0",
+          "Arch": "x86_64",
+          "SrcName": "brotli",
+          "SrcVersion": "1.2.1-r0",
+          "Licenses": [
+            "MIT"
+          ],
+          "Maintainer": "prspkt \u003cprspkt@protonmail.com\u003e",
+          "DependsOn": [
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:34e70bed21c177c012709ff488198fc5530db8f786d96a0c6fb60e13642f8cd0",
+            "DiffID": "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37"
+          },
+          "Digest": "sha1:f482d0e3f6ec36fd4910358472c6b48be6388584",
+          "InstalledFiles": [
+            "usr/lib/libbrotlicommon.so.1",
+            "usr/lib/libbrotlicommon.so.1.2.1",
+            "usr/lib/libbrotlidec.so.1",
+            "usr/lib/libbrotlidec.so.1.2.1",
+            "usr/lib/libbrotlienc.so.1",
+            "usr/lib/libbrotlienc.so.1.2.1"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "busybox@1.37.0-r31",
+          "Name": "busybox",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/busybox@1.37.0-r31?arch=x86_64\u0026distro=3.24.4",
+            "UID": "fc424f8052296b79"
+          },
+          "Version": "1.37.0-r31",
+          "Arch": "x86_64",
+          "SrcName": "busybox",
+          "SrcVersion": "1.37.0-r31",
+          "Licenses": [
+            "GPL-2.0-only"
+          ],
+          "Maintainer": "Sören Tempel \u003csoeren+alpine@soeren-tempel.net\u003e",
+          "DependsOn": [
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:b5405ebc02f7dd8be95b6265c54b243d5456ab8f",
+          "InstalledFiles": [
+            "bin/busybox",
+            "etc/securetty",
+            "etc/busybox-paths.d/busybox",
+            "etc/logrotate.d/acpid",
+            "etc/network/if-up.d/dad",
+            "etc/udhcpc/udhcpc.conf",
+            "usr/share/udhcpc/default.script"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "busybox-binsh@1.37.0-r31",
+          "Name": "busybox-binsh",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/busybox-binsh@1.37.0-r31?arch=x86_64\u0026distro=3.24.4",
+            "UID": "1ec8a3d5d2b63297"
+          },
+          "Version": "1.37.0-r31",
+          "Arch": "x86_64",
+          "SrcName": "busybox",
+          "SrcVersion": "1.37.0-r31",
+          "Licenses": [
+            "GPL-2.0-only"
+          ],
+          "Maintainer": "Sören Tempel \u003csoeren+alpine@soeren-tempel.net\u003e",
+          "DependsOn": [
+            "busybox@1.37.0-r31"
+          ],
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:5cbd14acc6f1804c5bac6c77dc2c492f010b0fc7",
+          "InstalledFiles": [
+            "bin/sh"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "c-ares@1.34.9-r0",
+          "Name": "c-ares",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/c-ares@1.34.9-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "5b0d161f56be5c20"
+          },
+          "Version": "1.34.9-r0",
+          "Arch": "x86_64",
+          "SrcName": "c-ares",
+          "SrcVersion": "1.34.9-r0",
+          "Licenses": [
+            "MIT"
+          ],
+          "Maintainer": "Carlo Landmeter \u003cclandmeter@alpinelinux.org\u003e",
+          "DependsOn": [
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:34e70bed21c177c012709ff488198fc5530db8f786d96a0c6fb60e13642f8cd0",
+            "DiffID": "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37"
+          },
+          "Digest": "sha1:ed15eba84c2a3b24f9efe1941a1dd70c8b5825d2",
+          "InstalledFiles": [
+            "usr/lib/libcares.so.2",
+            "usr/lib/libcares.so.2.19.8"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "ca-certificates-bundle@20261020-r0",
+          "Name": "ca-certificates-bundle",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/ca-certificates-bundle@20261020-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "a70608abcaf07d7a"
+          },
+          "Version": "20261020-r0",
+          "Arch": "x86_64",
+          "SrcName": "ca-certificates",
+          "SrcVersion": "20261020-r0",
+          "Licenses": [
+            "MPL-2.0",
+            "MIT"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:7c6e635f86aafb46cb3b015d8505b3a5f61156bd",
+          "InstalledFiles": [
+            "etc/ssl/cert.pem",
+            "etc/ssl/certs/ca-certificates.crt",
+            "etc/ssl1.1/cert.pem",
+            "etc/ssl1.1/certs"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "curl@8.23.0-r0",
+          "Name": "curl",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/curl@8.23.0-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "4ea6a9f3b019b5dc"
+          },
+          "Version": "8.23.0-r0",
+          "Arch": "x86_64",
+          "SrcName": "curl",
+          "SrcVersion": "8.23.0-r0",
+          "Licenses": [
+            "curl"
+          ],
+          "Maintainer": "Achill Gilgenast \u003cachill@achill.org\u003e",
+          "DependsOn": [
+            "libcurl@8.23.0-r0",
+            "musl@1.2.6-r3",
+            "zlib@1.4-r0"
+          ],
+          "Layer": {
+            "Digest": "sha256:34e70bed21c177c012709ff488198fc5530db8f786d96a0c6fb60e13642f8cd0",
+            "DiffID": "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37"
+          },
+          "Digest": "sha1:9379b89d9475ec26adbf463deff410d01a5a7d80",
+          "InstalledFiles": [
+            "usr/bin/curl",
+            "usr/bin/wcurl"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "icu-data-full@78.1-r0",
+          "Name": "icu-data-full",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/icu-data-full@78.1-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "4fa30f43b2e5f036"
+          },
+          "Version": "78.1-r0",
+          "Arch": "x86_64",
+          "SrcName": "icu",
+          "SrcVersion": "78.1-r0",
+          "Licenses": [
+            "ICU"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "Layer": {
+            "Digest": "sha256:34e70bed21c177c012709ff488198fc5530db8f786d96a0c6fb60e13642f8cd0",
+            "DiffID": "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37"
+          },
+          "Digest": "sha1:1a2db5e6bc16c62c85c29cfc8897570f9051cf14",
+          "InstalledFiles": [
+            "usr/share/icu/78.1/icudt78l.dat"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "icu-libs@78.1-r0",
+          "Name": "icu-libs",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/icu-libs@78.1-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "e8ef093a5323d047"
+          },
+          "Version": "78.1-r0",
+          "Arch": "x86_64",
+          "SrcName": "icu",
+          "SrcVersion": "78.1-r0",
+          "Licenses": [
+            "ICU"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "icu-data-full@78.1-r0",
+            "libgcc@15.2.0-r5",
+            "libstdc++@15.2.0-r5",
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:34e70bed21c177c012709ff488198fc5530db8f786d96a0c6fb60e13642f8cd0",
+            "DiffID": "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37"
+          },
+          "Digest": "sha1:46bd3617f6d112f035d806d24c5cf8ea6e597f50",
+          "InstalledFiles": [
+            "usr/lib/libicudata.so.78",
+            "usr/lib/libicudata.so.78.1",
+            "usr/lib/libicui18n.so.78",
+            "usr/lib/libicui18n.so.78.1",
+            "usr/lib/libicuio.so.78",
+            "usr/lib/libicuio.so.78.1",
+            "usr/lib/libicuuc.so.78",
+            "usr/lib/libicuuc.so.78.1"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "libapk@3.0.9-r0",
+          "Name": "libapk",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/libapk@3.0.9-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "6727e178f0fab83a"
+          },
+          "Version": "3.0.9-r0",
+          "Arch": "x86_64",
+          "SrcName": "apk-tools",
+          "SrcVersion": "3.0.9-r0",
+          "Licenses": [
+            "GPL-2.0-only"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "libcrypto3@3.5.9-r0",
+            "libssl3@3.5.9-r0",
+            "musl@1.2.6-r3",
+            "zlib@1.4-r0"
+          ],
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:a94f4d7f67ee47ba5c5185864af1d4b16113c598",
+          "InstalledFiles": [
+            "usr/lib/libapk.so.3.0.0"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "libcrypto3@3.5.9-r0",
+          "Name": "libcrypto3",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/libcrypto3@3.5.9-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "3de134b31d66634f"
+          },
+          "Version": "3.5.9-r0",
+          "Arch": "x86_64",
+          "SrcName": "openssl",
+          "SrcVersion": "3.5.9-r0",
+          "Licenses": [
+            "Apache-2.0"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:1c0dee9734cf22fc97cdd181913bbd710e6dfb08",
+          "InstalledFiles": [
+            "etc/ssl/ct_log_list.cnf",
+            "etc/ssl/ct_log_list.cnf.dist",
+            "etc/ssl/openssl.cnf",
+            "etc/ssl/openssl.cnf.dist",
+            "usr/lib/libcrypto.so.3",
+            "usr/lib/engines-3/afalg.so",
+            "usr/lib/engines-3/capi.so",
+            "usr/lib/engines-3/loader_attic.so",
+            "usr/lib/engines-3/padlock.so",
+            "usr/lib/ossl-modules/legacy.so"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "libcurl@8.23.0-r0",
+          "Name": "libcurl",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/libcurl@8.23.0-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "3c28971d67272c23"
+          },
+          "Version": "8.23.0-r0",
+          "Arch": "x86_64",
+          "SrcName": "curl",
+          "SrcVersion": "8.23.0-r0",
+          "Licenses": [
+            "curl"
+          ],
+          "Maintainer": "Achill Gilgenast \u003cachill@achill.org\u003e",
+          "DependsOn": [
+            "brotli-libs@1.2.1-r0",
+            "c-ares@1.34.9-r0",
+            "ca-certificates-bundle@20261020-r0",
+            "libcrypto3@3.5.9-r0",
+            "libidn2@2.3.8-r0",
+            "libpsl@0.21.5-r3",
+            "libssl3@3.5.9-r0",
+            "musl@1.2.6-r3",
+            "nghttp2-libs@1.70.0-r0",
+            "zlib@1.4-r0",
+            "zstd-libs@1.5.7-r2"
+          ],
+          "Layer": {
+            "Digest": "sha256:34e70bed21c177c012709ff488198fc5530db8f786d96a0c6fb60e13642f8cd0",
+            "DiffID": "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37"
+          },
+          "Digest": "sha1:7adaabffb7d1facb5cd3de9a522b43bc63373bd4",
+          "InstalledFiles": [
+            "usr/lib/libcurl.so.4",
+            "usr/lib/libcurl.so.4.8.0"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "libgcc@15.2.0-r5",
+          "Name": "libgcc",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/libgcc@15.2.0-r5?arch=x86_64\u0026distro=3.24.4",
+            "UID": "a092110f00cd5329"
+          },
+          "Version": "15.2.0-r5",
+          "Arch": "x86_64",
+          "SrcName": "gcc",
+          "SrcVersion": "15.2.0-r5",
+          "Licenses": [
+            "GPL-2.0-or-later",
+            "LGPL-2.1-or-later"
+          ],
+          "Maintainer": "Ariadne Conill \u003cariadne@dereferenced.org\u003e",
+          "DependsOn": [
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:1ef2245ced40ce83a739fff4cff6e22a46890f091ab10f70544ff9c9411b3d13",
+            "DiffID": "sha256:71b715bbbe9a92e8016421bf445ee2e98233a9b29a1e301c9b8fc397f14bf7b7"
+          },
+          "Digest": "sha1:379c156c53e0cc140e87c79c0a3dd22b6ee51552",
+          "InstalledFiles": [
+            "usr/lib/libgcc_s.so.1"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "libidn2@2.3.8-r0",
+          "Name": "libidn2",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/libidn2@2.3.8-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "28f3e7d363a8e783"
+          },
+          "Version": "2.3.8-r0",
+          "Arch": "x86_64",
+          "SrcName": "libidn2",
+          "SrcVersion": "2.3.8-r0",
+          "Licenses": [
+            "GPL-2.0-or-later",
+            "LGPL-3.0-or-later"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "libunistring@1.4.2-r0",
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:34e70bed21c177c012709ff488198fc5530db8f786d96a0c6fb60e13642f8cd0",
+            "DiffID": "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37"
+          },
+          "Digest": "sha1:5800d14ce89e16148f4ccc2df74235ce7aedf800",
+          "InstalledFiles": [
+            "usr/lib/libidn2.so.0",
+            "usr/lib/libidn2.so.0.4.0"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "libpsl@0.21.5-r3",
+          "Name": "libpsl",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/libpsl@0.21.5-r3?arch=x86_64\u0026distro=3.24.4",
+            "UID": "ff1afc6d2a10263e"
+          },
+          "Version": "0.21.5-r3",
+          "Arch": "x86_64",
+          "SrcName": "libpsl",
+          "SrcVersion": "0.21.5-r3",
+          "Licenses": [
+            "MIT"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "libidn2@2.3.8-r0",
+            "libunistring@1.4.2-r0",
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:34e70bed21c177c012709ff488198fc5530db8f786d96a0c6fb60e13642f8cd0",
+            "DiffID": "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37"
+          },
+          "Digest": "sha1:a551ddd5d6cb3913e1a1f47b02f21ae068b5e90a",
+          "InstalledFiles": [
+            "usr/lib/libpsl.so.5",
+            "usr/lib/libpsl.so.5.3.5"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "libssl3@3.5.9-r0",
+          "Name": "libssl3",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/libssl3@3.5.9-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "c5a60e84169f3215"
+          },
+          "Version": "3.5.9-r0",
+          "Arch": "x86_64",
+          "SrcName": "openssl",
+          "SrcVersion": "3.5.9-r0",
+          "Licenses": [
+            "Apache-2.0"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "libcrypto3@3.5.9-r0",
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:20c4c90ea9d20a9dd3a04deadf2c6c4f64233643",
+          "InstalledFiles": [
+            "usr/lib/libssl.so.3"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "libstdc++@15.2.0-r5",
+          "Name": "libstdc++",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/libstdc%2B%2B@15.2.0-r5?arch=x86_64\u0026distro=3.24.4",
+            "UID": "81829e8deb73ca15"
+          },
+          "Version": "15.2.0-r5",
+          "Arch": "x86_64",
+          "SrcName": "gcc",
+          "SrcVersion": "15.2.0-r5",
+          "Licenses": [
+            "GPL-2.0-or-later",
+            "LGPL-2.1-or-later"
+          ],
+          "Maintainer": "Ariadne Conill \u003cariadne@dereferenced.org\u003e",
+          "DependsOn": [
+            "libgcc@15.2.0-r5",
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:1ef2245ced40ce83a739fff4cff6e22a46890f091ab10f70544ff9c9411b3d13",
+            "DiffID": "sha256:71b715bbbe9a92e8016421bf445ee2e98233a9b29a1e301c9b8fc397f14bf7b7"
+          },
+          "Digest": "sha1:5f7a2ad7646128ba02cc0d6fb94672b6845648d5",
+          "InstalledFiles": [
+            "usr/lib/libstdc++.so.6",
+            "usr/lib/libstdc++.so.6.0.34"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "libunistring@1.4.2-r0",
+          "Name": "libunistring",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/libunistring@1.4.2-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "a7b1d02facc0ee52"
+          },
+          "Version": "1.4.2-r0",
+          "Arch": "x86_64",
+          "SrcName": "libunistring",
+          "SrcVersion": "1.4.2-r0",
+          "Licenses": [
+            "GPL-2.0-or-later",
+            "LGPL-3.0-or-later"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:34e70bed21c177c012709ff488198fc5530db8f786d96a0c6fb60e13642f8cd0",
+            "DiffID": "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37"
+          },
+          "Digest": "sha1:f509c801d070f8ea9f7400d5093c888ff1fee02e",
+          "InstalledFiles": [
+            "usr/lib/libunistring.so.5",
+            "usr/lib/libunistring.so.5.2.1"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "musl@1.2.6-r3",
+          "Name": "musl",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/musl@1.2.6-r3?arch=x86_64\u0026distro=3.24.4",
+            "UID": "43d4b05c5472a58c"
+          },
+          "Version": "1.2.6-r3",
+          "Arch": "x86_64",
+          "SrcName": "musl",
+          "SrcVersion": "1.2.6-r3",
+          "Licenses": [
+            "MIT"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:770e8304d958dced98d76997df9e8fa1db5ca32f",
+          "InstalledFiles": [
+            "lib/ld-musl-x86_64.so.1",
+            "lib/libc.musl-x86_64.so.1"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "musl-utils@1.2.6-r3",
+          "Name": "musl-utils",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/musl-utils@1.2.6-r3?arch=x86_64\u0026distro=3.24.4",
+            "UID": "1bd73db44d355699"
+          },
+          "Version": "1.2.6-r3",
+          "Arch": "x86_64",
+          "SrcName": "musl",
+          "SrcVersion": "1.2.6-r3",
+          "Licenses": [
+            "MIT",
+            "BSD-2-Clause",
+            "GPL-2.0-or-later"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "musl@1.2.6-r3",
+            "scanelf@1.3.9-r1"
+          ],
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:51372daafb234646960eca4d7a13f706324f24d6",
+          "InstalledFiles": [
+            "sbin/ldconfig",
+            "usr/bin/getconf",
+            "usr/bin/getent",
+            "usr/bin/iconv",
+            "usr/bin/ldd"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "nghttp2-libs@1.70.0-r0",
+          "Name": "nghttp2-libs",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/nghttp2-libs@1.70.0-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "6de0498001f1f3ed"
+          },
+          "Version": "1.70.0-r0",
+          "Arch": "x86_64",
+          "SrcName": "nghttp2",
+          "SrcVersion": "1.70.0-r0",
+          "Licenses": [
+            "MIT"
+          ],
+          "Maintainer": "Francesco Colista \u003cfcolista@alpinelinux.org\u003e",
+          "DependsOn": [
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:34e70bed21c177c012709ff488198fc5530db8f786d96a0c6fb60e13642f8cd0",
+            "DiffID": "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37"
+          },
+          "Digest": "sha1:63bd319b9af1c3d3c730c96b04a889964696f367",
+          "InstalledFiles": [
+            "usr/lib/libnghttp2.so.14",
+            "usr/lib/libnghttp2.so.14.29.5"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "scanelf@1.3.9-r1",
+          "Name": "scanelf",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/scanelf@1.3.9-r1?arch=x86_64\u0026distro=3.24.4",
+            "UID": "f832b0b0d6c76e18"
+          },
+          "Version": "1.3.9-r1",
+          "Arch": "x86_64",
+          "SrcName": "pax-utils",
+          "SrcVersion": "1.3.9-r1",
+          "Licenses": [
+            "GPL-2.0-only"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:013f903d0ba219673aebbdd04f74bb5ed82b01f0",
+          "InstalledFiles": [
+            "usr/bin/scanelf"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "ssl_client@1.37.0-r31",
+          "Name": "ssl_client",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/ssl_client@1.37.0-r31?arch=x86_64\u0026distro=3.24.4",
+            "UID": "3e7a1baa8bc3bfe0"
+          },
+          "Version": "1.37.0-r31",
+          "Arch": "x86_64",
+          "SrcName": "busybox",
+          "SrcVersion": "1.37.0-r31",
+          "Licenses": [
+            "GPL-2.0-only"
+          ],
+          "Maintainer": "Sören Tempel \u003csoeren+alpine@soeren-tempel.net\u003e",
+          "DependsOn": [
+            "libcrypto3@3.5.9-r0",
+            "libssl3@3.5.9-r0",
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+            "DiffID": "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+          },
+          "Digest": "sha1:c220f4a5125a313af733e98def94132bb1e9d40d",
+          "InstalledFiles": [
+            "usr/bin/ssl_client"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "tzdata@2026f-r0",
+          "Name": "tzdata",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/tzdata@2026f-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "dfeab54a942e8811"
+          },
+          "Version": "2026f-r0",
+          "Arch": "x86_64",
+          "SrcName": "tzdata",
+          "SrcVersion": "2026f-r0",
+          "Licenses": [
+            "Public-Domain"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "Layer": {
+            "Digest": "sha256:34e70bed21c177c012709ff488198fc5530db8f786d96a0c6fb60e13642f8cd0",
+            "DiffID": "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37"
+          },
+          "Digest": "sha1:08b3827f55f9cc5691e27f68d03d741bf9422a0b",
+          "InstalledFiles": [
+            "usr/share/zoneinfo/CET",
+            "usr/share/zoneinfo/CST6CDT",
+            "usr/share/zoneinfo/Cuba",
+            "usr/share/zoneinfo/EET",
+            "usr/share/zoneinfo/EST",
+            "usr/share/zoneinfo/EST5EDT",
+            "usr/share/zoneinfo/Egypt",
+            "usr/share/zoneinfo/Eire",
+            "usr/share/zoneinfo/Factory",
+            "usr/share/zoneinfo/GB",
+            "usr/share/zoneinfo/GB-Eire",
+            "usr/share/zoneinfo/GMT",
+            "usr/share/zoneinfo/GMT+0",
+            "usr/share/zoneinfo/GMT-0",
+            "usr/share/zoneinfo/GMT0",
+            "usr/share/zoneinfo/Greenwich",
+            "usr/share/zoneinfo/HST",
+            "usr/share/zoneinfo/Hongkong",
+            "usr/share/zoneinfo/Iceland",
+            "usr/share/zoneinfo/Iran",
+            "usr/share/zoneinfo/Israel",
+            "usr/share/zoneinfo/Jamaica",
+            "usr/share/zoneinfo/Japan",
+            "usr/share/zoneinfo/Kwajalein",
+            "usr/share/zoneinfo/Libya",
+            "usr/share/zoneinfo/MET",
+            "usr/share/zoneinfo/MST",
+            "usr/share/zoneinfo/MST7MDT",
+            "usr/share/zoneinfo/NZ",
+            "usr/share/zoneinfo/NZ-CHAT",
+            "usr/share/zoneinfo/Navajo",
+            "usr/share/zoneinfo/PRC",
+            "usr/share/zoneinfo/PST8PDT",
+            "usr/share/zoneinfo/Poland",
+            "usr/share/zoneinfo/Portugal",
+            "usr/share/zoneinfo/ROC",
+            "usr/share/zoneinfo/ROK",
+            "usr/share/zoneinfo/Singapore",
+            "usr/share/zoneinfo/Turkey",
+            "usr/share/zoneinfo/UCT",
+            "usr/share/zoneinfo/UTC",
+            "usr/share/zoneinfo/Universal",
+            "usr/share/zoneinfo/W-SU",
+            "usr/share/zoneinfo/WET",
+            "usr/share/zoneinfo/Zulu",
+            "usr/share/zoneinfo/iso3166.tab",
+            "usr/share/zoneinfo/leap-seconds.list",
+            "usr/share/zoneinfo/posixrules",
+            "usr/share/zoneinfo/zone.tab",
+            "usr/share/zoneinfo/zone1970.tab",
+            "usr/share/zoneinfo/Africa/Abidjan",
+            "usr/share/zoneinfo/Africa/Accra",
+            "usr/share/zoneinfo/Africa/Addis_Ababa",
+            "usr/share/zoneinfo/Africa/Algiers",
+            "usr/share/zoneinfo/Africa/Asmara",
+            "usr/share/zoneinfo/Africa/Asmera",
+            "usr/share/zoneinfo/Africa/Bamako",
+            "usr/share/zoneinfo/Africa/Bangui",
+            "usr/share/zoneinfo/Africa/Banjul",
+            "usr/share/zoneinfo/Africa/Bissau",
+            "usr/share/zoneinfo/Africa/Blantyre",
+            "usr/share/zoneinfo/Africa/Brazzaville",
+            "usr/share/zoneinfo/Africa/Bujumbura",
+            "usr/share/zoneinfo/Africa/Cairo",
+            "usr/share/zoneinfo/Africa/Casablanca",
+            "usr/share/zoneinfo/Africa/Ceuta",
+            "usr/share/zoneinfo/Africa/Conakry",
+            "usr/share/zoneinfo/Africa/Dakar",
+            "usr/share/zoneinfo/Africa/Dar_es_Salaam",
+            "usr/share/zoneinfo/Africa/Djibouti",
+            "usr/share/zoneinfo/Africa/Douala",
+            "usr/share/zoneinfo/Africa/El_Aaiun",
+            "usr/share/zoneinfo/Africa/Freetown",
+            "usr/share/zoneinfo/Africa/Gaborone",
+            "usr/share/zoneinfo/Africa/Harare",
+            "usr/share/zoneinfo/Africa/Johannesburg",
+            "usr/share/zoneinfo/Africa/Juba",
+            "usr/share/zoneinfo/Africa/Kampala",
+            "usr/share/zoneinfo/Africa/Khartoum",
+            "usr/share/zoneinfo/Africa/Kigali",
+            "usr/share/zoneinfo/Africa/Kinshasa",
+            "usr/share/zoneinfo/Africa/Lagos",
+            "usr/share/zoneinfo/Africa/Libreville",
+            "usr/share/zoneinfo/Africa/Lome",
+            "usr/share/zoneinfo/Africa/Luanda",
+            "usr/share/zoneinfo/Africa/Lubumbashi",
+            "usr/share/zoneinfo/Africa/Lusaka",
+            "usr/share/zoneinfo/Africa/Malabo",
+            "usr/share/zoneinfo/Africa/Maputo",
+            "usr/share/zoneinfo/Africa/Maseru",
+            "usr/share/zoneinfo/Africa/Mbabane",
+            "usr/share/zoneinfo/Africa/Mogadishu",
+            "usr/share/zoneinfo/Africa/Monrovia",
+            "usr/share/zoneinfo/Africa/Nairobi",
+            "usr/share/zoneinfo/Africa/Ndjamena",
+            "usr/share/zoneinfo/Africa/Niamey",
+            "usr/share/zoneinfo/Africa/Nouakchott",
+            "usr/share/zoneinfo/Africa/Ouagadougou",
+            "usr/share/zoneinfo/Africa/Porto-Novo",
+            "usr/share/zoneinfo/Africa/Sao_Tome",
+            "usr/share/zoneinfo/Africa/Timbuktu",
+            "usr/share/zoneinfo/Africa/Tripoli",
+            "usr/share/zoneinfo/Africa/Tunis",
+            "usr/share/zoneinfo/Africa/Windhoek",
+            "usr/share/zoneinfo/America/Adak",
+            "usr/share/zoneinfo/America/Anchorage",
+            "usr/share/zoneinfo/America/Anguilla",
+            "usr/share/zoneinfo/America/Antigua",
+            "usr/share/zoneinfo/America/Araguaina",
+            "usr/share/zoneinfo/America/Aruba",
+            "usr/share/zoneinfo/America/Asuncion",
+            "usr/share/zoneinfo/America/Atikokan",
+            "usr/share/zoneinfo/America/Atka",
+            "usr/share/zoneinfo/America/Bahia",
+            "usr/share/zoneinfo/America/Bahia_Banderas",
+            "usr/share/zoneinfo/America/Barbados",
+            "usr/share/zoneinfo/America/Belem",
+            "usr/share/zoneinfo/America/Belize",
+            "usr/share/zoneinfo/America/Blanc-Sablon",
+            "usr/share/zoneinfo/America/Boa_Vista",
+            "usr/share/zoneinfo/America/Bogota",
+            "usr/share/zoneinfo/America/Boise",
+            "usr/share/zoneinfo/America/Buenos_Aires",
+            "usr/share/zoneinfo/America/Cambridge_Bay",
+            "usr/share/zoneinfo/America/Campo_Grande",
+            "usr/share/zoneinfo/America/Cancun",
+            "usr/share/zoneinfo/America/Caracas",
+            "usr/share/zoneinfo/America/Catamarca",
+            "usr/share/zoneinfo/America/Cayenne",
+            "usr/share/zoneinfo/America/Cayman",
+            "usr/share/zoneinfo/America/Chicago",
+            "usr/share/zoneinfo/America/Chihuahua",
+            "usr/share/zoneinfo/America/Ciudad_Juarez",
+            "usr/share/zoneinfo/America/Coral_Harbour",
+            "usr/share/zoneinfo/America/Cordoba",
+            "usr/share/zoneinfo/America/Costa_Rica",
+            "usr/share/zoneinfo/America/Coyhaique",
+            "usr/share/zoneinfo/America/Creston",
+            "usr/share/zoneinfo/America/Cuiaba",
+            "usr/share/zoneinfo/America/Curacao",
+            "usr/share/zoneinfo/America/Danmarkshavn",
+            "usr/share/zoneinfo/America/Dawson",
+            "usr/share/zoneinfo/America/Dawson_Creek",
+            "usr/share/zoneinfo/America/Denver",
+            "usr/share/zoneinfo/America/Detroit",
+            "usr/share/zoneinfo/America/Dominica",
+            "usr/share/zoneinfo/America/Edmonton",
+            "usr/share/zoneinfo/America/Eirunepe",
+            "usr/share/zoneinfo/America/El_Salvador",
+            "usr/share/zoneinfo/America/Ensenada",
+            "usr/share/zoneinfo/America/Fort_Nelson",
+            "usr/share/zoneinfo/America/Fort_Wayne",
+            "usr/share/zoneinfo/America/Fortaleza",
+            "usr/share/zoneinfo/America/Glace_Bay",
+            "usr/share/zoneinfo/America/Godthab",
+            "usr/share/zoneinfo/America/Goose_Bay",
+            "usr/share/zoneinfo/America/Grand_Turk",
+            "usr/share/zoneinfo/America/Grenada",
+            "usr/share/zoneinfo/America/Guadeloupe",
+            "usr/share/zoneinfo/America/Guatemala",
+            "usr/share/zoneinfo/America/Guayaquil",
+            "usr/share/zoneinfo/America/Guyana",
+            "usr/share/zoneinfo/America/Halifax",
+            "usr/share/zoneinfo/America/Havana",
+            "usr/share/zoneinfo/America/Hermosillo",
+            "usr/share/zoneinfo/America/Indianapolis",
+            "usr/share/zoneinfo/America/Inuvik",
+            "usr/share/zoneinfo/America/Iqaluit",
+            "usr/share/zoneinfo/America/Jamaica",
+            "usr/share/zoneinfo/America/Jujuy",
+            "usr/share/zoneinfo/America/Juneau",
+            "usr/share/zoneinfo/America/Knox_IN",
+            "usr/share/zoneinfo/America/Kralendijk",
+            "usr/share/zoneinfo/America/La_Paz",
+            "usr/share/zoneinfo/America/Lima",
+            "usr/share/zoneinfo/America/Los_Angeles",
+            "usr/share/zoneinfo/America/Louisville",
+            "usr/share/zoneinfo/America/Lower_Princes",
+            "usr/share/zoneinfo/America/Maceio",
+            "usr/share/zoneinfo/America/Managua",
+            "usr/share/zoneinfo/America/Manaus",
+            "usr/share/zoneinfo/America/Marigot",
+            "usr/share/zoneinfo/America/Martinique",
+            "usr/share/zoneinfo/America/Matamoros",
+            "usr/share/zoneinfo/America/Mazatlan",
+            "usr/share/zoneinfo/America/Mendoza",
+            "usr/share/zoneinfo/America/Menominee",
+            "usr/share/zoneinfo/America/Merida",
+            "usr/share/zoneinfo/America/Metlakatla",
+            "usr/share/zoneinfo/America/Mexico_City",
+            "usr/share/zoneinfo/America/Miquelon",
+            "usr/share/zoneinfo/America/Moncton",
+            "usr/share/zoneinfo/America/Monterrey",
+            "usr/share/zoneinfo/America/Montevideo",
+            "usr/share/zoneinfo/America/Montreal",
+            "usr/share/zoneinfo/America/Montserrat",
+            "usr/share/zoneinfo/America/Nassau",
+            "usr/share/zoneinfo/America/New_York",
+            "usr/share/zoneinfo/America/Nipigon",
+            "usr/share/zoneinfo/America/Nome",
+            "usr/share/zoneinfo/America/Noronha",
+            "usr/share/zoneinfo/America/Nuuk",
+            "usr/share/zoneinfo/America/Ojinaga",
+            "usr/share/zoneinfo/America/Panama",
+            "usr/share/zoneinfo/America/Pangnirtung",
+            "usr/share/zoneinfo/America/Paramaribo",
+            "usr/share/zoneinfo/America/Phoenix",
+            "usr/share/zoneinfo/America/Port-au-Prince",
+            "usr/share/zoneinfo/America/Port_of_Spain",
+            "usr/share/zoneinfo/America/Porto_Acre",
+            "usr/share/zoneinfo/America/Porto_Velho",
+            "usr/share/zoneinfo/America/Puerto_Rico",
+            "usr/share/zoneinfo/America/Punta_Arenas",
+            "usr/share/zoneinfo/America/Rainy_River",
+            "usr/share/zoneinfo/America/Rankin_Inlet",
+            "usr/share/zoneinfo/America/Recife",
+            "usr/share/zoneinfo/America/Regina",
+            "usr/share/zoneinfo/America/Resolute",
+            "usr/share/zoneinfo/America/Rio_Branco",
+            "usr/share/zoneinfo/America/Rosario",
+            "usr/share/zoneinfo/America/Santa_Isabel",
+            "usr/share/zoneinfo/America/Santarem",
+            "usr/share/zoneinfo/America/Santiago",
+            "usr/share/zoneinfo/America/Santo_Domingo",
+            "usr/share/zoneinfo/America/Sao_Paulo",
+            "usr/share/zoneinfo/America/Scoresbysund",
+            "usr/share/zoneinfo/America/Shiprock",
+            "usr/share/zoneinfo/America/Sitka",
+            "usr/share/zoneinfo/America/St_Barthelemy",
+            "usr/share/zoneinfo/America/St_Johns",
+            "usr/share/zoneinfo/America/St_Kitts",
+            "usr/share/zoneinfo/America/St_Lucia",
+            "usr/share/zoneinfo/America/St_Thomas",
+            "usr/share/zoneinfo/America/St_Vincent",
+            "usr/share/zoneinfo/America/Swift_Current",
+            "usr/share/zoneinfo/America/Tegucigalpa",
+            "usr/share/zoneinfo/America/Thule",
+            "usr/share/zoneinfo/America/Thunder_Bay",
+            "usr/share/zoneinfo/America/Tijuana",
+            "usr/share/zoneinfo/America/Toronto",
+            "usr/share/zoneinfo/America/Tortola",
+            "usr/share/zoneinfo/America/Vancouver",
+            "usr/share/zoneinfo/America/Virgin",
+            "usr/share/zoneinfo/America/Whitehorse",
+            "usr/share/zoneinfo/America/Winnipeg",
+            "usr/share/zoneinfo/America/Yakutat",
+            "usr/share/zoneinfo/America/Yellowknife",
+            "usr/share/zoneinfo/America/Argentina/Buenos_Aires",
+            "usr/share/zoneinfo/America/Argentina/Catamarca",
+            "usr/share/zoneinfo/America/Argentina/ComodRivadavia",
+            "usr/share/zoneinfo/America/Argentina/Cordoba",
+            "usr/share/zoneinfo/America/Argentina/Jujuy",
+            "usr/share/zoneinfo/America/Argentina/La_Rioja",
+            "usr/share/zoneinfo/America/Argentina/Mendoza",
+            "usr/share/zoneinfo/America/Argentina/Rio_Gallegos",
+            "usr/share/zoneinfo/America/Argentina/Salta",
+            "usr/share/zoneinfo/America/Argentina/San_Juan",
+            "usr/share/zoneinfo/America/Argentina/San_Luis",
+            "usr/share/zoneinfo/America/Argentina/Tucuman",
+            "usr/share/zoneinfo/America/Argentina/Ushuaia",
+            "usr/share/zoneinfo/America/Indiana/Indianapolis",
+            "usr/share/zoneinfo/America/Indiana/Knox",
+            "usr/share/zoneinfo/America/Indiana/Marengo",
+            "usr/share/zoneinfo/America/Indiana/Petersburg",
+            "usr/share/zoneinfo/America/Indiana/Tell_City",
+            "usr/share/zoneinfo/America/Indiana/Vevay",
+            "usr/share/zoneinfo/America/Indiana/Vincennes",
+            "usr/share/zoneinfo/America/Indiana/Winamac",
+            "usr/share/zoneinfo/America/Kentucky/Louisville",
+            "usr/share/zoneinfo/America/Kentucky/Monticello",
+            "usr/share/zoneinfo/America/North_Dakota/Beulah",
+            "usr/share/zoneinfo/America/North_Dakota/Center",
+            "usr/share/zoneinfo/America/North_Dakota/New_Salem",
+            "usr/share/zoneinfo/Antarctica/Casey",
+            "usr/share/zoneinfo/Antarctica/Davis",
+            "usr/share/zoneinfo/Antarctica/DumontDUrville",
+            "usr/share/zoneinfo/Antarctica/Macquarie",
+            "usr/share/zoneinfo/Antarctica/Mawson",
+            "usr/share/zoneinfo/Antarctica/McMurdo",
+            "usr/share/zoneinfo/Antarctica/Palmer",
+            "usr/share/zoneinfo/Antarctica/Rothera",
+            "usr/share/zoneinfo/Antarctica/South_Pole",
+            "usr/share/zoneinfo/Antarctica/Syowa",
+            "usr/share/zoneinfo/Antarctica/Troll",
+            "usr/share/zoneinfo/Antarctica/Vostok",
+            "usr/share/zoneinfo/Arctic/Longyearbyen",
+            "usr/share/zoneinfo/Asia/Aden",
+            "usr/share/zoneinfo/Asia/Almaty",
+            "usr/share/zoneinfo/Asia/Amman",
+            "usr/share/zoneinfo/Asia/Anadyr",
+            "usr/share/zoneinfo/Asia/Aqtau",
+            "usr/share/zoneinfo/Asia/Aqtobe",
+            "usr/share/zoneinfo/Asia/Ashgabat",
+            "usr/share/zoneinfo/Asia/Ashkhabad",
+            "usr/share/zoneinfo/Asia/Atyrau",
+            "usr/share/zoneinfo/Asia/Baghdad",
+            "usr/share/zoneinfo/Asia/Bahrain",
+            "usr/share/zoneinfo/Asia/Baku",
+            "usr/share/zoneinfo/Asia/Bangkok",
+            "usr/share/zoneinfo/Asia/Barnaul",
+            "usr/share/zoneinfo/Asia/Beirut",
+            "usr/share/zoneinfo/Asia/Bishkek",
+            "usr/share/zoneinfo/Asia/Brunei",
+            "usr/share/zoneinfo/Asia/Calcutta",
+            "usr/share/zoneinfo/Asia/Chita",
+            "usr/share/zoneinfo/Asia/Choibalsan",
+            "usr/share/zoneinfo/Asia/Chongqing",
+            "usr/share/zoneinfo/Asia/Chungking",
+            "usr/share/zoneinfo/Asia/Colombo",
+            "usr/share/zoneinfo/Asia/Dacca",
+            "usr/share/zoneinfo/Asia/Damascus",
+            "usr/share/zoneinfo/Asia/Dhaka",
+            "usr/share/zoneinfo/Asia/Dili",
+            "usr/share/zoneinfo/Asia/Dubai",
+            "usr/share/zoneinfo/Asia/Dushanbe",
+            "usr/share/zoneinfo/Asia/Famagusta",
+            "usr/share/zoneinfo/Asia/Gaza",
+            "usr/share/zoneinfo/Asia/Harbin",
+            "usr/share/zoneinfo/Asia/Hebron",
+            "usr/share/zoneinfo/Asia/Ho_Chi_Minh",
+            "usr/share/zoneinfo/Asia/Hong_Kong",
+            "usr/share/zoneinfo/Asia/Hovd",
+            "usr/share/zoneinfo/Asia/Irkutsk",
+            "usr/share/zoneinfo/Asia/Istanbul",
+            "usr/share/zoneinfo/Asia/Jakarta",
+            "usr/share/zoneinfo/Asia/Jayapura",
+            "usr/share/zoneinfo/Asia/Jerusalem",
+            "usr/share/zoneinfo/Asia/Kabul",
+            "usr/share/zoneinfo/Asia/Kamchatka",
+            "usr/share/zoneinfo/Asia/Karachi",
+            "usr/share/zoneinfo/Asia/Kashgar",
+            "usr/share/zoneinfo/Asia/Kathmandu",
+            "usr/share/zoneinfo/Asia/Katmandu",
+            "usr/share/zoneinfo/Asia/Khandyga",
+            "usr/share/zoneinfo/Asia/Kolkata",
+            "usr/share/zoneinfo/Asia/Krasnoyarsk",
+            "usr/share/zoneinfo/Asia/Kuala_Lumpur",
+            "usr/share/zoneinfo/Asia/Kuching",
+            "usr/share/zoneinfo/Asia/Kuwait",
+            "usr/share/zoneinfo/Asia/Macao",
+            "usr/share/zoneinfo/Asia/Macau",
+            "usr/share/zoneinfo/Asia/Magadan",
+            "usr/share/zoneinfo/Asia/Makassar",
+            "usr/share/zoneinfo/Asia/Manila",
+            "usr/share/zoneinfo/Asia/Muscat",
+            "usr/share/zoneinfo/Asia/Nicosia",
+            "usr/share/zoneinfo/Asia/Novokuznetsk",
+            "usr/share/zoneinfo/Asia/Novosibirsk",
+            "usr/share/zoneinfo/Asia/Omsk",
+            "usr/share/zoneinfo/Asia/Oral",
+            "usr/share/zoneinfo/Asia/Phnom_Penh",
+            "usr/share/zoneinfo/Asia/Pontianak",
+            "usr/share/zoneinfo/Asia/Pyongyang",
+            "usr/share/zoneinfo/Asia/Qatar",
+            "usr/share/zoneinfo/Asia/Qostanay",
+            "usr/share/zoneinfo/Asia/Qyzylorda",
+            "usr/share/zoneinfo/Asia/Rangoon",
+            "usr/share/zoneinfo/Asia/Riyadh",
+            "usr/share/zoneinfo/Asia/Saigon",
+            "usr/share/zoneinfo/Asia/Sakhalin",
+            "usr/share/zoneinfo/Asia/Samarkand",
+            "usr/share/zoneinfo/Asia/Seoul",
+            "usr/share/zoneinfo/Asia/Shanghai",
+            "usr/share/zoneinfo/Asia/Singapore",
+            "usr/share/zoneinfo/Asia/Srednekolymsk",
+            "usr/share/zoneinfo/Asia/Taipei",
+            "usr/share/zoneinfo/Asia/Tashkent",
+            "usr/share/zoneinfo/Asia/Tbilisi",
+            "usr/share/zoneinfo/Asia/Tehran",
+            "usr/share/zoneinfo/Asia/Tel_Aviv",
+            "usr/share/zoneinfo/Asia/Thimbu",
+            "usr/share/zoneinfo/Asia/Thimphu",
+            "usr/share/zoneinfo/Asia/Tokyo",
+            "usr/share/zoneinfo/Asia/Tomsk",
+            "usr/share/zoneinfo/Asia/Ujung_Pandang",
+            "usr/share/zoneinfo/Asia/Ulaanbaatar",
+            "usr/share/zoneinfo/Asia/Ulan_Bator",
+            "usr/share/zoneinfo/Asia/Urumqi",
+            "usr/share/zoneinfo/Asia/Ust-Nera",
+            "usr/share/zoneinfo/Asia/Vientiane",
+            "usr/share/zoneinfo/Asia/Vladivostok",
+            "usr/share/zoneinfo/Asia/Yakutsk",
+            "usr/share/zoneinfo/Asia/Yangon",
+            "usr/share/zoneinfo/Asia/Yekaterinburg",
+            "usr/share/zoneinfo/Asia/Yerevan",
+            "usr/share/zoneinfo/Atlantic/Azores",
+            "usr/share/zoneinfo/Atlantic/Bermuda",
+            "usr/share/zoneinfo/Atlantic/Canary",
+            "usr/share/zoneinfo/Atlantic/Cape_Verde",
+            "usr/share/zoneinfo/Atlantic/Faeroe",
+            "usr/share/zoneinfo/Atlantic/Faroe",
+            "usr/share/zoneinfo/Atlantic/Jan_Mayen",
+            "usr/share/zoneinfo/Atlantic/Madeira",
+            "usr/share/zoneinfo/Atlantic/Reykjavik",
+            "usr/share/zoneinfo/Atlantic/South_Georgia",
+            "usr/share/zoneinfo/Atlantic/St_Helena",
+            "usr/share/zoneinfo/Atlantic/Stanley",
+            "usr/share/zoneinfo/Australia/ACT",
+            "usr/share/zoneinfo/Australia/Adelaide",
+            "usr/share/zoneinfo/Australia/Brisbane",
+            "usr/share/zoneinfo/Australia/Broken_Hill",
+            "usr/share/zoneinfo/Australia/Canberra",
+            "usr/share/zoneinfo/Australia/Currie",
+            "usr/share/zoneinfo/Australia/Darwin",
+            "usr/share/zoneinfo/Australia/Eucla",
+            "usr/share/zoneinfo/Australia/Hobart",
+            "usr/share/zoneinfo/Australia/LHI",
+            "usr/share/zoneinfo/Australia/Lindeman",
+            "usr/share/zoneinfo/Australia/Lord_Howe",
+            "usr/share/zoneinfo/Australia/Melbourne",
+            "usr/share/zoneinfo/Australia/NSW",
+            "usr/share/zoneinfo/Australia/North",
+            "usr/share/zoneinfo/Australia/Perth",
+            "usr/share/zoneinfo/Australia/Queensland",
+            "usr/share/zoneinfo/Australia/South",
+            "usr/share/zoneinfo/Australia/Sydney",
+            "usr/share/zoneinfo/Australia/Tasmania",
+            "usr/share/zoneinfo/Australia/Victoria",
+            "usr/share/zoneinfo/Australia/West",
+            "usr/share/zoneinfo/Australia/Yancowinna",
+            "usr/share/zoneinfo/Brazil/Acre",
+            "usr/share/zoneinfo/Brazil/DeNoronha",
+            "usr/share/zoneinfo/Brazil/East",
+            "usr/share/zoneinfo/Brazil/West",
+            "usr/share/zoneinfo/Canada/Atlantic",
+            "usr/share/zoneinfo/Canada/Central",
+            "usr/share/zoneinfo/Canada/Eastern",
+            "usr/share/zoneinfo/Canada/Mountain",
+            "usr/share/zoneinfo/Canada/Newfoundland",
+            "usr/share/zoneinfo/Canada/Pacific",
+            "usr/share/zoneinfo/Canada/Saskatchewan",
+            "usr/share/zoneinfo/Canada/Yukon",
+            "usr/share/zoneinfo/Chile/Continental",
+            "usr/share/zoneinfo/Chile/EasterIsland",
+            "usr/share/zoneinfo/Etc/GMT",
+            "usr/share/zoneinfo/Etc/GMT+0",
+            "usr/share/zoneinfo/Etc/GMT+1",
+            "usr/share/zoneinfo/Etc/GMT+10",
+            "usr/share/zoneinfo/Etc/GMT+11",
+            "usr/share/zoneinfo/Etc/GMT+12",
+            "usr/share/zoneinfo/Etc/GMT+2",
+            "usr/share/zoneinfo/Etc/GMT+3",
+            "usr/share/zoneinfo/Etc/GMT+4",
+            "usr/share/zoneinfo/Etc/GMT+5",
+            "usr/share/zoneinfo/Etc/GMT+6",
+            "usr/share/zoneinfo/Etc/GMT+7",
+            "usr/share/zoneinfo/Etc/GMT+8",
+            "usr/share/zoneinfo/Etc/GMT+9",
+            "usr/share/zoneinfo/Etc/GMT-0",
+            "usr/share/zoneinfo/Etc/GMT-1",
+            "usr/share/zoneinfo/Etc/GMT-10",
+            "usr/share/zoneinfo/Etc/GMT-11",
+            "usr/share/zoneinfo/Etc/GMT-12",
+            "usr/share/zoneinfo/Etc/GMT-13",
+            "usr/share/zoneinfo/Etc/GMT-14",
+            "usr/share/zoneinfo/Etc/GMT-2",
+            "usr/share/zoneinfo/Etc/GMT-3",
+            "usr/share/zoneinfo/Etc/GMT-4",
+            "usr/share/zoneinfo/Etc/GMT-5",
+            "usr/share/zoneinfo/Etc/GMT-6",
+            "usr/share/zoneinfo/Etc/GMT-7",
+            "usr/share/zoneinfo/Etc/GMT-8",
+            "usr/share/zoneinfo/Etc/GMT-9",
+            "usr/share/zoneinfo/Etc/GMT0",
+            "usr/share/zoneinfo/Etc/Greenwich",
+            "usr/share/zoneinfo/Etc/UCT",
+            "usr/share/zoneinfo/Etc/UTC",
+            "usr/share/zoneinfo/Etc/Universal",
+            "usr/share/zoneinfo/Etc/Zulu",
+            "usr/share/zoneinfo/Europe/Amsterdam",
+            "usr/share/zoneinfo/Europe/Andorra",
+            "usr/share/zoneinfo/Europe/Astrakhan",
+            "usr/share/zoneinfo/Europe/Athens",
+            "usr/share/zoneinfo/Europe/Belfast",
+            "usr/share/zoneinfo/Europe/Belgrade",
+            "usr/share/zoneinfo/Europe/Berlin",
+            "usr/share/zoneinfo/Europe/Bratislava",
+            "usr/share/zoneinfo/Europe/Brussels",
+            "usr/share/zoneinfo/Europe/Bucharest",
+            "usr/share/zoneinfo/Europe/Budapest",
+            "usr/share/zoneinfo/Europe/Busingen",
+            "usr/share/zoneinfo/Europe/Chisinau",
+            "usr/share/zoneinfo/Europe/Copenhagen",
+            "usr/share/zoneinfo/Europe/Dublin",
+            "usr/share/zoneinfo/Europe/Gibraltar",
+            "usr/share/zoneinfo/Europe/Guernsey",
+            "usr/share/zoneinfo/Europe/Helsinki",
+            "usr/share/zoneinfo/Europe/Isle_of_Man",
+            "usr/share/zoneinfo/Europe/Istanbul",
+            "usr/share/zoneinfo/Europe/Jersey",
+            "usr/share/zoneinfo/Europe/Kaliningrad",
+            "usr/share/zoneinfo/Europe/Kiev",
+            "usr/share/zoneinfo/Europe/Kirov",
+            "usr/share/zoneinfo/Europe/Kyiv",
+            "usr/share/zoneinfo/Europe/Lisbon",
+            "usr/share/zoneinfo/Europe/Ljubljana",
+            "usr/share/zoneinfo/Europe/London",
+            "usr/share/zoneinfo/Europe/Luxembourg",
+            "usr/share/zoneinfo/Europe/Madrid",
+            "usr/share/zoneinfo/Europe/Malta",
+            "usr/share/zoneinfo/Europe/Mariehamn",
+            "usr/share/zoneinfo/Europe/Minsk",
+            "usr/share/zoneinfo/Europe/Monaco",
+            "usr/share/zoneinfo/Europe/Moscow",
+            "usr/share/zoneinfo/Europe/Nicosia",
+            "usr/share/zoneinfo/Europe/Oslo",
+            "usr/share/zoneinfo/Europe/Paris",
+            "usr/share/zoneinfo/Europe/Podgorica",
+            "usr/share/zoneinfo/Europe/Prague",
+            "usr/share/zoneinfo/Europe/Riga",
+            "usr/share/zoneinfo/Europe/Rome",
+            "usr/share/zoneinfo/Europe/Samara",
+            "usr/share/zoneinfo/Europe/San_Marino",
+            "usr/share/zoneinfo/Europe/Sarajevo",
+            "usr/share/zoneinfo/Europe/Saratov",
+            "usr/share/zoneinfo/Europe/Simferopol",
+            "usr/share/zoneinfo/Europe/Skopje",
+            "usr/share/zoneinfo/Europe/Sofia",
+            "usr/share/zoneinfo/Europe/Stockholm",
+            "usr/share/zoneinfo/Europe/Tallinn",
+            "usr/share/zoneinfo/Europe/Tirane",
+            "usr/share/zoneinfo/Europe/Tiraspol",
+            "usr/share/zoneinfo/Europe/Ulyanovsk",
+            "usr/share/zoneinfo/Europe/Uzhgorod",
+            "usr/share/zoneinfo/Europe/Vaduz",
+            "usr/share/zoneinfo/Europe/Vatican",
+            "usr/share/zoneinfo/Europe/Vienna",
+            "usr/share/zoneinfo/Europe/Vilnius",
+            "usr/share/zoneinfo/Europe/Volgograd",
+            "usr/share/zoneinfo/Europe/Warsaw",
+            "usr/share/zoneinfo/Europe/Zagreb",
+            "usr/share/zoneinfo/Europe/Zaporozhye",
+            "usr/share/zoneinfo/Europe/Zurich",
+            "usr/share/zoneinfo/Indian/Antananarivo",
+            "usr/share/zoneinfo/Indian/Chagos",
+            "usr/share/zoneinfo/Indian/Christmas",
+            "usr/share/zoneinfo/Indian/Cocos",
+            "usr/share/zoneinfo/Indian/Comoro",
+            "usr/share/zoneinfo/Indian/Kerguelen",
+            "usr/share/zoneinfo/Indian/Mahe",
+            "usr/share/zoneinfo/Indian/Maldives",
+            "usr/share/zoneinfo/Indian/Mauritius",
+            "usr/share/zoneinfo/Indian/Mayotte",
+            "usr/share/zoneinfo/Indian/Reunion",
+            "usr/share/zoneinfo/Mexico/BajaNorte",
+            "usr/share/zoneinfo/Mexico/BajaSur",
+            "usr/share/zoneinfo/Mexico/General",
+            "usr/share/zoneinfo/Pacific/Apia",
+            "usr/share/zoneinfo/Pacific/Auckland",
+            "usr/share/zoneinfo/Pacific/Bougainville",
+            "usr/share/zoneinfo/Pacific/Chatham",
+            "usr/share/zoneinfo/Pacific/Chuuk",
+            "usr/share/zoneinfo/Pacific/Easter",
+            "usr/share/zoneinfo/Pacific/Efate",
+            "usr/share/zoneinfo/Pacific/Enderbury",
+            "usr/share/zoneinfo/Pacific/Fakaofo",
+            "usr/share/zoneinfo/Pacific/Fiji",
+            "usr/share/zoneinfo/Pacific/Funafuti",
+            "usr/share/zoneinfo/Pacific/Galapagos",
+            "usr/share/zoneinfo/Pacific/Gambier",
+            "usr/share/zoneinfo/Pacific/Guadalcanal",
+            "usr/share/zoneinfo/Pacific/Guam",
+            "usr/share/zoneinfo/Pacific/Honolulu",
+            "usr/share/zoneinfo/Pacific/Johnston",
+            "usr/share/zoneinfo/Pacific/Kanton",
+            "usr/share/zoneinfo/Pacific/Kiritimati",
+            "usr/share/zoneinfo/Pacific/Kosrae",
+            "usr/share/zoneinfo/Pacific/Kwajalein",
+            "usr/share/zoneinfo/Pacific/Majuro",
+            "usr/share/zoneinfo/Pacific/Marquesas",
+            "usr/share/zoneinfo/Pacific/Midway",
+            "usr/share/zoneinfo/Pacific/Nauru",
+            "usr/share/zoneinfo/Pacific/Niue",
+            "usr/share/zoneinfo/Pacific/Norfolk",
+            "usr/share/zoneinfo/Pacific/Noumea",
+            "usr/share/zoneinfo/Pacific/Pago_Pago",
+            "usr/share/zoneinfo/Pacific/Palau",
+            "usr/share/zoneinfo/Pacific/Pitcairn",
+            "usr/share/zoneinfo/Pacific/Pohnpei",
+            "usr/share/zoneinfo/Pacific/Ponape",
+            "usr/share/zoneinfo/Pacific/Port_Moresby",
+            "usr/share/zoneinfo/Pacific/Rarotonga",
+            "usr/share/zoneinfo/Pacific/Saipan",
+            "usr/share/zoneinfo/Pacific/Samoa",
+            "usr/share/zoneinfo/Pacific/Tahiti",
+            "usr/share/zoneinfo/Pacific/Tarawa",
+            "usr/share/zoneinfo/Pacific/Tongatapu",
+            "usr/share/zoneinfo/Pacific/Truk",
+            "usr/share/zoneinfo/Pacific/Wake",
+            "usr/share/zoneinfo/Pacific/Wallis",
+            "usr/share/zoneinfo/Pacific/Yap",
+            "usr/share/zoneinfo/US/Alaska",
+            "usr/share/zoneinfo/US/Aleutian",
+            "usr/share/zoneinfo/US/Arizona",
+            "usr/share/zoneinfo/US/Central",
+            "usr/share/zoneinfo/US/East-Indiana",
+            "usr/share/zoneinfo/US/Eastern",
+            "usr/share/zoneinfo/US/Hawaii",
+            "usr/share/zoneinfo/US/Indiana-Starke",
+            "usr/share/zoneinfo/US/Michigan",
+            "usr/share/zoneinfo/US/Mountain",
+            "usr/share/zoneinfo/US/Pacific",
+            "usr/share/zoneinfo/US/Samoa"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "zlib@1.4-r0",
+          "Name": "zlib",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/zlib@1.4-r0?arch=x86_64\u0026distro=3.24.4",
+            "UID": "6db91fb760d7e217"
+          },
+          "Version": "1.4-r0",
+          "Arch": "x86_64",
+          "SrcName": "zlib",
+          "SrcVersion": "1.4-r0",
+          "Licenses": [
+            "Zlib"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:1ef2245ced40ce83a739fff4cff6e22a46890f091ab10f70544ff9c9411b3d13",
+            "DiffID": "sha256:71b715bbbe9a92e8016421bf445ee2e98233a9b29a1e301c9b8fc397f14bf7b7"
+          },
+          "Digest": "sha1:e23f9ce4e32cbdd27bf1c89d84e83ba61c4290bc",
+          "InstalledFiles": [
+            "usr/lib/libz.so.1",
+            "usr/lib/libz.so.1.4"
+          ],
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "zstd-libs@1.5.7-r2",
+          "Name": "zstd-libs",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/zstd-libs@1.5.7-r2?arch=x86_64\u0026distro=3.24.4",
+            "UID": "98d34606d15c4ec0"
+          },
+          "Version": "1.5.7-r2",
+          "Arch": "x86_64",
+          "SrcName": "zstd",
+          "SrcVersion": "1.5.7-r2",
+          "Licenses": [
+            "BSD-3-Clause",
+            "GPL-2.0-or-later"
+          ],
+          "Maintainer": "Natanael Copa \u003cncopa@alpinelinux.org\u003e",
+          "DependsOn": [
+            "musl@1.2.6-r3"
+          ],
+          "Layer": {
+            "Digest": "sha256:34e70bed21c177c012709ff488198fc5530db8f786d96a0c6fb60e13642f8cd0",
+            "DiffID": "sha256:3cc627cc5dd1b0276df84c292cc3176328e3c401d51650803d90e5ffb5781d37"
+          },
+          "Digest": "sha1:9569ce3a97c4109e8e53ddde9f3e1bd272613540",
+          "InstalledFiles": [
+            "usr/lib/libzstd.so.1",
+            "usr/lib/libzstd.so.1.5.7"
+          ],
+          "AnalyzedBy": "apk"
+        }
+      ]
+    },
+    {
+      "Target": "app/SakuraFilter.Api.deps.json",
+      "Class": "lang-pkgs",
+      "Type": "dotnet-core",
+      "Packages": [
+        {
+          "ID": "SakuraFilter.Api/1.0.0",
+          "Name": "SakuraFilter.Api",
+          "Identifier": {
+            "PURL": "pkg:nuget/SakuraFilter.Api@1.0.0",
+            "UID": "264d02f8a5b33a40"
+          },
+          "Version": "1.0.0",
+          "Relationship": "root",
+          "DependsOn": [
+            "BCrypt.Net-Next/4.0.3",
+            "FluentValidation.AspNetCore/11.3.0",
+            "HtmlSanitizer/9.2.1039",
+            "Microsoft.AspNetCore.Authentication.JwtBearer/8.0.10",
+            "Microsoft.AspNetCore.OpenApi/8.0.10",
+            "Microsoft.EntityFrameworkCore.Relational/8.0.10",
+            "Microsoft.EntityFrameworkCore/8.0.10",
+            "SakuraFilter.Core/1.0.0",
+            "SakuraFilter.Etl/1.0.0",
+            "SakuraFilter.Infrastructure/1.0.0",
+            "SakuraFilter.Search/1.0.0",
+            "prometheus-net.AspNetCore/8.2.1"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1463,
+              "EndLine": 1467
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "SakuraFilter.Core/1.0.0",
+          "Name": "SakuraFilter.Core",
+          "Identifier": {
+            "PURL": "pkg:nuget/SakuraFilter.Core@1.0.0",
+            "UID": "de5e27665d874524"
+          },
+          "Version": "1.0.0",
+          "Relationship": "workspace",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 2588,
+              "EndLine": 2592
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "SakuraFilter.Etl/1.0.0",
+          "Name": "SakuraFilter.Etl",
+          "Identifier": {
+            "PURL": "pkg:nuget/SakuraFilter.Etl@1.0.0",
+            "UID": "f0231d2b14059d26"
+          },
+          "Version": "1.0.0",
+          "Relationship": "workspace",
+          "DependsOn": [
+            "ClosedXML/0.102.3",
+            "Microsoft.EntityFrameworkCore/8.0.10",
+            "Microsoft.Extensions.Logging.Abstractions/8.0.2",
+            "Npgsql/8.0.5",
+            "SakuraFilter.Core/1.0.0",
+            "SakuraFilter.Infrastructure/1.0.0",
+            "SakuraFilter.Search/1.0.0",
+            "System.IO.Packaging/8.0.1"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 2593,
+              "EndLine": 2597
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "SakuraFilter.Infrastructure/1.0.0",
+          "Name": "SakuraFilter.Infrastructure",
+          "Identifier": {
+            "PURL": "pkg:nuget/SakuraFilter.Infrastructure@1.0.0",
+            "UID": "d1550abaa93a96e1"
+          },
+          "Version": "1.0.0",
+          "Relationship": "workspace",
+          "DependsOn": [
+            "Aliyun.OSS.SDK.NetCore/2.14.0",
+            "EFCore.BulkExtensions.PostgreSql/8.1.0",
+            "EFCore.NamingConventions/8.0.3",
+            "Minio/6.0.4",
+            "SakuraFilter.Core/1.0.0"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 2598,
+              "EndLine": 2602
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "SakuraFilter.Search/1.0.0",
+          "Name": "SakuraFilter.Search",
+          "Identifier": {
+            "PURL": "pkg:nuget/SakuraFilter.Search@1.0.0",
+            "UID": "85c9ae70ff771005"
+          },
+          "Version": "1.0.0",
+          "Relationship": "workspace",
+          "DependsOn": [
+            "MeiliSearch/0.15.4",
+            "Microsoft.EntityFrameworkCore.Relational/8.0.10",
+            "Microsoft.EntityFrameworkCore/8.0.10",
+            "Microsoft.Extensions.Logging.Abstractions/8.0.2",
+            "Microsoft.Extensions.Options/8.0.2",
+            "Polly/8.4.2",
+            "SakuraFilter.Core/1.0.0",
+            "SakuraFilter.Infrastructure/1.0.0"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 2603,
+              "EndLine": 2607
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "BCrypt.Net-Next/4.0.3",
+          "Name": "BCrypt.Net-Next",
+          "Identifier": {
+            "PURL": "pkg:nuget/BCrypt.Net-Next@4.0.3",
+            "UID": "ac26d8e2d17ea977"
+          },
+          "Version": "4.0.3",
+          "Relationship": "direct",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1489,
+              "EndLine": 1495
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "FluentValidation.AspNetCore/11.3.0",
+          "Name": "FluentValidation.AspNetCore",
+          "Identifier": {
+            "PURL": "pkg:nuget/FluentValidation.AspNetCore@11.3.0",
+            "UID": "5bded16b44e21a88"
+          },
+          "Version": "11.3.0",
+          "Relationship": "direct",
+          "DependsOn": [
+            "FluentValidation.DependencyInjectionExtensions/11.5.1",
+            "FluentValidation/11.5.1"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1552,
+              "EndLine": 1558
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "HtmlSanitizer/9.2.1039",
+          "Name": "HtmlSanitizer",
+          "Identifier": {
+            "PURL": "pkg:nuget/HtmlSanitizer@9.2.1039",
+            "UID": "e5d30d55929b755d"
+          },
+          "Version": "9.2.1039",
+          "Relationship": "direct",
+          "DependsOn": [
+            "AngleSharp.Css/1.0.2",
+            "AngleSharp/1.7.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1566,
+              "EndLine": 1572
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.AspNetCore.Authentication.JwtBearer/8.0.10",
+          "Name": "Microsoft.AspNetCore.Authentication.JwtBearer",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.AspNetCore.Authentication.JwtBearer@8.0.10",
+            "UID": "91a558a9fe3feec"
+          },
+          "Version": "8.0.10",
+          "Relationship": "direct",
+          "DependsOn": [
+            "Microsoft.IdentityModel.Protocols.OpenIdConnect/7.1.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1601,
+              "EndLine": 1607
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.AspNetCore.OpenApi/8.0.10",
+          "Name": "Microsoft.AspNetCore.OpenApi",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.AspNetCore.OpenApi@8.0.10",
+            "UID": "fce184c72e8a42e8"
+          },
+          "Version": "8.0.10",
+          "Relationship": "direct",
+          "DependsOn": [
+            "Microsoft.OpenApi/1.6.14"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1608,
+              "EndLine": 1614
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.EntityFrameworkCore/8.0.10",
+          "Name": "Microsoft.EntityFrameworkCore",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.EntityFrameworkCore@8.0.10",
+            "UID": "737f41789e3410c3"
+          },
+          "Version": "8.0.10",
+          "Relationship": "direct",
+          "DependsOn": [
+            "Microsoft.EntityFrameworkCore.Abstractions/8.0.10",
+            "Microsoft.Extensions.Caching.Memory/8.0.1",
+            "Microsoft.Extensions.Logging/8.0.1"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1657,
+              "EndLine": 1663
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.EntityFrameworkCore.Relational/8.0.10",
+          "Name": "Microsoft.EntityFrameworkCore.Relational",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.EntityFrameworkCore.Relational@8.0.10",
+            "UID": "85a186bd3ea8aa4a"
+          },
+          "Version": "8.0.10",
+          "Relationship": "direct",
+          "DependsOn": [
+            "Microsoft.EntityFrameworkCore/8.0.10"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1685,
+              "EndLine": 1691
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "prometheus-net.AspNetCore/8.2.1",
+          "Name": "prometheus-net.AspNetCore",
+          "Identifier": {
+            "PURL": "pkg:nuget/prometheus-net.AspNetCore@8.2.1",
+            "UID": "e09754f1c89798fb"
+          },
+          "Version": "8.2.1",
+          "Relationship": "direct",
+          "DependsOn": [
+            "prometheus-net/8.2.1"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1916,
+              "EndLine": 1922
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Aliyun.OSS.SDK.NetCore/2.14.0",
+          "Name": "Aliyun.OSS.SDK.NetCore",
+          "Identifier": {
+            "PURL": "pkg:nuget/Aliyun.OSS.SDK.NetCore@2.14.0",
+            "UID": "abf0061ee79d915b"
+          },
+          "Version": "2.14.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1468,
+              "EndLine": 1474
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "AngleSharp/1.7.2",
+          "Name": "AngleSharp",
+          "Identifier": {
+            "PURL": "pkg:nuget/AngleSharp@1.7.2",
+            "UID": "7419c72c9d58a68e"
+          },
+          "Version": "1.7.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1475,
+              "EndLine": 1481
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "AngleSharp.Css/1.0.2",
+          "Name": "AngleSharp.Css",
+          "Identifier": {
+            "PURL": "pkg:nuget/AngleSharp.Css@1.0.2",
+            "UID": "52106313ac2eec64"
+          },
+          "Version": "1.0.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "AngleSharp/1.7.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1482,
+              "EndLine": 1488
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "ClosedXML/0.102.3",
+          "Name": "ClosedXML",
+          "Identifier": {
+            "PURL": "pkg:nuget/ClosedXML@0.102.3",
+            "UID": "8a4ce5683f95b51a"
+          },
+          "Version": "0.102.3",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "DocumentFormat.OpenXml/2.16.0",
+            "ExcelNumberFormat/1.1.0",
+            "SixLabors.Fonts/1.0.0",
+            "System.IO.Packaging/8.0.1",
+            "XLParser/1.5.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1496,
+              "EndLine": 1502
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "CommunityToolkit.HighPerformance/8.3.0",
+          "Name": "CommunityToolkit.HighPerformance",
+          "Identifier": {
+            "PURL": "pkg:nuget/CommunityToolkit.HighPerformance@8.3.0",
+            "UID": "81648d9f901389b6"
+          },
+          "Version": "8.3.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1503,
+              "EndLine": 1509
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "DocumentFormat.OpenXml/2.16.0",
+          "Name": "DocumentFormat.OpenXml",
+          "Identifier": {
+            "PURL": "pkg:nuget/DocumentFormat.OpenXml@2.16.0",
+            "UID": "4e9063224d42f8d1"
+          },
+          "Version": "2.16.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "System.IO.Packaging/8.0.1"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1510,
+              "EndLine": 1516
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "EFCore.BulkExtensions.Core/8.1.0",
+          "Name": "EFCore.BulkExtensions.Core",
+          "Identifier": {
+            "PURL": "pkg:nuget/EFCore.BulkExtensions.Core@8.1.0",
+            "UID": "fc86abbe19ce2804"
+          },
+          "Version": "8.1.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "MedallionTopologicalSort/1.0.0",
+            "Microsoft.EntityFrameworkCore.Relational/8.0.10",
+            "NetTopologySuite/2.5.0"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1517,
+              "EndLine": 1523
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "EFCore.BulkExtensions.PostgreSql/8.1.0",
+          "Name": "EFCore.BulkExtensions.PostgreSql",
+          "Identifier": {
+            "PURL": "pkg:nuget/EFCore.BulkExtensions.PostgreSql@8.1.0",
+            "UID": "8aa98b8cff4d6f79"
+          },
+          "Version": "8.1.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "EFCore.BulkExtensions.Core/8.1.0",
+            "Npgsql.EntityFrameworkCore.PostgreSQL/8.0.4"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1524,
+              "EndLine": 1530
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "EFCore.NamingConventions/8.0.3",
+          "Name": "EFCore.NamingConventions",
+          "Identifier": {
+            "PURL": "pkg:nuget/EFCore.NamingConventions@8.0.3",
+            "UID": "a4c2d135fcd296c8"
+          },
+          "Version": "8.0.3",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.EntityFrameworkCore.Relational/8.0.10",
+            "Microsoft.EntityFrameworkCore/8.0.10",
+            "Microsoft.Extensions.DependencyInjection.Abstractions/8.0.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1531,
+              "EndLine": 1537
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "ExcelNumberFormat/1.1.0",
+          "Name": "ExcelNumberFormat",
+          "Identifier": {
+            "PURL": "pkg:nuget/ExcelNumberFormat@1.1.0",
+            "UID": "cbda51af1e809073"
+          },
+          "Version": "1.1.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1538,
+              "EndLine": 1544
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "FluentValidation/11.5.1",
+          "Name": "FluentValidation",
+          "Identifier": {
+            "PURL": "pkg:nuget/FluentValidation@11.5.1",
+            "UID": "cf32479d550c0f02"
+          },
+          "Version": "11.5.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1545,
+              "EndLine": 1551
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "FluentValidation.DependencyInjectionExtensions/11.5.1",
+          "Name": "FluentValidation.DependencyInjectionExtensions",
+          "Identifier": {
+            "PURL": "pkg:nuget/FluentValidation.DependencyInjectionExtensions@11.5.1",
+            "UID": "654e4a6f98051489"
+          },
+          "Version": "11.5.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "FluentValidation/11.5.1",
+            "Microsoft.Extensions.DependencyInjection.Abstractions/8.0.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1559,
+              "EndLine": 1565
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Irony.NetCore/1.0.11",
+          "Name": "Irony.NetCore",
+          "Identifier": {
+            "PURL": "pkg:nuget/Irony.NetCore@1.0.11",
+            "UID": "7020aa0c925324ca"
+          },
+          "Version": "1.0.11",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1580,
+              "EndLine": 1586
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "MedallionTopologicalSort/1.0.0",
+          "Name": "MedallionTopologicalSort",
+          "Identifier": {
+            "PURL": "pkg:nuget/MedallionTopologicalSort@1.0.0",
+            "UID": "b5efdbfa594df9b4"
+          },
+          "Version": "1.0.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1587,
+              "EndLine": 1593
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "MeiliSearch/0.15.4",
+          "Name": "MeiliSearch",
+          "Identifier": {
+            "PURL": "pkg:nuget/MeiliSearch@0.15.4",
+            "UID": "909e07c38bdfa099"
+          },
+          "Version": "0.15.4",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "System.IdentityModel.Tokens.Jwt/7.6.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1594,
+              "EndLine": 1600
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.EntityFrameworkCore.Abstractions/8.0.10",
+          "Name": "Microsoft.EntityFrameworkCore.Abstractions",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.EntityFrameworkCore.Abstractions@8.0.10",
+            "UID": "e73ce23c0d874679"
+          },
+          "Version": "8.0.10",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1664,
+              "EndLine": 1670
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.Extensions.Caching.Memory/8.0.1",
+          "Name": "Microsoft.Extensions.Caching.Memory",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.Extensions.Caching.Memory@8.0.1",
+            "UID": "c348641685020676"
+          },
+          "Version": "8.0.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.Extensions.DependencyInjection.Abstractions/8.0.2",
+            "Microsoft.Extensions.Logging.Abstractions/8.0.2",
+            "Microsoft.Extensions.Options/8.0.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1706,
+              "EndLine": 1712
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.Extensions.DependencyInjection/8.0.1",
+          "Name": "Microsoft.Extensions.DependencyInjection",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.Extensions.DependencyInjection@8.0.1",
+            "UID": "249c1211c47f5f19"
+          },
+          "Version": "8.0.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.Extensions.DependencyInjection.Abstractions/8.0.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1720,
+              "EndLine": 1726
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.Extensions.DependencyInjection.Abstractions/8.0.2",
+          "Name": "Microsoft.Extensions.DependencyInjection.Abstractions",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@8.0.2",
+            "UID": "1004b5b1d4b6f013"
+          },
+          "Version": "8.0.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1727,
+              "EndLine": 1733
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.Extensions.Logging/8.0.1",
+          "Name": "Microsoft.Extensions.Logging",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.Extensions.Logging@8.0.1",
+            "UID": "314b51345850363b"
+          },
+          "Version": "8.0.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.Extensions.DependencyInjection/8.0.1",
+            "Microsoft.Extensions.Logging.Abstractions/8.0.2",
+            "Microsoft.Extensions.Options/8.0.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1748,
+              "EndLine": 1754
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.Extensions.Logging.Abstractions/8.0.2",
+          "Name": "Microsoft.Extensions.Logging.Abstractions",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.Extensions.Logging.Abstractions@8.0.2",
+            "UID": "5ab9c4fe2c65d1f5"
+          },
+          "Version": "8.0.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.Extensions.DependencyInjection.Abstractions/8.0.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1755,
+              "EndLine": 1761
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.Extensions.Options/8.0.2",
+          "Name": "Microsoft.Extensions.Options",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.Extensions.Options@8.0.2",
+            "UID": "8b882fd99033f0a0"
+          },
+          "Version": "8.0.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.Extensions.DependencyInjection.Abstractions/8.0.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1769,
+              "EndLine": 1775
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.IdentityModel.Abstractions/7.6.2",
+          "Name": "Microsoft.IdentityModel.Abstractions",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.IdentityModel.Abstractions@7.6.2",
+            "UID": "1c586911abdba374"
+          },
+          "Version": "7.6.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1783,
+              "EndLine": 1789
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.IdentityModel.JsonWebTokens/7.6.2",
+          "Name": "Microsoft.IdentityModel.JsonWebTokens",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.IdentityModel.JsonWebTokens@7.6.2",
+            "UID": "c257f467d35b5a01"
+          },
+          "Version": "7.6.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.IdentityModel.Tokens/7.6.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1790,
+              "EndLine": 1796
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.IdentityModel.Logging/7.6.2",
+          "Name": "Microsoft.IdentityModel.Logging",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.IdentityModel.Logging@7.6.2",
+            "UID": "8baa956efeacb45d"
+          },
+          "Version": "7.6.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.IdentityModel.Abstractions/7.6.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1797,
+              "EndLine": 1803
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.IdentityModel.Protocols/7.1.2",
+          "Name": "Microsoft.IdentityModel.Protocols",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.IdentityModel.Protocols@7.1.2",
+            "UID": "b4ed052949dbcce3"
+          },
+          "Version": "7.1.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.IdentityModel.Logging/7.6.2",
+            "Microsoft.IdentityModel.Tokens/7.6.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1804,
+              "EndLine": 1810
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.IdentityModel.Protocols.OpenIdConnect/7.1.2",
+          "Name": "Microsoft.IdentityModel.Protocols.OpenIdConnect",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.IdentityModel.Protocols.OpenIdConnect@7.1.2",
+            "UID": "f8255fa89d4e15f3"
+          },
+          "Version": "7.1.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.IdentityModel.Protocols/7.1.2",
+            "System.IdentityModel.Tokens.Jwt/7.6.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1811,
+              "EndLine": 1817
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.IdentityModel.Tokens/7.6.2",
+          "Name": "Microsoft.IdentityModel.Tokens",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.IdentityModel.Tokens@7.6.2",
+            "UID": "e883d8a03b359d07"
+          },
+          "Version": "7.6.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.IdentityModel.Logging/7.6.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1818,
+              "EndLine": 1824
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Microsoft.OpenApi/1.6.14",
+          "Name": "Microsoft.OpenApi",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.OpenApi@1.6.14",
+            "UID": "e51a494888b08daf"
+          },
+          "Version": "1.6.14",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1839,
+              "EndLine": 1845
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Minio/6.0.4",
+          "Name": "Minio",
+          "Identifier": {
+            "PURL": "pkg:nuget/Minio@6.0.4",
+            "UID": "b0954238c3a94f54"
+          },
+          "Version": "6.0.4",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "CommunityToolkit.HighPerformance/8.3.0",
+            "Microsoft.Extensions.DependencyInjection.Abstractions/8.0.2",
+            "Microsoft.Extensions.Logging/8.0.1",
+            "System.IO.Hashing/8.0.0",
+            "System.Reactive/6.0.1"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1853,
+              "EndLine": 1859
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "NetTopologySuite/2.5.0",
+          "Name": "NetTopologySuite",
+          "Identifier": {
+            "PURL": "pkg:nuget/NetTopologySuite@2.5.0",
+            "UID": "cbab66a7061f2b5c"
+          },
+          "Version": "2.5.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1874,
+              "EndLine": 1880
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Npgsql/8.0.5",
+          "Name": "Npgsql",
+          "Identifier": {
+            "PURL": "pkg:nuget/Npgsql@8.0.5",
+            "UID": "b9a32c55c679a353"
+          },
+          "Version": "8.0.5",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.Extensions.Logging.Abstractions/8.0.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1881,
+              "EndLine": 1887
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Npgsql.EntityFrameworkCore.PostgreSQL/8.0.4",
+          "Name": "Npgsql.EntityFrameworkCore.PostgreSQL",
+          "Identifier": {
+            "PURL": "pkg:nuget/Npgsql.EntityFrameworkCore.PostgreSQL@8.0.4",
+            "UID": "922ba0ec6f7a3661"
+          },
+          "Version": "8.0.4",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.EntityFrameworkCore.Abstractions/8.0.10",
+            "Microsoft.EntityFrameworkCore.Relational/8.0.10",
+            "Microsoft.EntityFrameworkCore/8.0.10",
+            "Npgsql/8.0.5"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1888,
+              "EndLine": 1894
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Polly/8.4.2",
+          "Name": "Polly",
+          "Identifier": {
+            "PURL": "pkg:nuget/Polly@8.4.2",
+            "UID": "2555c326c74a766a"
+          },
+          "Version": "8.4.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Polly.Core/8.4.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1895,
+              "EndLine": 1901
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Polly.Core/8.4.2",
+          "Name": "Polly.Core",
+          "Identifier": {
+            "PURL": "pkg:nuget/Polly.Core@8.4.2",
+            "UID": "e1fae1ed5fb0909"
+          },
+          "Version": "8.4.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1902,
+              "EndLine": 1908
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "SixLabors.Fonts/1.0.0",
+          "Name": "SixLabors.Fonts",
+          "Identifier": {
+            "PURL": "pkg:nuget/SixLabors.Fonts@1.0.0",
+            "UID": "a19f74db4bfd0303"
+          },
+          "Version": "1.0.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 2035,
+              "EndLine": 2041
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Swashbuckle.AspNetCore.Swagger/6.6.2",
+          "Name": "Swashbuckle.AspNetCore.Swagger",
+          "Identifier": {
+            "PURL": "pkg:nuget/Swashbuckle.AspNetCore.Swagger@6.6.2",
+            "UID": "aa1d3548cd91d6c8"
+          },
+          "Version": "6.6.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.OpenApi/1.6.14"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 2056,
+              "EndLine": 2062
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Swashbuckle.AspNetCore.SwaggerGen/6.6.2",
+          "Name": "Swashbuckle.AspNetCore.SwaggerGen",
+          "Identifier": {
+            "PURL": "pkg:nuget/Swashbuckle.AspNetCore.SwaggerGen@6.6.2",
+            "UID": "f3f42413a03842d7"
+          },
+          "Version": "6.6.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Swashbuckle.AspNetCore.Swagger/6.6.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 2063,
+              "EndLine": 2069
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "Swashbuckle.AspNetCore.SwaggerUI/6.6.2",
+          "Name": "Swashbuckle.AspNetCore.SwaggerUI",
+          "Identifier": {
+            "PURL": "pkg:nuget/Swashbuckle.AspNetCore.SwaggerUI@6.6.2",
+            "UID": "80979848c5573d4"
+          },
+          "Version": "6.6.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 2070,
+              "EndLine": 2076
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "System.IO.Hashing/8.0.0",
+          "Name": "System.IO.Hashing",
+          "Identifier": {
+            "PURL": "pkg:nuget/System.IO.Hashing@8.0.0",
+            "UID": "826f90395f1f989f"
+          },
+          "Version": "8.0.0",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 2259,
+              "EndLine": 2265
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "System.IO.Packaging/8.0.1",
+          "Name": "System.IO.Packaging",
+          "Identifier": {
+            "PURL": "pkg:nuget/System.IO.Packaging@8.0.1",
+            "UID": "4f31e1f94691e6d7"
+          },
+          "Version": "8.0.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 2266,
+              "EndLine": 2272
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "System.IdentityModel.Tokens.Jwt/7.6.2",
+          "Name": "System.IdentityModel.Tokens.Jwt",
+          "Identifier": {
+            "PURL": "pkg:nuget/System.IdentityModel.Tokens.Jwt@7.6.2",
+            "UID": "63695b82bb90d0c1"
+          },
+          "Version": "7.6.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Microsoft.IdentityModel.JsonWebTokens/7.6.2",
+            "Microsoft.IdentityModel.Tokens/7.6.2"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 2217,
+              "EndLine": 2223
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "System.Reactive/6.0.1",
+          "Name": "System.Reactive",
+          "Identifier": {
+            "PURL": "pkg:nuget/System.Reactive@6.0.1",
+            "UID": "6181d8e0e6ed6a04"
+          },
+          "Version": "6.0.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 2336,
+              "EndLine": 2342
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "XLParser/1.5.2",
+          "Name": "XLParser",
+          "Identifier": {
+            "PURL": "pkg:nuget/XLParser@1.5.2",
+            "UID": "c5402baab981efd"
+          },
+          "Version": "1.5.2",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "DependsOn": [
+            "Irony.NetCore/1.0.11"
+          ],
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 2581,
+              "EndLine": 2587
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        },
+        {
+          "ID": "prometheus-net/8.2.1",
+          "Name": "prometheus-net",
+          "Identifier": {
+            "PURL": "pkg:nuget/prometheus-net@8.2.1",
+            "UID": "8ebe37b426854dba"
+          },
+          "Version": "8.2.1",
+          "Indirect": true,
+          "Relationship": "indirect",
+          "Layer": {
+            "Digest": "sha256:9819779e93903afbca1b0343abf6d1e15dab426141861f5a5aee9b7053850540",
+            "DiffID": "sha256:ef884ea6fe28cd2949f4efca583600790aae683872c817544e60463382a45d80"
+          },
+          "Locations": [
+            {
+              "StartLine": 1909,
+              "EndLine": 1915
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        }
+      ]
+    },
+    {
+      "Target": "usr/share/dotnet/shared/Microsoft.AspNetCore.App/8.0.34/Microsoft.AspNetCore.App.deps.json",
+      "Class": "lang-pkgs",
+      "Type": "dotnet-core",
+      "Packages": [
+        {
+          "ID": "Microsoft.AspNetCore.App.Runtime.linux-musl-x64/8.0.34",
+          "Name": "Microsoft.AspNetCore.App.Runtime.linux-musl-x64",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.AspNetCore.App.Runtime.linux-musl-x64@8.0.34",
+            "UID": "d1e55e0c072fd238"
+          },
+          "Version": "8.0.34",
+          "Layer": {
+            "Digest": "sha256:e5a08089e2d861afbf3cff8f1a07bdf2736edb2b4604ddcc469b88d30c16c7c2",
+            "DiffID": "sha256:be16240789bd53aeabff0af299f68234e3a4a3cea4542df263db44ecb347a561"
+          },
+          "Locations": [
+            {
+              "StartLine": 573,
+              "EndLine": 578
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        }
+      ]
+    },
+    {
+      "Target": "usr/share/dotnet/shared/Microsoft.NETCore.App/8.0.34/Microsoft.NETCore.App.deps.json",
+      "Class": "lang-pkgs",
+      "Type": "dotnet-core",
+      "Packages": [
+        {
+          "ID": "Microsoft.NETCore.App.Runtime.linux-musl-x64/8.0.34",
+          "Name": "Microsoft.NETCore.App.Runtime.linux-musl-x64",
+          "Identifier": {
+            "PURL": "pkg:nuget/Microsoft.NETCore.App.Runtime.linux-musl-x64@8.0.34",
+            "UID": "b89885f0e68909f7"
+          },
+          "Version": "8.0.34",
+          "Layer": {
+            "Digest": "sha256:9047d0629b30b470b198a20a4af30867b10359f8203342fcd3521ae552090897",
+            "DiffID": "sha256:b353e46b5711dfa9afe0d94e6252cc4922cc4c218389f47811299af6e827dfde"
+          },
+          "Locations": [
+            {
+              "StartLine": 730,
+              "EndLine": 735
+            }
+          ],
+          "AnalyzedBy": "dotnet-core"
+        }
+      ]
+    }
+  ]
+}
