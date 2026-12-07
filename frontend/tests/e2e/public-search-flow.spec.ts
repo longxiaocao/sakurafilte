@@ -247,12 +247,18 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await injectZhLocale(page)
     await page.setViewportSize({ width: 1440, height: 900 })
     // 隔离库可能没有导入机型应用关系；用固定目录 fixture 验证实际导航交互，不依赖数据库内容。
+    // 2026-12-07 走查: 目录结构带上品牌/机型计数 (后端只返回有数据的分类)。
     await page.route('**/api/public/machine-brands/catalog*', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          categories: [{ category: 'Agriculture', brands: [{ brand: 'CAT', models: ['320D'] }] }]
+          categories: [{
+            category: 'Agriculture',
+            brandCount: 1,
+            modelCount: 1,
+            brands: [{ brand: 'CAT', models: ['320D'], modelCount: 1 }]
+          }]
         })
       })
     })
@@ -270,16 +276,17 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
 
     const categoryButton = catalog.getByRole('button').first()
     await categoryButton.waitFor({ timeout: 10000 })
-    const category = (await categoryButton.innerText()).trim()
 
     await categoryButton.click()
     await expect.poll(() => new URL(page.url()).searchParams.get('machineCategory')).toBeTruthy()
 
+    // 🔧 fix(2026-12-07 走查): 目录点击改为机型条件过滤 (machineBrand/machineModel),
+    //   不再把品牌/型号塞进关键词框 (q='CAT' 走全文检索会命中产品名里含 CAT 的产品, 语义不符)。
     const searchInput = page.getByPlaceholder('输入关键词 (产品名 / OEM / 机型 / 品牌)')
     const brandButton = catalog.getByRole('button', { name: 'CAT', exact: true })
     await brandButton.click()
-    await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('CAT')
-    await expect(searchInput).toHaveValue('CAT')
+    await expect.poll(() => new URL(page.url()).searchParams.get('machineBrand')).toBe('CAT')
+    await expect(searchInput).toHaveValue('')
 
     const modelButton = catalog.getByRole('button', { name: '320D', exact: true })
     await expect(modelButton).toBeVisible()
@@ -289,8 +296,8 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await modelButton.click()
     const response = await responsePromise
     expect(response.ok()).toBeTruthy()
-    await expect(searchInput).toHaveValue('CAT 320D')
-    expect(new URL(page.url()).searchParams.get('q')).toBe('CAT 320D')
+    await expect.poll(() => new URL(page.url()).searchParams.get('machineModel')).toBe('320D')
+    await expect.poll(() => new URL(page.url()).searchParams.get('machineBrand')).toBe('CAT')
   })
 
   test('10. 批量粘贴 → 查询 → 点击命中行 → 跳正确详情 URL', async ({ page }) => {

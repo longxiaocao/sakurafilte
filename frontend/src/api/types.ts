@@ -883,14 +883,19 @@ export interface PublicEightResponse {
 }
 
 // ===== 项目规划V2: 公开三级机型目录 =====
+//   count 字段 (2026-12-07 走查): 后端只返回有数据的分类, 并给出品牌/机型数量,
+//   前台据此显示"分类(品牌数)"与"品牌(机型数)", 避免用户点进空目录。
 export interface MachineCatalogBrand {
   brand: string
   models: string[]
+  modelCount?: number
 }
 
 export interface MachineCatalogCategory {
   category: string
   brands: MachineCatalogBrand[]
+  brandCount?: number
+  modelCount?: number
 }
 
 export interface MachineCatalogResponse {
@@ -1012,6 +1017,8 @@ export interface AggregateSearchResponse {
 
 // ===== V2 Task 2.2: OEM 3 排序管理 (POST /api/admin/xrefs/reorder) =====
 export interface XrefBrandItem {
+  // 🔧 fix(2026-12-07 走查): 品牌列表支持拖拽调序, 重排按字典 id 定位 (brand 名历史上不唯一)
+  id?: number
   brand: string
   sortOrder: number
   oem3Count: number
@@ -1019,6 +1026,8 @@ export interface XrefBrandItem {
 
 export interface XrefOem3Item {
   id: number  // 🔧 fix: cross_references 表主键 (联调发现 oemNo3 不唯一, 必须用 Id 定位 UPDATE)
+  // 🔧 fix(2026-12-07 走查): 添加白名单弹窗从"本品牌已有产品"里选时需要带出 productId
+  productId?: number
   oemNo3: string
   sortOrder: number
   mr1: string | null

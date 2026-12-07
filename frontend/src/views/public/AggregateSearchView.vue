@@ -15,7 +15,14 @@ import { ElMessage } from 'element-plus'
 //   保留 publicSearchApi 导入: clearSearch 等其他函数可能用到 (此处仅类型兼容)
 // V24-F40: shouldShowLegacyFallbackWarn 5 秒去重, 避免连续搜索刷屏
 import { publicSearchApi, searchApi, searchWithFallback, wasLastSearchLegacyFallback, shouldShowLegacyFallbackWarn } from '@/api'
-import type { AggregateSearchHit, AggregateSearchResponse, MachineCatalogResponse, BatchOemResult } from '@/api/types'
+import type {
+  AggregateSearchHit,
+  AggregateSearchResponse,
+  MachineCatalogBrand,
+  MachineCatalogCategory,
+  MachineCatalogResponse,
+  BatchOemResult
+} from '@/api/types'
 import { sanitizeFormatted } from '@/utils/html-sanitizer'
 import { buildProductUrl } from '@/utils/build-product-url'
 // W7 (2026-10-01 走查): 快捷添加复用后台 Operator 接口 → 需判断登录态 (未登录先跳登录, 不新增公开写接口)
@@ -163,7 +170,7 @@ const totalPages = ref(0)
 const hasMore = computed(() => results.value.length < total.value)
 const lastError = ref('')
 
-// 🔧 fix(2026-08-23 走查): 目录默认收起品牌, 避免 1000 机型 DOM 首次渲染卡顿
+// 🔧 fix(2026-12-07 走查): 目录默认收起品牌, 避免 1000 机型 DOM 首次渲染卡顿
 //   WHY: 之前 v-for 默认展开全部 brand.models.slice(0,8) = ~1000 DOM 节点
 //   进搜索页时主线程渲染卡顿明显。改为默认收起, 点品牌按钮再展开。
 const expandedBrands = ref<Set<string>>(new Set())
@@ -173,6 +180,48 @@ function toggleBrand(brand: string) {
   // 触发响应式 (Set 的 add/delete 不自动触发 ref 更新, 需重新赋值)
   expandedBrands.value = new Set(expandedBrands.value)
 }
+
+// 🔧 fix(2026-12-07 走查): 目录品牌分批渲染 + 目录内搜索
+//   WHY: 后端目录含 3,222 品牌, 全量 v-for 后实测 DOM 节点 50,573 个,
+//     点击/滚动/输入都要重排 5 万节点 (用户反馈"product 点击后显示比较慢")。
+//   策略: 每个分类先渲染 30 个 (后端已按机型数降序, 头部即热门品牌), 需要时再追加。
+const CATALOG_BRAND_PAGE = 30
+const catalogKeyword = ref('')
+const catalogBrandLimit = ref<Record<string, number>>({})
+const catalogSearching = computed(() => catalogKeyword.value.trim().length > 0)
+
+// 目录内搜索: 命中跨分类的品牌名 (3,222 品牌内存过滤, 不请求后端)
+const catalogCategories = computed(() => {
+  const kw = catalogKeyword.value.trim().toLowerCase()
+  if (!kw) return machineCatalog.value.categories
+  return machineCatalog.value.categories
+    .map((category) => ({
+      ...category,
+      brands: category.brands.filter((brand) => brand.brand.toLowerCase().includes(kw))
+    }))
+    .filter((category) => category.brands.length > 0)
+})
+
+function catalogBrandsOf(category: MachineCatalogCategory): MachineCatalogBrand[] {
+  // 搜索命中时全量展示 (命中集本身很小), 否则按分页窗口截断
+  if (catalogSearching.value) return category.brands
+  const limit = catalogBrandLimit.value[category.category] ?? CATALOG_BRAND_PAGE
+  return category.brands.slice(0, limit)
+}
+
+function showMoreCatalogBrands(category: MachineCatalogCategory) {
+  const current = catalogBrandLimit.value[category.category] ?? CATALOG_BRAND_PAGE
+  catalogBrandLimit.value = { ...catalogBrandLimit.value, [category.category]: current + CATALOG_BRAND_PAGE }
+}
+
+// 目录总量 (页头展示"共 N 品牌 / M 机型", 让用户知道目录不是空的)
+const catalogTotals = computed(() => {
+  const categories = machineCatalog.value.categories
+  return {
+    brands: categories.reduce((sum, category) => sum + (category.brandCount ?? category.brands.length), 0),
+    models: categories.reduce((sum, category) => sum + (category.modelCount ?? 0), 0)
+  }
+})
 
 // 🔧 fix(2026-08-23 走查): 目录选中态 — 之前点击品牌/机型无任何视觉反馈
 //   (el-button text 无 active 样式), 用户不知道当前选中了什么。
@@ -598,12 +647,18 @@ async function loadMachineCatalog() {
   try {
     // 🔧 fix(2026-08-22 走查 P3-3): 目录 15.5MB JSON (gzip 4.2MB) 每次进页都拉取 → sessionStorage 缓存 30 分钟,
     //   配合后端 MemoryCache (30 分钟 TTL) 双重减少传输与构建开销。
-    const CACHE_KEY = 'machine-catalog-v1'
+    // 🔧 fix(2026-12-07 走查): key v1 → v2 — 目录结构变了 (只含有数据分类 + 品牌/机型计数),
+    //   浏览器里残留的 v1 缓存会让用户继续看到"5 个分类全空、机型都在 others"的旧数据。
+    const CACHE_KEY = 'machine-catalog-v2'
+    const LEGACY_CACHE_KEY = 'machine-catalog-v1'
+    try { sessionStorage.removeItem(LEGACY_CACHE_KEY) } catch { /* ignore */ }
     const cachedRaw = sessionStorage.getItem(CACHE_KEY)
     if (cachedRaw) {
       machineCatalog.value = JSON.parse(cachedRaw)
       return
     }
+    // 🔧 fix(2026-12-07 走查): 目录改为"首屏不阻塞" — 详情/搜索不该等目录。
+    //   onMounted 里不 await 本函数, 目录到达后由响应式补渲染左侧栏。
     machineCatalog.value = await publicSearchApi.machineCatalog()
     try { sessionStorage.setItem(CACHE_KEY, JSON.stringify(machineCatalog.value)) } catch { /* 超限忽略 */ }
     // 30 分钟后清除, 由下一次加载刷新
@@ -615,7 +670,7 @@ async function loadMachineCatalog() {
 }
 
 function selectMachine(category: string, brand?: string, model?: string) {
-  // 🔧 fix(审查): 程序性批量更新标志 — selectMachine 同时改 machineCategory + q,
+  // 🔧 fix(审查): 程序性批量更新标志 — selectMachine 同时改 machineCategory + 机型字段,
   //   watch(advancedForm)(立即) + watch(q)(500ms 防抖) 会触发两次 doSearch (用户实测 "快速显示两遍")
   //   setTimeout 0 是宏任务: watch 回调(微任务)执行时标志仍为 true → 跳过; 随后清除 → 后续手动输入不受影响
   programmaticUpdate = true
@@ -624,13 +679,75 @@ function selectMachine(category: string, brand?: string, model?: string) {
     Agriculture: 'agriculture', Commercial: 'commercial', Construction: 'construction',
     Industrial: 'industrial', others: 'others'
   }
-  advancedForm.machineCategory = categoryMap[category] || 'others'
-  q.value = [brand, model].filter(Boolean).join(' ')
+  advancedForm.machineCategory = categoryMap[category] || ''
+  // 🔧 fix(2026-12-07 走查): 目录点击改为机型条件过滤, 不再把品牌/型号塞进关键词框。
+  //   WHY: 原实现 q='CAT' 走全文检索, 会命中产品名/其它字段里含 CAT 的产品,
+  //     与"这台机器上适配的产品"语义不符; 且关键词框被覆盖, 用户已输入的条件被冲掉。
+  //   现改为 machineBrand / machineModel 精确过滤 (与高级搜索 8 字段同一套条件), 关键词保持不变可叠加。
+  advancedForm.machineBrand = brand || ''
+  advancedForm.machineModel = model || ''
   // 🔧 fix(2026-08-23 走查): 记录目录选中态供按钮高亮
   selectedCatalog.value = { category, brand, model }
   page.value = 1
   syncUrl()
   doSearch()
+}
+
+// 🔧 fix(2026-12-07 走查): 高级搜索 8 字段智能联想
+//   - 后端接口按字段返回 distinct 候选 (输入 ≥2 字符, 最多 20 条)
+//   - 前端 5 分钟 LRU 缓存: 同一前缀反复聚焦/清空不重复打接口
+//   - oemNo2 在正式数据中不存在 (后端也返回空), 字段保持禁用
+const TYPEAHEAD_CACHE_TTL_MS = 5 * 60 * 1000
+const typeaheadCache = new Map<string, { items: string[]; at: number }>()
+const EIGHT_FIELD_TO_TYPEAHEAD: Record<EightFieldKey, string> = {
+  oemBrand: 'oem-brand',
+  oemNo2: 'oem-no2',
+  oemNo3: 'oem-no3',
+  machineBrand: 'machine-brand',
+  machineModel: 'machine-model',
+  modelName: 'model-name',
+  engineBrand: 'engine-brand',
+  engineType: 'engine-type'
+}
+
+async function suggestEightField(
+  key: EightFieldKey,
+  query: string,
+  cb: (items: Array<{ value: string }>) => void
+) {
+  const keyword = query.trim()
+  // 少于 2 字符不请求: 后端会做全表 ILIKE, 也是接口自身的下限约定
+  if (key === 'oemNo2' || keyword.length < 2) {
+    cb([])
+    return
+  }
+  const cacheKey = `${key}:${keyword.toLowerCase()}`
+  const cached = typeaheadCache.get(cacheKey)
+  if (cached && Date.now() - cached.at < TYPEAHEAD_CACHE_TTL_MS) {
+    cb(cached.items.map((value) => ({ value })))
+    return
+  }
+  try {
+    const resp = await publicSearchApi.typeahead(EIGHT_FIELD_TO_TYPEAHEAD[key], keyword, 20)
+    const items = resp.items || []
+    typeaheadCache.set(cacheKey, { items, at: Date.now() })
+    // 缓存上限: 简单裁剪 (联想缓存不需要精确 LRU, 控制内存即可)
+    if (typeaheadCache.size > 300) {
+      const firstKey = typeaheadCache.keys().next().value
+      if (firstKey) typeaheadCache.delete(firstKey)
+    }
+    cb(items.map((value) => ({ value })))
+  } catch {
+    // 联想失败不打断搜索: 用户仍可手动输入完整值
+    cb([])
+  }
+}
+
+// el-autocomplete 的 fetch-suggestions 需要固定签名; 用工厂函数绑定字段名, 避免模板内联箭头函数丢类型
+function suggestionsFor(key: EightFieldKey) {
+  return (query: string, cb: (items: Array<{ value: string }>) => void) => {
+    void suggestEightField(key, query, cb)
+  }
 }
 
 // 取 _formatted 字段值 (后端高亮版本, 前端 sanitizeFormatted 双保险)
@@ -666,28 +783,55 @@ onBeforeUnmount(() => {
         v-if="hasMachineCatalog"
         class="hidden lg:block self-start sticky top-4 max-h-[calc(100vh-5rem)] overflow-y-auto border border-gray-200 p-3 dark:border-[var(--color-border)]"
         aria-label="机型分类目录"
+        data-testid="machine-catalog"
       >
-        <div class="text-sm font-medium pb-2 mb-2 border-b border-gray-200 dark:border-[var(--color-border)]">机型目录</div>
-        <section v-for="category in machineCatalog.categories" :key="category.category" class="py-2 border-b border-gray-100 last:border-b-0 dark:border-[var(--color-border-subtle)]">
+        <div class="pb-2 mb-2 border-b border-gray-200 dark:border-[var(--color-border)]">
+          <div class="text-sm font-medium">机型目录</div>
+          <div class="text-xs text-muted mt-1" data-testid="machine-catalog-summary">
+            共 {{ catalogTotals.brands }} 品牌 / {{ catalogTotals.models }} 机型
+          </div>
+        </div>
+        <!-- 🔧 fix(2026-12-07 走查): 目录内搜索 — 3,222 品牌靠滚动找不到, 输入品牌名直接过滤 -->
+        <el-input
+          v-model="catalogKeyword"
+          size="small"
+          clearable
+          placeholder="搜品牌"
+          class="!mb-2"
+          data-testid="machine-catalog-search"
+        />
+        <div v-if="catalogCategories.length === 0" class="py-3 text-xs text-muted">没有匹配的品牌</div>
+        <section
+          v-for="category in catalogCategories"
+          :key="category.category"
+          class="py-2 border-b border-gray-100 last:border-b-0 dark:border-[var(--color-border-subtle)]"
+          :data-category="category.category"
+        >
           <!-- 🔧 fix(2026-08-23 走查): 选中态高亮 — 选中分类/品牌/机型时按钮暗色底 + 主题色文字 -->
           <el-button
             text
             size="small"
             class="!px-0 !font-medium catalog-node"
             :class="{ 'is-selected': selectedCatalog?.category === category.category && !selectedCatalog?.brand }"
+            :title="`${category.category}: ${category.brandCount ?? category.brands.length} 品牌`"
+            :aria-label="category.category"
             @click="selectMachine(category.category)"
           >
             {{ category.category }}
+            <span class="text-xs text-muted font-normal ml-1">{{ category.brandCount ?? category.brands.length }}</span>
           </el-button>
-          <div v-for="brand in category.brands" :key="brand.brand" class="mt-1 text-xs">
+          <div v-for="brand in catalogBrandsOf(category)" :key="brand.brand" class="mt-1 text-xs">
             <el-button
               text
               size="small"
               class="!h-auto !px-0 catalog-node"
               :class="{ 'is-selected': selectedCatalog?.brand === brand.brand }"
+              :title="`${brand.brand}: ${brand.modelCount ?? brand.models.length} 机型`"
+              :aria-label="brand.brand"
               @click="toggleBrand(brand.brand); selectMachine(category.category, brand.brand)"
             >
               {{ brand.brand }}
+              <span class="text-[10px] text-muted font-normal">{{ brand.modelCount ?? brand.models.length }}</span>
             </el-button>
             <div v-if="brand.models.length && expandedBrands.has(brand.brand)" class="ml-2 mt-1 space-y-1">
               <el-button
@@ -703,6 +847,16 @@ onBeforeUnmount(() => {
               </el-button>
             </div>
           </div>
+          <!-- 分批渲染: 剩余品牌点"显示更多"再追加, 避免 3,222 个按钮一次性进 DOM -->
+          <el-button
+            v-if="!catalogSearching && category.brands.length > (catalogBrandLimit[category.category] ?? CATALOG_BRAND_PAGE)"
+            text
+            size="small"
+            class="!h-auto !px-0 mt-1 text-xs"
+            @click="showMoreCatalogBrands(category)"
+          >
+            显示更多 (+{{ Math.min(CATALOG_BRAND_PAGE, category.brands.length - (catalogBrandLimit[category.category] ?? CATALOG_BRAND_PAGE)) }})
+          </el-button>
         </section>
       </aside>
 
@@ -764,23 +918,32 @@ onBeforeUnmount(() => {
                   title="本次正式数据未提供 OEM NO.2，暂不能按此字段筛选"
                 >(暂无数据)</span>
               </label>
+              <!-- 🔧 fix(2026-12-07 走查): 8 字段接入智能联想。
+                   WHY: 用户反馈"展开高级搜索与筛选，里面的字段均没有智能联想功能"——
+                   百万级数据里手打机型品牌/型号/发动机型号几乎不可能命中。
+                   后端 /api/public/oem-catalog/typeahead 已按字段返回 distinct 候选 (≥2 字符)。
+                   候选来自正式 catalog 数据, 不引入新表; 输入 2 字符才请求, 带 5 分钟内存缓存。 -->
+              <el-autocomplete
+                v-if="field.key !== 'oemNo2'"
+                :id="`adv-${field.key}`"
+                v-model="advancedForm[field.key]"
+                :fetch-suggestions="suggestionsFor(field.key)"
+                :trigger-on-focus="false"
+                :debounce="250"
+                :placeholder="field.placeholder"
+                clearable
+                size="small"
+                class="!w-full"
+                :data-testid="`adv-autocomplete-${field.key}`"
+              />
               <el-input
-                v-if="field.key === 'oemNo2'"
+                v-else
                 :id="`adv-${field.key}`"
                 disabled
                 placeholder="—"
                 size="small"
                 class="!w-full"
                 data-testid="oem-no2-disabled-input"
-              />
-              <el-input
-                v-else
-                :id="`adv-${field.key}`"
-                v-model="advancedForm[field.key]"
-                :placeholder="field.placeholder"
-                clearable
-                size="small"
-                class="!w-full"
               />
             </div>
           </div>
@@ -838,16 +1001,21 @@ onBeforeUnmount(() => {
 
     <el-collapse v-if="hasMachineCatalog" class="mb-4 lg:hidden">
       <el-collapse-item title="机型目录" name="machine-catalog">
+        <div class="flex flex-wrap gap-2 mb-2">
+          <el-input v-model="catalogKeyword" size="small" clearable placeholder="搜品牌" style="width: 180px" />
+        </div>
         <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <section v-for="category in machineCatalog.categories" :key="category.category" class="min-w-0">
+          <section v-for="category in catalogCategories" :key="category.category" class="min-w-0">
             <el-button text size="small" class="!px-0 !font-medium" @click="selectMachine(category.category)">
               {{ category.category }}
+              <span class="text-xs text-muted font-normal ml-1">{{ category.brandCount ?? category.brands.length }}</span>
             </el-button>
-            <div v-for="brand in category.brands" :key="brand.brand" class="mt-1 text-xs">
+            <!-- 移动端同样分批: 全量 3,222 品牌会把移动端主线程卡死 -->
+            <div v-for="brand in catalogBrandsOf(category)" :key="brand.brand" class="mt-1 text-xs">
               <el-button text size="small" class="!h-auto !px-0" @click="selectMachine(category.category, brand.brand)">
                 {{ brand.brand }}
               </el-button>
-              <div v-if="brand.models.length" class="ml-2 flex flex-wrap gap-x-2">
+              <div v-if="brand.models.length && expandedBrands.has(brand.brand)" class="ml-2 flex flex-wrap gap-x-2">
                 <el-button
                   v-for="model in brand.models.slice(0, 8)"
                   :key="model"
@@ -860,6 +1028,15 @@ onBeforeUnmount(() => {
                 </el-button>
               </div>
             </div>
+            <el-button
+              v-if="!catalogSearching && category.brands.length > (catalogBrandLimit[category.category] ?? CATALOG_BRAND_PAGE)"
+              text
+              size="small"
+              class="!h-auto !px-0 mt-1 text-xs"
+              @click="showMoreCatalogBrands(category)"
+            >
+              显示更多
+            </el-button>
           </section>
         </div>
       </el-collapse-item>

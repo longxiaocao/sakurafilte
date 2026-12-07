@@ -14,12 +14,12 @@
 //   - "添加到白名单": 新建 cross_reference, 后端自动 sort_order = max+1, 新增即入白名单
 //   - "从白名单移除": 置 sort_order = 0 (产品本身不删, 仅不再优先展示)
 //   - 添加弹窗按 selectedBrand 过滤产品搜索 (adminProductApi.search 加 oemBrand 参数)
-import { ref, onMounted, reactive, onBeforeUnmount, computed } from 'vue'
+import { ref, onMounted, reactive, onBeforeUnmount, computed, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import draggable from 'vuedraggable'
-import { adminXrefApi, adminProductApi } from '@/api'
+import { adminXrefApi, adminProductApi, dictApi } from '@/api'
 import type {
   XrefBrandItem,
   XrefOem3Item,
@@ -34,13 +34,74 @@ const { t } = useI18n()
 const brands = ref<XrefBrandItem[]>([])
 const selectedBrand = ref<string>('')
 const loadingBrands = ref(false)
-// V3(2026-08-24): 品牌搜索 (本地过滤, 59 条无需防抖)
+// V3(2026-08-24): 品牌搜索 (本地过滤)
 const brandSearchQ = ref('')
 const filteredBrands = computed(() => {
   const q = brandSearchQ.value.trim().toLowerCase()
   if (!q) return brands.value
   return brands.value.filter((b) => b.brand.toLowerCase().includes(q))
 })
+
+// 🔧 fix(2026-12-07 走查): 品牌列表支持手工调序 (4,736 条)
+//   1) 分批渲染: 全量渲染 4,736 行 ≈ 2.4 万 DOM 节点, 滚动/输入都卡
+//   2) 拖拽调序: 拖完把"当前视图内原有的 sortOrder 槽位"按新顺序重新分配,
+//      只影响可见项, 不打乱未渲染/未命中的品牌
+//   3) 置顶: 4,736 条里把某个品牌拖到第一位不现实, 提供一键置顶 (取最小 sortOrder - 10)
+const BRAND_RENDER_PAGE = 80
+const brandVisibleLimit = ref(BRAND_RENDER_PAGE)
+const brandOrderSaving = ref(false)
+const brandView = ref<XrefBrandItem[]>([])
+let brandOrderSnapshot: XrefBrandItem[] = []
+
+watch(
+  [filteredBrands, brandVisibleLimit],
+  () => { brandView.value = filteredBrands.value.slice(0, brandVisibleLimit.value) },
+  { immediate: true }
+)
+watch(brandSearchQ, () => { brandVisibleLimit.value = BRAND_RENDER_PAGE })
+
+function moreBrands() {
+  brandVisibleLimit.value += BRAND_RENDER_PAGE
+}
+
+function onBrandDragStart() {
+  // 拖拽前快照: 用于取"被展示品牌的原有 sortOrder 槽位"
+  brandOrderSnapshot = [...brandView.value]
+}
+
+async function onBrandDragEnd() {
+  const slots = brandOrderSnapshot.map((b) => b.sortOrder).sort((a, b) => a - b)
+  if (slots.length === 0) return
+  const items = brandView.value
+    .map((b, idx) => ({ id: b.id as number, sortOrder: slots[idx] }))
+    .filter((item) => typeof item.id === 'number')
+  if (items.length === 0) return
+  await saveBrandOrder(items)
+}
+
+async function saveBrandOrder(items: Array<{ id: number; sortOrder: number }>) {
+  brandOrderSaving.value = true
+  try {
+    await dictApi.oemBrands.reorder(items)
+    const orderMap = new Map(items.map((item) => [item.id, item.sortOrder]))
+    brands.value = brands.value
+      .map((b) => (b.id != null && orderMap.has(b.id) ? { ...b, sortOrder: orderMap.get(b.id)! } : b))
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.brand.localeCompare(b.brand))
+    ElMessage.success(t('admin.xrefreorder.success_brand_order'))
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || e?.message || t('admin.xrefreorder.err_save_brand_order'))
+    await loadBrands()
+  } finally {
+    brandOrderSaving.value = false
+  }
+}
+
+// 置顶: 单条 reorder 把品牌放到列表最前 (取当前最小 sortOrder - 10), 不触碰其它品牌
+async function pinBrand(b: XrefBrandItem) {
+  if (b.id == null) return
+  const minSort = brands.value.reduce((min, item) => Math.min(min, item.sortOrder), Number.MAX_SAFE_INTEGER)
+  await saveBrandOrder([{ id: b.id, sortOrder: minSort - 10 }])
+}
 
 // ===== OEM 3 列表状态 (V24-F86: 加分页 + 搜索) =====
 const oemList = ref<XrefOem3Item[]>([])
@@ -74,6 +135,40 @@ const form = reactive({
 // product 联想 (el-select remote)
 const productOptions = ref<ProductListItem[]>([])
 const productLoading = ref(false)
+
+// 🔧 fix(2026-12-07 走查): 添加弹窗内的"本品牌已有"选择器
+//   WHY: 用户反馈添加界面应该先展示这个品牌已有的 OEM 3/产品, 并能搜索挑选;
+//     原来只能在全库产品里按 MR.1/产品名盲搜, 品牌下的维护与新增是割裂的。
+const brandItemOptions = ref<XrefOem3Item[]>([])
+const brandItemLoading = ref(false)
+const pickedBrandItemId = ref<number | null>(null)
+
+async function searchBrandItems(q: string) {
+  if (!selectedBrand.value) { brandItemOptions.value = []; return }
+  brandItemLoading.value = true
+  try {
+    const resp = await adminXrefApi.listByBrand(selectedBrand.value, {
+      page: 1,
+      pageSize: 20,
+      q: q?.trim() || undefined
+    })
+    brandItemOptions.value = resp.items
+  } catch {
+    brandItemOptions.value = []
+  } finally {
+    brandItemLoading.value = false
+  }
+}
+
+function onBrandItemSelected(itemId: number | null) {
+  if (itemId == null) return
+  const item = brandItemOptions.value.find((it) => it.id === itemId)
+  if (!item) return
+  // 选中已有条目 → 直接带出产品与 OEM 3 (productId 由后端列表返回)
+  if (item.productId) form.productId = item.productId
+  form.oemNo3 = item.oemNo3
+  form.isPublished = item.isPublished
+}
 
 // ===== 加载 Brand 列表 =====
 async function loadBrands() {
@@ -259,7 +354,11 @@ function openCreateDialog() {
   form.isPublished = true
   form.rowVersion = 0
   productOptions.value = []
+  pickedBrandItemId.value = null
   dialogVisible.value = true
+  // 🔧 fix(2026-12-07 走查): 打开即展示"本品牌已有 OEM 3/产品", 用户可直接挑,
+  //   不用先去全库产品里盲搜 (原弹窗只有空搜索框, 用户反馈"应该展示这个品牌的东西")。
+  void searchBrandItems('')
 }
 
 // ===== V24-F86: 编辑弹窗 (拉取详情回填) =====
@@ -289,8 +388,7 @@ async function openEditDialog(item: XrefOem3Item) {
   }
 }
 
-// ===== V24-F86: product 联想 (复用 adminProductApi.search, 多字段模糊查询) =====
-//   🔧 P0 fix: 移除 oemBrand 过滤, 让用户能搜索所有产品
+// ===== V24-F86: product 联想 (复用 adminProductApi.search, 多字段模糊查询) =====//   🔧 P0 fix: 移除 oemBrand 过滤, 让用户能搜索所有产品
 //   原因: cross_references.oem_brand 独立于 products.oem_brand, 一个产品可关联到多个品牌
 //   (如产品 A 可在 Donaldson 下有 OEM 3 号 DON-001, 也可在 FLEETGUARD 下有 FLT-001)
 //   之前按 oemBrand 过滤导致新品牌 (如 FLEETGUARD) 下搜索返回空, 用户无法添加白名单
@@ -570,33 +668,72 @@ onBeforeUnmount(() => {
             </template>
           </el-input>
         </div>
-        <div v-loading="loadingBrands" class="overflow-auto flex-1" style="max-height: calc(100vh - 250px);">
+        <div v-loading="loadingBrands || brandOrderSaving" class="overflow-auto flex-1" style="max-height: calc(100vh - 250px);">
           <el-skeleton v-if="loadingBrands && brands.length === 0" :rows="4" animated class="p-2" />
-          <div
-            v-for="b in filteredBrands"
-            v-else
-            :key="b.brand"
-            class="px-3 py-2 border-b border-gray-100 cursor-pointer hover:bg-gray-50 flex items-center justify-between group dark:border-[var(--color-border-subtle)] dark:hover:bg-[var(--color-bg-hover)]"
-            :class="{ 'bg-blue-50 border-l-2 border-l-blue-500': b.brand === selectedBrand, 'dark:bg-[var(--color-bg-hover)] dark:border-l-[var(--color-accent)]': b.brand === selectedBrand }"
-            @click="selectBrand(b.brand)"
-          >
-            <div class="flex-1 min-w-0">
-              <div class="text-sm truncate">{{ b.brand }}</div>
-              <div class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">{{ t('admin.xrefreorder.brand_whitelist_count', { count: b.oem3Count, sortOrder: b.sortOrder }) }}</div>
+          <template v-else>
+            <div class="px-3 py-1 text-[11px] text-gray-400 dark:text-[var(--color-text-muted)]">
+              {{ t('admin.xrefreorder.brand_drag_hint') }}
             </div>
-            <!-- V3(2026-08-24): 移除品牌 (软删) — hover 显示, 不与选中冲突 -->
-            <el-button
-              v-if="b.brand !== selectedBrand"
-              size="small"
-              text
-              type="danger"
-              class="opacity-0 group-hover:opacity-100 !ml-1"
-              :aria-label="t('admin.xrefreorder.remove_brand', { brand: b.brand })"
-              @click.stop="removeBrand(b.brand)"
+            <!-- 🔧 fix(2026-12-07 走查): 品牌支持拖拽调序 + 一键置顶。
+                 搜索命中时禁用拖拽 (过滤后的顺序不等于全局顺序, 拖了会错乱)。 -->
+            <draggable
+              v-model="brandView"
+              item-key="brand"
+              handle=".brand-drag-handle"
+              :animation="180"
+              ghost-class="opacity-50"
+              :disabled="!!brandSearchQ"
+              @start="onBrandDragStart"
+              @end="onBrandDragEnd"
             >
-              ×
-            </el-button>
-          </div>
+              <template #item="{ element: b }">
+                <div
+                  class="px-2 py-2 border-b border-gray-100 cursor-pointer hover:bg-gray-50 flex items-center justify-between group dark:border-[var(--color-border-subtle)] dark:hover:bg-[var(--color-bg-hover)]"
+                  :class="{ 'bg-blue-50 border-l-2 border-l-blue-500': b.brand === selectedBrand, 'dark:bg-[var(--color-bg-hover)] dark:border-l-[var(--color-accent)]': b.brand === selectedBrand }"
+                  :data-brand="b.brand"
+                  @click="selectBrand(b.brand)"
+                >
+                  <span
+                    v-if="!brandSearchQ"
+                    class="brand-drag-handle cursor-move text-gray-300 mr-1 hover:text-gray-600 dark:text-[var(--color-text-muted)]"
+                    :aria-label="t('admin.xrefreorder.brand_drag_hint')"
+                  >⋮⋮</span>
+                  <div class="flex-1 min-w-0">
+                    <div class="text-sm truncate">{{ b.brand }}</div>
+                    <div class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">{{ t('admin.xrefreorder.brand_whitelist_count', { count: b.oem3Count, sortOrder: b.sortOrder }) }}</div>
+                  </div>
+                  <!-- 一键置顶: 4,736 条里拖到第一位不现实 -->
+                  <el-button
+                    size="small"
+                    text
+                    class="opacity-0 group-hover:opacity-100 !ml-1"
+                    :aria-label="t('admin.xrefreorder.pin_brand', { brand: b.brand })"
+                    :title="t('admin.xrefreorder.pin_brand', { brand: b.brand })"
+                    @click.stop="pinBrand(b)"
+                  >
+                    ↑
+                  </el-button>
+                  <!-- V3(2026-08-24): 移除品牌 (软删) — hover 显示, 不与选中冲突 -->
+                  <el-button
+                    v-if="b.brand !== selectedBrand"
+                    size="small"
+                    text
+                    type="danger"
+                    class="opacity-0 group-hover:opacity-100 !ml-1"
+                    :aria-label="t('admin.xrefreorder.remove_brand', { brand: b.brand })"
+                    @click.stop="removeBrand(b.brand)"
+                  >
+                    ×
+                  </el-button>
+                </div>
+              </template>
+            </draggable>
+            <div v-if="filteredBrands.length > brandView.length" class="p-2 text-center">
+              <el-button size="small" text type="primary" @click="moreBrands">
+                {{ t('admin.xrefreorder.show_more_brands', { shown: brandView.length, total: filteredBrands.length }) }}
+              </el-button>
+            </div>
+          </template>
           <div v-if="!loadingBrands && filteredBrands.length === 0" class="p-4 text-center text-gray-400 text-sm dark:text-[var(--color-text-muted)]">
             {{ brandSearchQ ? t('admin.xrefreorder.no_brand_match') : t('admin.xrefreorder.no_brand_data') }}
           </div>
@@ -705,6 +842,32 @@ onBeforeUnmount(() => {
         <!-- 当前品牌 (只读显示, 不可编辑, 自动取 selectedBrand) -->
         <el-form-item :label="t('admin.xrefreorder.field_current_brand')">
           <span class="text-sm font-medium">{{ form.oemBrand || selectedBrand || '-' }}</span>
+        </el-form-item>
+        <!-- 🔧 fix(2026-12-07 走查): 先给"本品牌已有", 再给"全库搜索", 两段式添加 -->
+        <el-form-item v-if="dialogMode === 'create'" :label="t('admin.xrefreorder.field_brand_existing')">
+          <el-select
+            v-model="pickedBrandItemId"
+            filterable
+            remote
+            clearable
+            :remote-method="searchBrandItems"
+            :loading="brandItemLoading"
+            :placeholder="t('admin.xrefreorder.brand_existing_placeholder')"
+            :no-data-text="t('admin.xrefreorder.brand_existing_no_data')"
+            style="width: 100%"
+            data-testid="brand-existing-select"
+            @change="onBrandItemSelected"
+          >
+            <el-option
+              v-for="it in brandItemOptions"
+              :key="it.id"
+              :label="`${it.oemNo3}${it.mr1 ? ' · ' + it.mr1 : ''}`"
+              :value="it.id"
+            />
+          </el-select>
+          <div class="text-xs text-gray-400 mt-1 dark:text-[var(--color-text-muted)]">
+            {{ t('admin.xrefreorder.brand_existing_hint') }}
+          </div>
         </el-form-item>
         <el-form-item :label="t('admin.xrefreorder.field_product')">
           <!-- V3(2026-08-24): 产品搜索选择 (remote) — 选产品后自动填 OEM 3/2, 无需记忆 ID -->

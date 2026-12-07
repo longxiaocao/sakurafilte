@@ -148,7 +148,10 @@ public static class PublicOemCatalogEndpoints
                                OR regexp_replace(lower(a.engine_type), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%')
                     )
                     """;
-            var where = $"""
+            // WHY 拆分 whereCore / whereDim:
+            //   尺寸条件依赖 LATERAL 里的 e.specs (每行 jsonb 拼接, 代价高)；
+            //   无线尺寸条件时计数与筛选都不该为 4.8 万行都算一遍 specs。
+            var whereCore = $"""
                 WHERE {queryPredicate}
                   AND (CAST(@oem_brand AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_cross_references x WHERE x.oem_product_id=p.id
                     AND NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b WHERE b.brand=x.oem_brand AND b.deleted_at IS NOT NULL)
@@ -164,6 +167,8 @@ public static class PublicOemCatalogEndpoints
                   AND (CAST(@engine_type AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.engine_type), '[^[:alnum:]]', '', 'g') LIKE '%' || @engine_type || '%'))
                   AND (CAST(@machine_category AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a JOIN catalog.oem_machine_dictionary d ON d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled WHERE a.oem_product_id=p.id AND d.machine_category=@machine_category))
                   AND (CAST(@type AS text) IS NULL OR regexp_replace(lower(p.product_category), '[^[:alnum:]]', '', 'g')=@type)
+                """;
+            var whereDim = $"""
                   AND (CAST(@d1 AS numeric) IS NULL OR catalog.spec_number(e.specs, 'd1') BETWEEN @d1 - @tolerance AND @d1 + @tolerance)
                   AND (CAST(@d2 AS numeric) IS NULL OR catalog.spec_number(e.specs, 'd2') BETWEEN @d2 - @tolerance AND @d2 + @tolerance)
                   AND (CAST(@d3 AS numeric) IS NULL OR catalog.spec_number(e.specs, 'd3') BETWEEN @d3 - @tolerance AND @d3 + @tolerance)
@@ -173,19 +178,31 @@ public static class PublicOemCatalogEndpoints
                   AND (CAST(@h3 AS numeric) IS NULL OR catalog.spec_number(e.specs, 'h3') BETWEEN @h3 - @tolerance AND @h3 + @tolerance)
                   AND (CAST(@h4 AS numeric) IS NULL OR catalog.spec_number(e.specs, 'h4') BETWEEN @h4 - @tolerance AND @h4 + @tolerance)
                 """;
-            const string from = """
+            // 尺寸条件是否需要 specs (决定要不要 join overrides + LATERAL)
+            var hasDimensionFilter = request.D1 is not null || request.D2 is not null || request.D3 is not null || request.D4 is not null
+                || request.H1 is not null || request.H2 is not null || request.H3 is not null || request.H4 is not null;
+            const string fromBase = """
                 FROM catalog.oem_products p
+                """;
+            const string fromSpecs = """
                 LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id=p.id
                 CROSS JOIN LATERAL (SELECT p.spec_payload || jsonb_strip_nulls(jsonb_build_object(
                     'd1',o.override_values->'d1','d2',o.override_values->'d2','d3',o.override_values->'d3','d4',o.override_values->'d4',
                     'h1',o.override_values->'h1','h2',o.override_values->'h2','h3',o.override_values->'h3','h4',o.override_values->'h4',
                     'media',o.override_values->'media','media_model',o.override_values->'mediaModel')) AS specs) e
                 """;
+            var whereForFilter = hasDimensionFilter ? whereCore + whereDim : whereCore;
+            var fromForFilter = hasDimensionFilter ? fromBase + fromSpecs : fromBase;
 
-            await using var countCommand = dataSource.CreateCommand("SELECT COUNT(*) " + from + " " + where);
+            await using var countCommand = dataSource.CreateCommand("SELECT COUNT(*) " + fromForFilter + " " + whereForFilter);
             AddParameters(countCommand, filters, request, tolerance);
             var total = (long)(await countCommand.ExecuteScalarAsync(ct) ?? 0L);
 
+            // WHY 先 MATERIALIZED 出命中产品 id 再排序:
+            //   原写法 ORDER BY p.oem_no_1_normalized 会让 PG 走 oem_products 排序索引 + 半连接，
+            //   过滤条件在 join filter 里逐条重算 → 实测 Rows Removed by Join Filter 1.45 亿行、18.2s
+            //   (2026-12-07 走查: 点左侧机型分类「很久才出来」的根因)。
+            var matchedCte = "WITH matched AS MATERIALIZED (SELECT p.id " + fromForFilter + " " + whereForFilter + ") ";
             var sql = """
                 SELECT p.id, p.oem_no_1_normalized, p.oem_no_1_display,
                        COALESCE(o.override_values->>'productName1', p.product_name_candidates->>0, ''), COALESCE(p.product_category, ''),
@@ -203,7 +220,15 @@ public static class PublicOemCatalogEndpoints
                                  WHERE a.oem_product_id=p.id), '[]'::jsonb),
                        (SELECT i.image_key FROM catalog.oem_product_images i WHERE i.oem_product_id=p.id AND i.slot=1),
                        catalog.spec_number(e.specs, 'd1'), catalog.spec_number(e.specs, 'h1')
-                """ + from + " " + where + " ORDER BY p.oem_no_1_normalized LIMIT @limit OFFSET @offset";
+                """ + """
+                FROM matched m
+                JOIN catalog.oem_products p ON p.id = m.id
+                """ + fromSpecs + """
+                ORDER BY p.oem_no_1_normalized LIMIT @limit OFFSET @offset
+                """;
+            // CTE 放在 select 之外拼接: 契约测试按 `var sql = """` 到 `+ from` 取 select 片段,
+            //   保持 select 列表连续, 不把过滤条件塞进 select 中间。
+            sql = matchedCte + sql;
             await using var command = dataSource.CreateCommand(sql);
             AddParameters(command, filters, request, tolerance);
             command.Parameters.AddWithValue("limit", pageSize);

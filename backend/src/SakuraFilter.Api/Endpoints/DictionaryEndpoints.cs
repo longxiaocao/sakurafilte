@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using SakuraFilter.Api.Extensions;
 using SakuraFilter.Api.Services;
 using SakuraFilter.Core.Interfaces;
@@ -142,9 +143,16 @@ public static class DictionaryEndpoints
         }).WithName("AdminRestoreOemBrand").RequireAuthorization("Operator");
 
         g.MapPost("/reorder", async (
-            OemBrandReorderRequest body, OemBrandDictService svc, HttpContext ctx, CancellationToken ct) =>
+            OemBrandReorderRequest body, OemBrandDictService svc, IMemoryCache cache, HttpContext ctx, CancellationToken ct) =>
         {
-            try { await svc.ReorderOemBrandsAsync(body.Items, ct); return Results.Ok(new { updated = body.Items?.Count ?? 0 }); }
+            try
+            {
+                await svc.ReorderOemBrandsAsync(body.Items, ct);
+                // 🔧 fix(2026-12-07 走查): 品牌顺序变更后清 OEM 白名单页的品牌列表缓存 (5 分钟 TTL),
+                //   否则管理员拖完顺序, 刷新页面仍看到旧次序 (cache key 见 AdminXrefReorderEndpoints)。
+                cache.Remove("xref.brands.list");
+                return Results.Ok(new { updated = body.Items?.Count ?? 0 });
+            }
             catch (ArgumentException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
             catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
         }).WithName("AdminReorderOemBrands").RequireAuthorization("Operator");

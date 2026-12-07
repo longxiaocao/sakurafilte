@@ -53,10 +53,13 @@ public static class AdminXrefReorderEndpoints
                 join x in db.CrossReferences.AsNoTracking()
                     on b.Brand equals x.OemBrand into bx
                 from x in bx.DefaultIfEmpty()
-                group x by new { b.Brand, b.SortOrder } into g
+                group x by new { b.Id, b.Brand, b.SortOrder } into g
                 orderby g.Key.SortOrder, g.Key.Brand
                 select new
                 {
+                    // 🔧 fix(2026-12-07 走查): 返回字典 id — 品牌列表需要支持拖拽调整展示顺序,
+                    //   重排接口按 id 定位 (brand 大小写/空格历史上不唯一, 不能用 name 作主键)。
+                    id = g.Key.Id,
                     brand = g.Key.Brand,
                     sortOrder = g.Key.SortOrder,
                     oem3Count = g.Count(x => x != null && !x.IsDiscontinued && x.IsWhitelisted)
@@ -249,6 +252,9 @@ public static class AdminXrefReorderEndpoints
                         select new
                         {
                             id = x.Id,  // 🔧 fix: 联调发现 oemNo3 不唯一, 必须用 Id 主键定位
+                            // 🔧 fix(2026-12-07 走查): 暴露 productId — 添加白名单弹窗要能从"本品牌已有产品"里选,
+                            //   选中后直接带出 productId, 不必再到全库产品搜索里二次查找。
+                            productId = x.ProductId,
                             oemNo3 = x.OemNo3,
                             sortOrder = x.SortOrder,
                             mr1 = p.Mr1,
