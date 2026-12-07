@@ -181,9 +181,9 @@ public static class PublicOemCatalogEndpoints
             // 尺寸条件是否需要 specs (决定要不要 join overrides + LATERAL)
             var hasDimensionFilter = request.D1 is not null || request.D2 is not null || request.D3 is not null || request.D4 is not null
                 || request.H1 is not null || request.H2 is not null || request.H3 is not null || request.H4 is not null;
-            const string fromBase = """
-                FROM catalog.oem_products p
-                """;
+            // ⚠️ C# 原始字符串 ("""...""") 的内容不含结尾换行 — 拼接时必须显式补 "\n",
+            //   否则会出现 "...h1')FROM matched m" / "m.idLEFT JOIN" 这类语法错误 (2026-12-07 实测 500)。
+            const string fromBase = "FROM catalog.oem_products p";
             const string fromSpecs = """
                 LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id=p.id
                 CROSS JOIN LATERAL (SELECT p.spec_payload || jsonb_strip_nulls(jsonb_build_object(
@@ -191,8 +191,8 @@ public static class PublicOemCatalogEndpoints
                     'h1',o.override_values->'h1','h2',o.override_values->'h2','h3',o.override_values->'h3','h4',o.override_values->'h4',
                     'media',o.override_values->'media','media_model',o.override_values->'mediaModel')) AS specs) e
                 """;
-            var whereForFilter = hasDimensionFilter ? whereCore + whereDim : whereCore;
-            var fromForFilter = hasDimensionFilter ? fromBase + fromSpecs : fromBase;
+            var whereForFilter = hasDimensionFilter ? whereCore + "\n" + whereDim : whereCore;
+            var fromForFilter = hasDimensionFilter ? fromBase + "\n" + fromSpecs : fromBase;
 
             await using var countCommand = dataSource.CreateCommand("SELECT COUNT(*) " + fromForFilter + " " + whereForFilter);
             AddParameters(countCommand, filters, request, tolerance);
@@ -202,7 +202,7 @@ public static class PublicOemCatalogEndpoints
             //   原写法 ORDER BY p.oem_no_1_normalized 会让 PG 走 oem_products 排序索引 + 半连接，
             //   过滤条件在 join filter 里逐条重算 → 实测 Rows Removed by Join Filter 1.45 亿行、18.2s
             //   (2026-12-07 走查: 点左侧机型分类「很久才出来」的根因)。
-            var matchedCte = "WITH matched AS MATERIALIZED (SELECT p.id " + fromForFilter + " " + whereForFilter + ") ";
+            var matchedCte = "WITH matched AS MATERIALIZED (SELECT p.id " + fromForFilter + "\n" + whereForFilter + ") ";
             var sql = """
                 SELECT p.id, p.oem_no_1_normalized, p.oem_no_1_display,
                        COALESCE(o.override_values->>'productName1', p.product_name_candidates->>0, ''), COALESCE(p.product_category, ''),
@@ -220,10 +220,10 @@ public static class PublicOemCatalogEndpoints
                                  WHERE a.oem_product_id=p.id), '[]'::jsonb),
                        (SELECT i.image_key FROM catalog.oem_product_images i WHERE i.oem_product_id=p.id AND i.slot=1),
                        catalog.spec_number(e.specs, 'd1'), catalog.spec_number(e.specs, 'h1')
-                """ + """
+                """ + "\n" + """
                 FROM matched m
                 JOIN catalog.oem_products p ON p.id = m.id
-                """ + fromSpecs + """
+                """ + "\n" + fromSpecs + "\n" + """
                 ORDER BY p.oem_no_1_normalized LIMIT @limit OFFSET @offset
                 """;
             // CTE 放在 select 之外拼接: 契约测试按 `var sql = """` 到 `+ from` 取 select 片段,
