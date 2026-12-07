@@ -4,11 +4,10 @@ name: Perf Regression
 # 对照 PERF_BASELINE 红线 (搜索 P95<200ms / typeahead max<100ms), 越线即失败并触发 GitHub 告警。
 # 阈值与判定逻辑见 spike-test/perf_regression.py。
 #
-# 运行目标: 在 perf 机器上注册的自托管 runner (标签 self-hosted + perf),
-#   该机器已常驻完整数据栈 (postgres/meili/backend, 含 1M+ ETL 与 typeahead_dict)。
-#   一次性注册: 仓库 Settings -> Actions -> Runners -> New self-hosted runner,
-#   按指引在该机执行 ./config.cmd --labels perf (Windows) 或 ./config.sh --labels perf (Linux) 与 run。
-#   若 runner 已含最新代码可跳过 "重建 backend"; 默认用 standing 栈直接压测。
+# 运行目标: 本机 (Windows) 注册的自托管 runner, 标签 self-hosted + perf。
+#   该机常驻完整数据栈 (postgres/meili/backend, 含 1M+ ETL 与 typeahead_dict),
+#   同时也承载生产检验环境与 E2E 栈, 因此 perf 栈使用独立端口段与 E2E 栈互不冲突。
+#   注册方式见本文件下方「自托管 runner 注册」一节。
 #
 # 网络适配(不进仓库): 若 runner 机直连 github.com 不稳定, 在该机本地配置
 #   git config --global url."https://ghfast.top/https://github.com/".insteadOf "https://github.com/"
@@ -20,15 +19,15 @@ on:
       base_url:
         description: 'Backend base URL to benchmark'
         required: false
-        default: 'http://localhost:55148'
+        default: 'http://localhost:25148'
       perf_dir:
         description: 'Perf compose stack directory on the runner machine'
         required: false
-        default: '/f/sakurafilter-perf'
+        default: 'F:/sakurafilter-perf'
       code_dir:
         description: 'Backend source repo directory on the runner machine (rebuild only)'
         required: false
-        default: '/f/sakurafilter-real'
+        default: 'F:/sakurafilter-real'
       rebuild_backend:
         description: 'Rebuild & redeploy latest backend before benchmark'
         type: boolean
@@ -49,10 +48,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 自托管 runner 镜像不自带 Python, 且本机无系统级 Python 安装。
+      # 用 setup-python 在 runner 上装一份隔离解释器, 保证 `python` 可用。
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: 确保依赖栈运行
         shell: bash
         run: |
-          cd "${{ github.event.inputs.perf_dir || '/f/sakurafilter-perf' }}"
+          cd "${{ github.event.inputs.perf_dir || 'F:/sakurafilter-perf' }}"
+          # overlay 优先取仓库内版本 (随代码演进, 避免本机副本长期漂移导致端口/配置失配);
+          # 本机目录没有时回退到本机副本。
+          if [ -f "$GITHUB_WORKSPACE/docker-compose.perf.yml" ]; then
+            cp "$GITHUB_WORKSPACE/docker-compose.perf.yml" ./docker-compose.perf.yml
+            cp "$GITHUB_WORKSPACE/prometheus.perf.yml" ./prometheus.perf.yml
+            echo "使用仓库内 perf overlay"
+          else
+            echo "使用本机 perf overlay"
+          fi
           docker compose -p sakurafilter-perf -f docker-compose.yml -f docker-compose.perf.yml --env-file .env.perf up -d postgres minio meilisearch backend prometheus
           echo "等待 backend healthy ..."
           for i in $(seq 1 30); do
@@ -65,22 +80,22 @@ jobs:
         if: ${{ github.event.inputs.rebuild_backend == 'true' }}
         shell: bash
         run: |
-          cd "${{ github.event.inputs.code_dir || '/f/sakurafilter-real' }}"
+          cd "${{ github.event.inputs.code_dir || 'F:/sakurafilter-real' }}"
           docker build -t sakurafilter-backend:latest -f backend/Dockerfile backend
-          cd "${{ github.event.inputs.perf_dir || '/f/sakurafilter-perf' }}"
+          cd "${{ github.event.inputs.perf_dir || 'F:/sakurafilter-perf' }}"
           docker compose -p sakurafilter-perf -f docker-compose.yml -f docker-compose.perf.yml --env-file .env.perf up -d --force-recreate backend
 
       - name: 预热 (触发基数缓存/连接池)
         shell: bash
         run: |
-          curl -s -X POST "${{ github.event.inputs.base_url || 'http://localhost:55148' }}/api/public/search/aggregate"             -H 'Content-Type: application/json'             -d '{"page":1,"pageSize":20,"q":"oil","tolerance":5}' > /dev/null
+          curl -s -X POST "${{ github.event.inputs.base_url || 'http://localhost:25148' }}/api/public/search/aggregate"             -H 'Content-Type: application/json'             -d '{"page":1,"pageSize":20,"q":"oil","tolerance":5}' > /dev/null
           sleep 2
 
       - name: 运行回归检测
         shell: bash
         env:
-          BASE_URL: ${{ github.event.inputs.base_url || 'http://localhost:55148' }}
-        run: python3 spike-test/perf_regression.py --rounds 10
+          BASE_URL: ${{ github.event.inputs.base_url || 'http://localhost:25148' }}
+        run: python spike-test/perf_regression.py --rounds 10
 
       - name: 上传报告
         if: always()

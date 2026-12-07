@@ -3,9 +3,11 @@
 # 响应格式: {"count":N,"items":[...]}
 # 重构说明 (2026-08-20): 原 benchmark 逻辑在模块顶层, import 即执行, 无法被 CI 复用。
 #   现改为 main() + __main__ 守卫, 支持 --base / --json, 供 perf_regression.py 调用。
-import json, time, urllib.request, statistics, sys, argparse, urllib.parse
+import json, time, urllib.request, statistics, sys, argparse, urllib.parse, os
 
-BASE = "http://localhost:55148"
+# 端口约定 (2026-12-07): perf 栈与本机 E2E 栈端口隔离后, perf backend 为 25148。
+# 可用 BASE_URL 环境变量或 --base 覆盖。
+BASE = os.environ.get('BASE_URL', "http://localhost:25148")
 
 # field -> 取样 query (尽量命中, 也覆盖高基数字段)
 FIELDS = {

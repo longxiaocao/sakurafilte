@@ -1,7 +1,8 @@
 """聚合搜索压测 (生产前台主路径 POST /api/public/search/aggregate)
 2026-08-16: 前端用户主路径是 /search/aggregate, 旧 /api/search 仅为降级/遗留路径,
   故压测应打 aggregate 端点才反映生产真实性能 (含 EnrichFromPgAsync 富化缓存).
-用法: BASE_URL=http://localhost:55148 python spike-test/_bench_aggregate.py [--rounds 10]
+2026-12-07: perf 栈与本机 E2E 栈端口隔离后, perf backend 为 25148 (可用 BASE_URL 覆盖)。
+用法: BASE_URL=http://localhost:25148 python spike-test/_bench_aggregate.py [--rounds 10]
 """
 import argparse, json, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
