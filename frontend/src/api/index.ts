@@ -967,6 +967,10 @@ export const dictApi = {
     // 待裁决清单导出 (迁移 060): 交给数据方按「源表行号」补录品类, 补完重跑派生即自动归类
     unclassifiedExport(): Promise<Blob> {
       return http.get('/admin/dict/types/unclassified/export', { responseType: 'blob' }).then((r) => r.data)
+    },
+    // 重跑产品族派生 (迁移 061): 补录/改名后一键归位, 不必等下一次发版
+    refreshFamilies(): Promise<{ changed: number }> {
+      return http.post('/admin/dict/types/refresh-families').then((r) => r.data)
     }
   },
   // ===== P2.2: OEM 3 =====

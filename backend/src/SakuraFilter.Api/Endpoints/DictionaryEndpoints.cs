@@ -630,6 +630,14 @@ public static class DictionaryEndpoints
             return Results.Text(sb.ToString(), "text/csv; charset=utf-8");
         }).WithName("AdminExportUnclassifiedProducts").RequireAuthorization("ReadOnly");
 
+        // 重跑产品族派生 (迁移 061): 补录/改名后点一次就把产品归位, 不必等下一次发版。
+        // WHY 需要显式入口: 派生函数在此之前只在迁移里跑过, 补录完没有收敛路径。
+        g.MapPost("/refresh-families", async (TypeDictService svc, CancellationToken ct) =>
+        {
+            var changed = await svc.RefreshProductFamiliesAsync(ct);
+            return Results.Ok(new { changed });
+        }).WithName("AdminRefreshProductFamilies").RequireAuthorization("Operator");
+
         g.MapPost("/", async (
             TypeCreateRequest body, TypeDictService svc, HttpContext ctx, CancellationToken ct) =>
         {

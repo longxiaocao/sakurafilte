@@ -25,6 +25,18 @@ public sealed class OemCatalogPublishService
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        // 🔧 fix(060/061): 发布完成后必须重跑产品族派生。
+        //   WHY: publish_oem_clean_batch 只负责把 staging 合入 catalog, 不派生 product_category。
+        //   在 061 之前派生函数只在迁移里被调用过 —— 新导入的产品会全部停在默认值 'others',
+        //   要等下一次发版才被归类。本步把派生接进导入链路, 导入即归类。
+        //   实测全量派生 4.4s (48,733 产品 + 529k xref 名称), 相对于分钟级的发布可忽略。
+        await using (var refresh = new NpgsqlCommand(
+            "SELECT catalog.refresh_product_families();", connection))
+        {
+            refresh.CommandTimeout = PublishCommandTimeoutSeconds;
+            await refresh.ExecuteNonQueryAsync(cancellationToken);
+        }
+
         const string reportSql = """
             SELECT batch_id, status, oem_product_rows, cross_reference_rows, machine_application_rows
             FROM catalog.oem_import_runs

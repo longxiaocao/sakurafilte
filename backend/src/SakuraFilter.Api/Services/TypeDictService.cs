@@ -151,6 +151,21 @@ public class TypeDictService : BaseDictService<DictType>
         return JsonSerializer.Deserialize<List<UnclassifiedSummaryRow>>(json.FirstOrDefault() ?? "[]")
                ?? new List<UnclassifiedSummaryRow>();
     }
+
+    /// <summary>
+    /// 重跑产品族派生 (迁移 061)。
+    /// WHY 需要显式入口: 派生函数此前只在迁移里被调用过, 补录名称/后台改名之后没有任何
+    ///   触发点 —— 待裁决队列只能靠下一次发版收敛。该入口把它变成一次点击。
+    /// 返回实际变更的产品数, 便于后台提示"本次归类了多少条"。
+    /// </summary>
+    public async Task<long> RefreshProductFamiliesAsync(CancellationToken ct = default)
+    {
+        var rows = await _db.Database
+            .SqlQueryRaw<long>("SELECT catalog.refresh_product_families() AS \"Value\"")
+            .ToListAsync(ct);
+
+        return rows.FirstOrDefault();
+    }
 }
 
 public record TypeItem(

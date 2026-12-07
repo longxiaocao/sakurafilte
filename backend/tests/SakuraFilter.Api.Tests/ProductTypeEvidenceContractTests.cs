@@ -86,6 +86,41 @@ public class ProductTypeEvidenceContractTests
     }
 
     [Fact]
+    public void Migration061_WiresRefreshIntoRuntime()
+    {
+        var sql = RepoText("backend", "migrations", "061_product_family_refresh_wiring.sql");
+
+        // 后台覆盖的产品名必须参与派生: 改名是补录类型最快的手段
+        sql.Should().Contain("o.override_values ->> 'productName1'");
+        // 无越界状态 (others 必有原因 / 已归类必无原因) 的自检不能省
+        sql.Should().Contain("缺 unclassified_reason");
+    }
+
+    [Fact]
+    public void EtlPublish_TriggersFamilyRefresh()
+    {
+        // WHY: 061 之前派生函数只在迁移里被调用过, 新导入的产品会全部停在默认 'others'
+        var publish = RepoText("backend", "src", "SakuraFilter.Etl", "Staging", "OemCatalogPublishService.cs");
+
+        publish.Should().Contain("SELECT catalog.refresh_product_families();");
+        // 顺序必须是"先发布、再派生", 否则派生看不到新数据
+        publish.IndexOf("publish_oem_clean_batch").Should()
+            .BeLessThan(publish.IndexOf("refresh_product_families"));
+    }
+
+    [Fact]
+    public void Endpoints_ExposeManualRefresh()
+    {
+        var endpoints = RepoText("backend", "src", "SakuraFilter.Api", "Endpoints", "DictionaryEndpoints.cs");
+
+        endpoints.Should().Contain("/refresh-families");
+        // 写操作: 必须是 Operator, 不能开放给只读角色
+        endpoints.Should().Contain("AdminRefreshProductFamilies\").RequireAuthorization(\"Operator\")");
+        RepoText("backend", "src", "SakuraFilter.Api", "Services", "TypeDictService.cs")
+            .Should().Contain("RefreshProductFamiliesAsync");
+    }
+
+    [Fact]
     public void Docs_DoNotClaimTheRefutedCompetitorNumberTheory()
     {
         // 回归守卫: 这条已被证据推翻的归因不得再出现在任何源码/文案里

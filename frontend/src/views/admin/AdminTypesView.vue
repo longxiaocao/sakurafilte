@@ -115,6 +115,21 @@ async function onExportUnclassified() {
   }
 }
 
+// 补录后重跑派生 (迁移 061): 派生函数此前只在迁移里跑过, 补录完没有收敛路径
+const refreshing = ref(false)
+async function onRefreshFamilies() {
+  refreshing.value = true
+  try {
+    const res = await dictApi.types.refreshFamilies()
+    await loadFamilyObservability()
+    ElMessage.success(`分类派生已重跑，本次变更 ${res.changed} 个产品`)
+  } catch {
+    ElMessage.error('重跑分类派生失败, 请稍后重试')
+  } finally {
+    refreshing.value = false
+  }
+}
+
 onMounted(loadFamilyObservability)
 </script>
 
@@ -163,7 +178,7 @@ onMounted(loadFamilyObservability)
           要归类只需按「源表行号」在 <code>OEM NUMBER0827.xlsx</code> 补齐名称或手工指定分类，重跑派生即可自动归位。
         </div>
 
-        <div class="mb-2">
+        <div class="mb-2 flex items-center gap-2">
           <el-button
             size="small"
             type="primary"
@@ -174,6 +189,17 @@ onMounted(loadFamilyObservability)
           >
             导出待裁决清单 (CSV)
           </el-button>
+          <el-button
+            size="small"
+            :loading="refreshing"
+            data-testid="refresh-families"
+            @click="onRefreshFamilies"
+          >
+            重跑分类派生
+          </el-button>
+          <span class="text-xs text-gray-400">
+            补录名称或在产品管理里改过名字后点这里，未归类会自动归位
+          </span>
         </div>
 
         <el-table :data="unclassified" size="small" border max-height="300" data-testid="unclassified-table">

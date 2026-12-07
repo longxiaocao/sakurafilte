@@ -58,3 +58,19 @@ describe('待裁决产品的缺失原因契约 (迁移 060)', () => {
     expect(view).toContain('类型证据为零')
   })
 })
+
+describe('补录后收敛路径契约 (迁移 061)', () => {
+  it('面板提供重跑入口, 且调用的是写权限接口', () => {
+    const view = readSrc('views/admin/AdminTypesView.vue')
+    // WHY: 派生函数 061 之前只在迁移里被调用过, 补录完没有收敛路径,
+    //   待裁决队列只能等下一次发版才下降
+    expect(view).toContain('refresh-families')
+    expect(view).toContain('onRefreshFamilies')
+    expect(readSrc('api/index.ts')).toContain("http.post('/admin/dict/types/refresh-families')")
+  })
+
+  it('ETL 发布链路上也接了派生, 导入即归类', () => {
+    const publish = readRepo('backend/src/SakuraFilter.Etl/Staging/OemCatalogPublishService.cs')
+    expect(publish).toContain('SELECT catalog.refresh_product_families();')
+  })
+})
