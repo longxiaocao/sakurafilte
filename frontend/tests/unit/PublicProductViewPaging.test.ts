@@ -15,7 +15,7 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ back: vi.fn() })
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
-vi.mock('@/composables/useCompareStore', () => ({ useCompareStore: () => ({ add: vi.fn() }) }))
+vi.mock('@/composables/useCompareStore', () => ({ useCompareStore: () => ({ add: vi.fn(), addCatalog: vi.fn() }) }))
 vi.mock('element-plus', () => ({ ElMessage: { warning: vi.fn() } }))
 vi.mock('@/components/SkeletonCard.vue', () => ({ default: { template: '<div />' } }))
 

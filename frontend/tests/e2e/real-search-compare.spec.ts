@@ -29,6 +29,7 @@
 // ============================================================================
 
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
+import { requireIsolatedMutationEnv } from './helpers/isolated-env'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
 // 后端 API 基址: CI 为 http://localhost:5148; 本地可用 BACKEND_URL=https://localhost 指向生产栈
@@ -36,12 +37,21 @@ const BACKEND = process.env.BACKEND_URL || 'http://localhost:5148'
 // 使用恢复数据中已确认存在的 OEM 编号；不同数据集可通过 E2E_SEARCH_TERM 覆盖。
 const SEARCH_TERM = process.env.E2E_SEARCH_TERM || 'SH56212'
 
-// ===== 通过 API 获取与 excludeId 不同的产品 ID (修复用例4产品 ID 重复问题) =====
+// ===== 通过公开对比 API 获取可见且与 excludeId 不同的产品 ID =====
 //   WHY 不依赖 UI 点击第 2 个搜索结果: 聚合搜索按 MR.1 聚合, 同一产品的不同 OEM
 //   在详情页按 oem 查询时会命中同一 Product.Id, 导致 secondProductId === firstProductId,
-//   列调序无意义 (moveRight 在单列时 disabled)。
-//   方案: 直接调 /api/public/by-type 拿已上架产品列表, 取第一个 != excludeId 的 Id。
+//   列调序无意义 (moveRight 在单列时 disabled)。此外管理员列表也含未发布产品，不能
+//   仅凭 ID 不同就假定公开对比会返回它；逐个用公开对比端点确认后再选。
 async function pickDistinctProductId(request: APIRequestContext, excludeId: string | null): Promise<string | null> {
+  const isPubliclyComparable = async (candidateId: string): Promise<boolean> => {
+    if (!excludeId || candidateId === excludeId) return false
+    const compare = await request.get(`${BACKEND}/api/public/compare?ids=${excludeId},${candidateId}`, { timeout: 15000 })
+    if (!compare.ok()) return false
+    const body = await compare.json()
+    const visibleIds = new Set((body.items || []).map((product: { id: number | string }) => String(product.id)))
+    return visibleIds.has(excludeId) && visibleIds.has(candidateId)
+  }
+
   // 1. by-type (有 type 分组数据时优先)
   const resp = await request.get(`${BACKEND}/api/public/by-type`, { timeout: 15000 })
   if (resp.ok()) {
@@ -51,7 +61,7 @@ async function pickDistinctProductId(request: APIRequestContext, excludeId: stri
       const products: any[] = g.products || []
       for (const p of products) {
         const idStr = String(p.id)
-        if (idStr !== excludeId) return idStr
+        if (await isPubliclyComparable(idStr)) return idStr
       }
     }
   }
@@ -77,7 +87,7 @@ async function pickDistinctProductId(request: APIRequestContext, excludeId: stri
     const items: any[] = data.items || []
     for (const it of items) {
       const idStr = String(it.id ?? '')
-      if (idStr && idStr !== excludeId) return idStr
+      if (idStr && await isPubliclyComparable(idStr)) return idStr
     }
   }
   return null
@@ -133,6 +143,10 @@ async function clickFirstCardAndWaitSeo(page: Page): Promise<void> {
 }
 
 test.describe.serial('真实搜索→详情→对比→列序持久化 E2E (用户视角)', () => {
+  test.beforeAll(() => {
+    requireIsolatedMutationEnv('real-search-compare')
+  })
+
   test('1. 聚合搜索真实 OEM 编号 → 结果卡片 + OEM 信息', async ({ page }) => {
     await injectZhLocale(page)
     // SSE 持续连接导致 networkidle 永不触发, 用 domcontentloaded (与现有 e2e 一致)

@@ -1,7 +1,7 @@
-// P1-E2E-ETL: 真实 ETL 全流程 E2E (拖拽上传 + SSE 进度 + 暂停/恢复 + 死信队列 + SSE 重连 + 取消二次确认)
+// P1-E2E-ETL: ETL 浏览器回归 (真实文件上传/导入 + SSE + 控制项 + 历史)
 //
 // 设计依据 (基于实际代码, 非臆测):
-//   - AdminEtlView.vue: 没有 input[type=file], 拖入文件只取 name 拼 `D:/data/sakurafilter/{name}`
+//   - AdminEtlView.vue: 上传文件到 /api/admin/etl/upload, 再将服务端返回的 JSONL 路径交给 /trigger
 //     填入 form.jsonlPath, 点击"立即导入"按钮 → POST /api/admin/etl/trigger
 //   - useGlobalDragDrop.ts: document 全局监听 dragenter/over/leave/drop, 仅在 /admin/* 路由激活
 //   - DragDropOverlay.vue: 渲染条件 isDragging=true, 无 .drag-drop-overlay class (用 role=status / aria-label 定位)
@@ -21,9 +21,8 @@
 //   - 故本脚本在 beforeAll 中创建一个最小占位 xlsx 文件, 仅用于 DataTransfer 模拟拖拽 (符合代码意图)
 //
 // 鲁棒性策略:
-//   - 任务可能快速完成 / 失败 / 文件不存在 → 用 test.skip 兜底, 不强依赖 running 状态
-//   - SSE 进度用 expect.poll / page.waitForFunction 轮询, 不用 waitForTimeout
-//   - 暂停/恢复/取消按钮仅在 running 时渲染, 用 API GET /api/admin/etl/progress 判定当前状态后再操作
+//   - 写入型用例必须显式指向隔离环境, 暂停/恢复/取消使用本轮生成的专用夹具
+//   - SSE 进度用 expect.poll / page.waitForFunction 轮询, 不依赖偶然存在的后台任务
 //   - 网络断开重连: setOffline(true) → fetch 抛错 → 1s 后第一次重连 (computeReconnectDelay(1)=1000ms)
 
 import { test, expect, type Page } from '@playwright/test'
@@ -32,22 +31,13 @@ import { loginAsAdmin, injectAdminAuth, type AdminAuth } from './helpers/auth'
 import { requireIsolatedMutationEnv } from './helpers/isolated-env'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { fileURLToPath } from 'node:url'
-
-// ESM 下 __dirname 不存在, 用 import.meta.url 推导 (Playwright tsx/esbuild 运行时)
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
-
+import * as os from 'node:os'
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
+let activeFixtureDir: string | null = null
+let activeLongRunningEtl = false
 
 // 模块级共享 JWT (beforeAll 登录一次, 供页面注入 + fetchEtlStatus API 调用)
 let adminAuth: AdminAuth | null = null
-
-// 测试数据目录 (相对 playwright testDir)
-const FIXTURES_DIR = path.resolve(__dirname, '..', '..', 'test-results', 'fixtures')
-const FAKE_XLSX_PATH = path.join(FIXTURES_DIR, 'test-products.xlsx')
-// 服务端 ETL 实际读取的路径 (默认值, 与 AdminEtlView form.jsonlPath 默认一致)
-const SERVER_JSONL_PATH = 'D:/data/sakurafilter/products.jsonl'
 
 const SHOT_DIR = 'test-results'
 
@@ -56,16 +46,29 @@ test.beforeAll(async ({ request }) => {
   requireIsolatedMutationEnv('real-etl-flow')
   // 🔧 fix(2026-09-13): 真实 JWT 登录 (旧 dev token 401 导致 ETL 页跳登录)
   adminAuth = await loginAsAdmin(request)
-  fs.mkdirSync(FIXTURES_DIR, { recursive: true })
-  // 写一个最小有效 zip 头 (xlsx 本质是 zip), 仅用于 page.dispatchEvent DataTransfer
-  // WHY: 浏览器 File 构造需要真实 Blob, 内容无关紧要 (代码只取 file.name)
-  if (!fs.existsSync(FAKE_XLSX_PATH)) {
-    // PK\x03\x04 是 zip local file header 起始, 让文件 magic 符合 xlsx
-    const buf = Buffer.concat([
-      Buffer.from([0x50, 0x4b, 0x03, 0x04]),
-      Buffer.from('SakuraFilter E2E test placeholder xlsx'.padEnd(200, ' '))
-    ])
-    fs.writeFileSync(FAKE_XLSX_PATH, buf)
+})
+
+test.afterEach(async ({ request }) => {
+  // 失败中断时只清理本用例启动的隔离 ETL，避免遗留后台任务影响下一次运行。
+  if (activeLongRunningEtl && adminAuth && process.env.BACKEND_URL) {
+    try {
+      const headers = { Authorization: `Bearer ${adminAuth.token}` }
+      const response = await request.get(`${process.env.BACKEND_URL}/api/admin/etl/progress`, { headers })
+      const state = response.ok() ? await response.json() as { inProgress: boolean } : null
+      if (state?.inProgress) {
+        await request.delete(`${process.env.BACKEND_URL}/api/admin/etl/task`, {
+          headers,
+          data: { reason: 'E2E 失败清理', reasonCode: 'OTHER' }
+        })
+      }
+    } catch {
+      // 保留原始测试失败原因；隔离环境仍可人工检查。
+    }
+    activeLongRunningEtl = false
+  }
+  if (activeFixtureDir) {
+    fs.rmSync(activeFixtureDir, { recursive: true, force: true })
+    activeFixtureDir = null
   }
 })
 
@@ -140,22 +143,6 @@ async function dispatchFileDrop(page: Page, filePath: string, fileName: string) 
   }, { base64: fileBase64, name: fileName })
   // 等 drop 事件触发 + Vue 响应
   await page.waitForTimeout(200)
-}
-
-// 等待 ETL 进入 running 状态 (轮询 API + DOM 双重检测)
-//   超时则返回 false, 调用方按需 test.skip
-async function waitForRunning(page: Page, timeoutMs = 15000): Promise<boolean> {
-  try {
-    await expect.poll(async () => {
-      // 双重检测: API 状态 + DOM 暂停按钮可见
-      const api = await fetchEtlStatus(page)
-      const pauseBtnVisible = await page.locator('.el-button--warning').first().isVisible().catch(() => false)
-      return (api?.inProgress === true || api?.status === 'running') || pauseBtnVisible
-    }, { timeout: timeoutMs, intervals: [500, 1000, 2000] }).toBe(true)
-    return true
-  } catch {
-    return false
-  }
 }
 
 // 等待 ElMessageBox 出现并点击 primary 按钮 (确认)
@@ -254,7 +241,7 @@ test.describe.serial('P1-E2E-ETL 真实 ETL 全流程 (拖拽 + SSE + 暂停/恢
     })
   })
 
-  test('3. 拖拽 XLSX → 路径填入 → 触发 ETL → SSE 进度', async ({ page }) => {
+  test('3. 上传真实 JSONL → 导入完成且报告实际行数', async ({ page, request }) => {
     await injectAdminContext(page)
     await injectAdminTokenToWindow(page)
 
@@ -269,23 +256,31 @@ test.describe.serial('P1-E2E-ETL 真实 ETL 全流程 (拖拽 + SSE + 暂停/恢
     await page.goto(`${BASE}/admin/etl`, { waitUntil: 'domcontentloaded', timeout: 20000 })
     await page.waitForSelector('h1', { timeout: 10000 })
 
-    // 步骤 1: 模拟拖拽 drop (会触发 handleFilesDropped → 填 form.jsonlPath)
-    await dispatchFileDrop(page, FAKE_XLSX_PATH, 'test-products.xlsx')
+    // 使用隔离 E2E 库中的固定专用编号，重复运行只会覆盖同一测试行，不会不断累积数据。
+    const oemNo = 'E2E-ETL-BROWSER-FLOW'
+    activeFixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sakurafilter-etl-e2e-'))
+    const jsonlPath = path.join(activeFixtureDir, 'products.jsonl')
+    fs.writeFileSync(jsonlPath, `${JSON.stringify({
+      oem_no_normalized: oemNo,
+      oem_no_display: oemNo,
+      type: 'E2E',
+      mr_1: null
+    })}\n`, 'utf8')
 
-    // 断言 1: form.jsonlPath 被填为 D:/data/sakurafilter/test-products.xlsx
-    //   AdminEtlView.handleFilesDropped: SERVER_BASE_DIR + '/' + file.name
-    //   WHY 用 placeholder*="JSONL": 同用例1, 精确定位路径输入框, 避免 first() 误匹配搜索框
-    const pathInput = page.locator('input[placeholder*="JSONL"]').first()
-    await expect.poll(async () => {
-      const v = await pathInput.inputValue().catch(() => '')
-      return v
-    }, { timeout: 3000, intervals: [200, 500] }).toContain('test-products.xlsx')
+    const uploadPromise = page.waitForResponse((response) =>
+      response.url().includes('/api/admin/etl/upload') && response.request().method() === 'POST'
+    )
+    await page.locator('input[type="file"]').setInputFiles(jsonlPath)
+    const uploadResponse = await uploadPromise
+    expect(uploadResponse.status(), await uploadResponse.text()).toBe(200)
+    const upload = await uploadResponse.json() as { jsonlPath?: string; entityType?: string }
+    expect(upload.jsonlPath).toMatch(/^\/tmp\/etl-upload\/[a-f0-9]+\.jsonl$/)
+    expect(upload.entityType).toBe('products')
 
-    // 步骤 2: 监听 POST /api/admin/etl/trigger 请求
-    const triggerPromise = page.waitForRequest(
-      (req) => req.url().includes('/api/admin/etl/trigger') && req.method() === 'POST',
-      { timeout: 20000 }
-    ).catch(() => null)
+    // 步骤 2: 监听完整 trigger 响应，必须核验导入业务结果。
+    const triggerPromise = page.waitForResponse((response) =>
+      response.url().includes('/api/admin/etl/trigger') && response.request().method() === 'POST'
+    )
 
     // 步骤 3: 点击"立即导入"按钮 → 触发 ElMessageBox.confirm
     //   WHY data-testid: .el-button--primary 在 el-form 内存在多个 (下载模板按钮也是 primary),
@@ -293,38 +288,33 @@ test.describe.serial('P1-E2E-ETL 真实 ETL 全流程 (拖拽 + SSE + 暂停/恢
     const triggerBtn = page.getByTestId('etl-trigger-btn')
     await triggerBtn.click()
 
-    // 处理 ElMessageBox.confirm 二次确认 (非阻塞: 对话框可能因时序/路径验证未出现)
-    //   用 try/catch + expect.soft 让对话框缺失不直接抛出 AssertionError,
-    //   仅跳过后续依赖 confirm 的断言.
-    let dialogConfirmed = false
-    try {
-      const dialogVisible = await page.locator('.el-message-box').first().isVisible({ timeout: 5000 }).catch(() => false)
-      if (!dialogVisible) {
-        // 对话框未出现 (可能路径验证失败或时序问题), 软断言记录并跳过后续
-        expect.soft(false, 'ElMessageBox.confirm 对话框未在 5s 内出现, 跳过后续断言').toBe(true)
-      } else {
-        // 等 animation 完成 (ElMessageBox 有 fade-in)
-        await page.waitForFunction(() => {
-          const btn = document.querySelector('.el-message-box__btns .el-button--primary')
-          return btn && !btn.hasAttribute('disabled')
-        }, { timeout: 5000 })
-        await page.locator('.el-message-box__btns .el-button--primary').first().click()
-        dialogConfirmed = true
-      }
-    } catch {
-      expect.soft(false, 'ElMessageBox.confirm 对话框等待或点击失败, 跳过后续断言').toBe(true)
+    await confirmMessageBox(page)
+    const triggerResponse = await triggerPromise
+    expect(triggerResponse.status(), await triggerResponse.text()).toBe(200)
+    const result = await triggerResponse.json() as {
+      status: string
+      read: number
+      inserted: number
+      updated: number
+      errors: number
+      lastError?: string | null
     }
+    expect(result.status).toBe('completed')
+    expect(result.read).toBe(1)
+    expect(result.inserted + result.updated).toBe(1)
+    expect(result.errors).toBe(0)
+    expect(result.lastError ?? '').toBe('')
 
-    if (!dialogConfirmed) {
-      // 对话框未出现, 跳过所有后续断言
-      await page.screenshot({ path: `${SHOT_DIR}/real-etl-3-progress.png`, fullPage: true })
-      return
-    }
-
-    // 断言 2: POST /api/admin/etl/trigger 请求已发出
-    const triggerReq = await triggerPromise
-    expect(triggerReq).not.toBeNull()
-    expect(triggerReq!.url()).toContain('/api/admin/etl/trigger')
+    await expect.poll(async () => {
+      const response = await request.get(`${process.env.BACKEND_URL}/api/admin/etl/history?limit=10`, {
+        headers: { Authorization: `Bearer ${adminAuth!.token}` }
+      })
+      if (!response.ok()) return null
+      const history = await response.json() as { items: Array<{ entityType: string; status: string; readCount: number; insertedCount: number; updatedCount: number }> }
+      const latest = history.items[0]
+      if (latest?.entityType !== 'products' || latest.status !== 'completed' || latest.readCount !== 1) return null
+      return latest.insertedCount + latest.updatedCount
+    }, { timeout: 10000, intervals: [250, 500, 1000] }).toBe(1)
 
     // 断言 3: SSE 端点被调用 (fetch + ReadableStream, GET /api/admin/etl/progress/stream)
     //   useEtlProgress 在 onMounted 时发起 SSE 连接, 用 waitForRequest 捕获
@@ -351,103 +341,136 @@ test.describe.serial('P1-E2E-ETL 真实 ETL 全流程 (拖拽 + SSE + 暂停/恢
     await page.screenshot({ path: `${SHOT_DIR}/real-etl-3-progress.png`, fullPage: true })
   })
 
-  test('4. 暂停按钮 → 任务状态 paused', async ({ page }) => {
+  test('4. xrefs 批次导入暂停并从检查点恢复完成', async ({ page, request }) => {
+    test.setTimeout(180000)
     await injectAdminContext(page)
     await injectAdminTokenToWindow(page)
     await page.goto(`${BASE}/admin/etl`, { waitUntil: 'domcontentloaded', timeout: 20000 })
     await page.waitForSelector('h1', { timeout: 10000 })
 
-    // 先检查是否有正在运行的任务 (任务可能已完成或失败)
-    //   暂停按钮仅在 status === 'running' 时渲染, 不存在则 skip
-    const isRunning = await waitForRunning(page, 5000)
-    test.skip(!isRunning, '当前无 running 状态 ETL 任务, 跳过暂停测试 (任务可能已完成或文件不存在)')
+    if (!adminAuth) throw new Error('beforeAll 未执行: adminAuth 为空')
+    const headers = { Authorization: `Bearer ${adminAuth.token}` }
+    const backend = process.env.BACKEND_URL!
+    const priorPausedResponse = await request.get(`${backend}/api/admin/etl/history?limit=500&status=paused`, { headers })
+    expect(priorPausedResponse.ok()).toBe(true)
+    const priorPausedHistory = await priorPausedResponse.json() as { items: Array<{ id: number }> }
+    const priorPausedHighWatermark = Math.max(0, ...priorPausedHistory.items.map(item => item.id))
+    activeFixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sakurafilter-etl-pause-e2e-'))
+    const jsonlPath = path.join(activeFixtureDir, 'xrefs.jsonl')
+    const line = JSON.stringify({
+      mr_1: 'E2E-PAUSE-NONEXISTENT-MR1',
+      oem_brand: 'E2E',
+      oem_no_3: 'E2E-PAUSE-NONEXISTENT-OEM3'
+    })
+    const totalLines = 200000 + (Date.now() % 10000)
+    // 缺失 MR.1 的行只计入 skip，不写入产品或 xrefs；足够多批次以稳定覆盖暂停边界。
+    fs.writeFileSync(jsonlPath, `${line}\n`.repeat(totalLines), 'utf8')
 
-    // 步骤 1: 监听 POST /api/admin/etl/pause
-    const pausePromise = page.waitForRequest(
-      (req) => req.url().includes('/api/admin/etl/pause') && req.method() === 'POST',
-      { timeout: 10000 }
-    ).catch(() => null)
+    const uploadResponse = await request.post(`${backend}/api/admin/etl/upload?entity=xrefs`, {
+      headers,
+      multipart: {
+        file: {
+          name: 'xrefs.jsonl',
+          mimeType: 'application/x-ndjson',
+          buffer: fs.readFileSync(jsonlPath)
+        }
+      }
+    })
+    expect(uploadResponse.status(), await uploadResponse.text()).toBe(200)
+    const upload = await uploadResponse.json() as { jsonlPath: string; entityType: string }
+    expect(upload.entityType).toBe('xrefs')
 
-    // 步骤 2: 点击暂停按钮 (.el-button--warning, 触发 ElMessageBox.confirm)
-    const pauseBtn = page.locator('.el-button--warning').first()
-    await expect(pauseBtn).toBeVisible({ timeout: 3000 })
-    await pauseBtn.click()
+    // request context 启动导入，页面可并行操作暂停按钮；不依赖偶然存在的 running 任务。
+    const triggerPromise = request.post(`${backend}/api/admin/etl/trigger`, {
+      headers,
+      data: { entityType: 'xrefs', jsonlPath: upload.jsonlPath, mode: 'upsert' },
+      timeout: 150000
+    })
+    activeLongRunningEtl = true
 
-    // 处理 ElMessageBox.confirm
-    await confirmMessageBox(page, 5000)
+    await expect.poll(async () => {
+      const response = await request.get(`${backend}/api/admin/etl/progress`, { headers })
+      if (!response.ok()) return null
+      const state = await response.json() as { inProgress: boolean; activeTask?: { entityType?: string; read: number } }
+      return state.inProgress && state.activeTask?.entityType === 'xrefs' && state.activeTask.read >= 1000
+    }, { timeout: 30000, intervals: [100, 250, 500] }).toBe(true)
 
-    // 断言 1: POST /api/admin/etl/pause 请求已发出
-    const pauseReq = await pausePromise
-    expect(pauseReq).not.toBeNull()
-    expect(pauseReq!.url()).toContain('/api/admin/etl/pause')
+    // 经浏览器页面启动/监听进度；在批次边界通过同一受保护 API 发暂停信号，避免 SSE 推送时延影响检查点断言。
+    const pauseResponse = await request.post(`${backend}/api/admin/etl/pause`, { headers })
+    expect(pauseResponse.status(), await pauseResponse.text()).toBe(200)
+    expect((await pauseResponse.json() as { paused: boolean }).paused).toBe(true)
 
-    // 断言 2: 进度条停止增长 (轮询 2s, 比较两次进度值, 第二次 <= 第一次)
-    //   WHY 用 expect.poll 而非 waitForTimeout: 轮询期间持续检测, 不阻塞
-    const firstVal = await readProgressNumber(page)
-    await page.waitForTimeout(2000) // 仅此处允许, 因需等待暂停信号生效
-    const secondVal = await readProgressNumber(page)
-    // 暂停后进度应停止 (secondVal <= firstVal); 兜底: 任一为 null 时跳过比较
-    if (firstVal !== null && secondVal !== null) {
-      expect(secondVal).toBeLessThanOrEqual(firstVal)
-    }
+    let pausedCheckpoint: { id: number; entityType: string; readCount: number } | null = null
+    await expect.poll(async () => {
+      const response = await request.get(`${backend}/api/admin/etl/history?limit=20&status=paused`, { headers })
+      if (!response.ok()) return null
+      const history = await response.json() as { items: Array<{ id: number; entityType: string; readCount: number }> }
+      pausedCheckpoint = history.items.find(item =>
+        item.id > priorPausedHighWatermark && item.entityType === 'xrefs' && item.readCount >= 1000
+      ) ?? null
+      return pausedCheckpoint
+    }, { timeout: 30000, intervals: [100, 250, 500] }).not.toBeNull()
+    expect(pausedCheckpoint?.entityType).toBe('xrefs')
 
-    await page.screenshot({ path: `${SHOT_DIR}/real-etl-4-pause.png`, fullPage: true })
-  })
+    const pausedTrigger = await triggerPromise
+    activeLongRunningEtl = false
+    expect(pausedTrigger.status(), await pausedTrigger.text()).toBe(200)
+    const pausedResult = await pausedTrigger.json() as { status: string }
+    expect(pausedResult.status).toBe('paused')
 
-  test('5. 恢复按钮 → 任务继续', async ({ page }) => {
-    await injectAdminContext(page)
-    await injectAdminTokenToWindow(page)
-    await page.goto(`${BASE}/admin/etl`, { waitUntil: 'domcontentloaded', timeout: 20000 })
+    // paused 状态由历史接口持久化，刷新页面让 composable 重新发现检查点并渲染恢复按钮。
+    await page.reload({ waitUntil: 'domcontentloaded' })
     await page.waitForSelector('h1', { timeout: 10000 })
+    const resumeButton = page.getByTestId('etl-resume-btn')
+    await expect(resumeButton).toBeVisible({ timeout: 10000 })
+    const resumeResponsePromise = page.waitForResponse(response =>
+      response.url().includes('/api/admin/etl/resume') && response.request().method() === 'POST'
+    )
+    await resumeButton.click()
+    await confirmMessageBox(page)
+    const resumeResponse = await resumeResponsePromise
+    expect(resumeResponse.status(), await resumeResponse.text()).toBe(200)
+    const resumeResult = await resumeResponse.json() as { resumed: boolean; entity: string; checkpointId: number; nextLineNo: number }
+    expect(resumeResult.resumed).toBe(true)
+    expect(resumeResult.entity).toBe('xrefs')
+    expect(resumeResult.nextLineNo).toBe(resumeResult.checkpointId + 1)
+    expect(resumeResult.checkpointId).toBe(pausedCheckpoint!.readCount)
 
-    // 恢复按钮仅在 status !== 'running' && hasPausedTask 时渲染
-    //   先检查恢复按钮是否出现 (轮询 5s)
-    let resumeBtnVisible = false
-    try {
-      await expect.poll(async () => {
-        // .el-button--success 是恢复按钮 (type="success")
-        const btn = page.locator('.el-button--success').first()
-        return await btn.isVisible().catch(() => false)
-      }, { timeout: 5000, intervals: [500, 1000] }).toBe(true)
-      resumeBtnVisible = true
-    } catch {
-      resumeBtnVisible = false
+    // 以 resume API 确认实际采用的检查点计算剩余行，与本轮暂停日志做一致性校验。
+    const expectedResumedReads = totalLines - resumeResult.checkpointId
+    let latestCompletedHistory: unknown = null
+    await expect.poll(async () => {
+      const response = await request.get(`${backend}/api/admin/etl/history?limit=20&status=completed`, { headers })
+      if (!response.ok()) {
+        latestCompletedHistory = { status: response.status(), body: await response.text() }
+        return null
+      }
+      const history = await response.json() as { items: Array<{ entityType: string; readCount: number; errorCount: number }> }
+      latestCompletedHistory = history.items.slice(0, 5)
+      return history.items.find(item => item.entityType === 'xrefs' && item.readCount === expectedResumedReads && item.errorCount === 0) ?? null
+    }, {
+      timeout: 120000,
+      intervals: [500, 1000, 2000],
+      message: `恢复后应读取 ${expectedResumedReads} 行；实际历史=${JSON.stringify(latestCompletedHistory)}`
+    }).not.toBeNull()
+    activeLongRunningEtl = false
+
+    const pausedAfterResume = await request.get(`${backend}/api/admin/etl/history?limit=50&status=paused`, { headers })
+    expect(pausedAfterResume.ok()).toBe(true)
+    const pausedHistory = await pausedAfterResume.json() as { items: Array<{ id: number }> }
+    expect(pausedHistory.items.some(item => item.id === pausedCheckpoint!.id)).toBe(false)
+
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('h1', { timeout: 10000 })
+    const resumeButtonAfterHistory = page.getByTestId('etl-resume-btn')
+    if (pausedHistory.items.some(item => item.id <= priorPausedHighWatermark)) {
+      // 隔离库可能保留更早轮次的暂停点；当前轮次恢复后，旧暂停点仍应可恢复。
+      await expect(resumeButtonAfterHistory).toBeVisible()
+    } else {
+      await expect(resumeButtonAfterHistory).toBeHidden()
     }
-    test.skip(!resumeBtnVisible, '当前无 paused 任务或恢复按钮未渲染, 跳过恢复测试')
 
-    // 步骤 1: 监听 POST /api/admin/etl/resume
-    const resumePromise = page.waitForRequest(
-      (req) => req.url().includes('/api/admin/etl/resume') && req.method() === 'POST',
-      { timeout: 10000 }
-    ).catch(() => null)
-
-    // 步骤 2: 点击恢复按钮 → ElMessageBox.confirm
-    const resumeBtn = page.locator('.el-button--success').first()
-    await resumeBtn.click()
-    await confirmMessageBox(page, 5000)
-
-    // 断言 1: POST /api/admin/etl/resume 请求已发出
-    const resumeReq = await resumePromise
-    expect(resumeReq).not.toBeNull()
-    expect(resumeReq!.url()).toContain('/api/admin/etl/resume')
-
-    // 断言 2: 任务恢复后进度继续增长 (轮询 5s 检查进度数值变化)
-    //   兜底: 任务可能秒级完成, 数值无变化也接受 (只验证请求已发)
-    const beforeVal = await readProgressNumber(page)
-    let progressed = false
-    try {
-      await expect.poll(async () => {
-        const v = await readProgressNumber(page)
-        return v !== null && beforeVal !== null && v > beforeVal
-      }, { timeout: 5000, intervals: [500, 1000] }).toBe(true)
-      progressed = true
-    } catch {
-      progressed = false
-    }
-    // 软断言: 进度增长更好, 但不强依赖 (任务可能已全部完成)
-    expect(progressed || beforeVal !== null).toBe(true)
-
-    await page.screenshot({ path: `${SHOT_DIR}/real-etl-5-resume.png`, fullPage: true })
+    await page.screenshot({ path: `${SHOT_DIR}/real-etl-4-pause-resume.png`, fullPage: true })
   })
 
   test('6. 任务完成 + 死信队列 API 验证', async ({ page, request }) => {
@@ -555,40 +578,71 @@ test.describe.serial('P1-E2E-ETL 真实 ETL 全流程 (拖拽 + SSE + 暂停/恢
     await page.screenshot({ path: `${SHOT_DIR}/real-etl-7-reconnect.png`, fullPage: true })
   })
 
-  test('8. 取消按钮 + ElMessageBox 多步确认', async ({ page }) => {
+  test('8. 取消按钮 + ElMessageBox 多步确认', async ({ page, request }) => {
+    test.setTimeout(90000)
     await injectAdminContext(page)
     await injectAdminTokenToWindow(page)
     await page.goto(`${BASE}/admin/etl`, { waitUntil: 'domcontentloaded', timeout: 20000 })
     await page.waitForSelector('h1', { timeout: 10000 })
 
-    // 先尝试触发一个新 ETL 任务, 让其进入 running 状态 (取消按钮仅在 running 时渲染)
-    //   监听 trigger 请求
-    const triggerPromise = page.waitForRequest(
-      (req) => req.url().includes('/api/admin/etl/trigger') && req.method() === 'POST',
-      { timeout: 20000 }
-    ).catch(() => null)
+    if (!adminAuth) throw new Error('beforeAll 未执行: adminAuth 为空')
+    const headers = { Authorization: `Bearer ${adminAuth.token}` }
+    const backend = process.env.BACKEND_URL!
+    const priorCancelledResponse = await request.get(`${backend}/api/admin/etl/history?limit=500&status=cancelled`, { headers })
+    expect(priorCancelledResponse.ok()).toBe(true)
+    const priorCancelledHistory = await priorCancelledResponse.json() as { items: Array<{ id: number }> }
+    const priorCancelledHighWatermark = Math.max(0, ...priorCancelledHistory.items.map(item => item.id))
+    activeFixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sakurafilter-etl-cancel-e2e-'))
+    const jsonlPath = path.join(activeFixtureDir, 'xrefs.jsonl')
+    const line = JSON.stringify({
+      mr_1: 'E2E-CANCEL-NONEXISTENT-MR1',
+      oem_brand: 'E2E',
+      oem_no_3: 'E2E-CANCEL-NONEXISTENT-OEM3'
+    })
+    const totalLines = 200_000
+    fs.writeFileSync(jsonlPath, `${line}\n`.repeat(totalLines), 'utf8')
 
-    // 用默认路径触发 (D:/data/sakurafilter/products.jsonl)
-    //   WHY data-testid: 避免匹配下载模板按钮 (也是 primary)
-    const triggerBtn = page.getByTestId('etl-trigger-btn')
-    await triggerBtn.click()
-    await confirmMessageBox(page, 8000)
-    await triggerPromise // 等待请求发出 (结果不关心)
+    const uploadResponse = await request.post(`${backend}/api/admin/etl/upload?entity=xrefs`, {
+      headers,
+      multipart: {
+        file: {
+          name: 'xrefs-cancel.jsonl',
+          mimeType: 'application/x-ndjson',
+          buffer: fs.readFileSync(jsonlPath)
+        }
+      }
+    })
+    expect(uploadResponse.status(), await uploadResponse.text()).toBe(200)
+    const upload = await uploadResponse.json() as { jsonlPath: string; entityType: string }
+    expect(upload.entityType).toBe('xrefs')
 
-    // 等 running 状态 (取消按钮 .el-button--danger 出现)
-    const isRunning = await waitForRunning(page, 8000)
-    test.skip(!isRunning, '当前 ETL 任务未进入 running 状态 (可能秒级完成或文件不存在), 跳过取消测试')
+    const triggerPromise = request.post(`${backend}/api/admin/etl/trigger`, {
+      headers,
+      data: { entityType: 'xrefs', jsonlPath: upload.jsonlPath, mode: 'upsert' },
+      timeout: 60000
+    })
+    activeLongRunningEtl = true
+    await expect.poll(async () => {
+      const response = await request.get(`${backend}/api/admin/etl/progress`, { headers })
+      if (!response.ok()) return false
+      const state = await response.json() as { inProgress: boolean; activeTask?: { entityType?: string; read: number } }
+      return state.inProgress && state.activeTask?.entityType === 'xrefs' && state.activeTask.read >= 1000
+    }, { timeout: 30000, intervals: [100, 250, 500] }).toBe(true)
+
+    // 使用显式上传的隔离夹具启动任务，避免依赖开发机默认文件路径或偶然存在的运行中任务。
+    // 重新加载以让页面从 progress snapshot 获取正在运行的任务，消除 SSE 首屏竞态。
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('h1', { timeout: 10000 })
+    const cancelBtn = page.getByTestId('etl-cancel-btn')
+    await expect(cancelBtn).toBeVisible({ timeout: 10000 })
 
     // 步骤 1: 监听 DELETE /api/admin/etl/task
-    const cancelPromise = page.waitForRequest(
-      (req) => req.url().includes('/api/admin/etl/task') && req.method() === 'DELETE',
-      { timeout: 15000 }
-    ).catch(() => null)
+    const cancelResponsePromise = page.waitForResponse(response =>
+      response.url().includes('/api/admin/etl/task') && response.request().method() === 'DELETE'
+    )
 
     // 步骤 2: 点击取消按钮
     //   WHY data-testid: 精确定位取消按钮
-    const cancelBtn = page.getByTestId('etl-cancel-btn')
-    await expect(cancelBtn).toBeVisible({ timeout: 3000 })
     await cancelBtn.click()
 
     // 步骤 3: 处理 ElMessageBox 多步确认
@@ -615,21 +669,23 @@ test.describe.serial('P1-E2E-ETL 真实 ETL 全流程 (拖拽 + SSE + 暂停/恢
     await page.locator('.el-message-box__btns .el-button--primary').first().click()
 
     // 断言 1: DELETE /api/admin/etl/task 请求已发出
-    const cancelReq = await cancelPromise
-    expect(cancelReq).not.toBeNull()
-    expect(cancelReq!.url()).toContain('/api/admin/etl/task')
-    expect(cancelReq!.method()).toBe('DELETE')
+    const cancelResponse = await cancelResponsePromise
+    expect(cancelResponse.status(), await cancelResponse.text()).toBe(200)
+    expect((await cancelResponse.json() as { cancelled: boolean }).cancelled).toBe(true)
+    const triggerResponse = await triggerPromise
+    activeLongRunningEtl = false
+    expect(triggerResponse.status(), await triggerResponse.text()).toBe(200)
+    expect((await triggerResponse.json() as { status: string }).status).toBe('cancelled')
 
-    // 断言 2: 任务状态变为 cancelled (轮询验证, 容忍快速变化)
-    //   ElMessageBox 提示出现 + 状态标签变化
+    // 断言 2: 取消审计最终持久化；实时进度在任务结束后可能转为空闲，不作为持久结果断言。
     await expect.poll(async () => {
-      const api = await fetchEtlStatus(page)
-      const statusTag = await page.locator('.el-tag').filter({
-        hasText: /cancelled|completed|failed|idle/i
-      }).first().textContent().catch(() => '')
-      return (api?.status === 'cancelled' || api?.status === 'completed' || !api?.inProgress) ||
-             /cancelled|completed|failed|idle/i.test(statusTag || '')
-    }, { timeout: 10000, intervals: [500, 1000, 2000] }).toBe(true)
+      const response = await request.get(`${backend}/api/admin/etl/history?limit=500&status=cancelled`, { headers })
+      if (!response.ok()) return null
+      const history = await response.json() as { items: Array<{ id: number; entityType: string; reasonCode: string | null }> }
+      return history.items.find(item =>
+        item.id > priorCancelledHighWatermark && item.entityType === 'xrefs' && item.reasonCode === 'USER_REQUEST'
+      ) ?? null
+    }, { timeout: 10000, intervals: [250, 500, 1000] }).not.toBeNull()
 
     await page.screenshot({ path: `${SHOT_DIR}/real-etl-8-cancel.png`, fullPage: true })
   })

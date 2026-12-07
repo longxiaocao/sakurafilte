@@ -140,6 +140,11 @@ const {
   clearLastFinished
 } = useEtlProgress()
 
+// 暂停检查点目前只在 xrefs 的分批事务提交后生成；products/apps 不支持安全续跑。
+const canPauseActiveTask = computed(() =>
+  status.value === 'running' && task.value.activeTask?.entityType === 'xrefs'
+)
+
 // ===== 触发 =====
 const submitting = ref(false)
 const cancelling = ref(false)
@@ -605,7 +610,8 @@ function statusTagType(s: string): 'success' | 'warning' | 'info' | 'danger' | '
               {{ form.dryRun ? t('admin.etlview.templatetext.execute_dry_run') : t('admin.etlview.templatetext.immediately_import') }}
             </el-button>
             <el-button
-              v-if="status === 'running'"
+              data-testid="etl-pause-btn"
+              v-if="canPauseActiveTask"
               type="warning"
               :loading="pausing"
               @click="doPause"
@@ -622,6 +628,7 @@ function statusTagType(s: string): 'success' | 'warning' | 'info' | 'danger' | '
               {{ t('admin.etlview.templatetext.cancel_task') }}
             </el-button>
             <el-button
+              data-testid="etl-resume-btn"
               v-if="status !== 'running' && hasPausedTask"
               type="success"
               :loading="resuming"

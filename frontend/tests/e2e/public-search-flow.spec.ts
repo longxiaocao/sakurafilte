@@ -53,11 +53,16 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     const pageErrors: string[] = []
     page.on('pageerror', (error) => pageErrors.push(error.message))
     await injectZhLocale(page)
-    await page.route('**/api/public/search/aggregate', async (route) => {
+    await page.route('**/api/public/oem-catalog/search', async (route) => {
       await route.fulfill({
         status: 503,
         contentType: 'application/problem+json',
-        body: JSON.stringify({ detail: '验收模拟：搜索服务暂不可用' })
+        body: JSON.stringify({
+          type: 'about:blank',
+          title: '搜索服务不可用',
+          status: 503,
+          detail: '验收模拟：搜索服务暂不可用'
+        })
       })
     })
 
@@ -73,7 +78,7 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
 
   test('2. 公开产品详情页加载 (已知 OEM)', async ({ page }) => {
     // 用固定响应覆盖详情契约，避免本地开发库是否导入 SH56212 影响页面路由验收。
-    await page.route('**/api/public/product/SH56212', async (route) => {
+    await page.route('**/api/public/oem-catalog/products/SH56212', async (route) => {
       await route.fulfill({ json: {
         id: 42,
         oemNoDisplay: 'SH56212',
@@ -251,6 +256,13 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
         })
       })
     })
+    await page.route('**/api/public/oem-catalog/search', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ total: 0, page: 1, pageSize: 20, totalPages: 0, elapsedMs: 1, countMode: 'exact', hits: [] })
+      })
+    })
     await page.goto(`${BASE}/search/aggregate`, { waitUntil: 'domcontentloaded', timeout: 40000 })
 
     const catalog = page.locator('aside[aria-label="机型分类目录"]')
@@ -272,7 +284,7 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     const modelButton = catalog.getByRole('button', { name: '320D', exact: true })
     await expect(modelButton).toBeVisible()
     const responsePromise = page.waitForResponse((response) =>
-      response.request().method() === 'POST' && response.url().includes('/public/search/aggregate')
+      response.request().method() === 'POST' && response.url().includes('/public/oem-catalog/search')
     )
     await modelButton.click()
     const response = await responsePromise

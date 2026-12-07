@@ -228,13 +228,14 @@ function goToAlternatives() {
 }
 
 function addToCompare() {
-  if (!data.value?.id) {
+  if (!data.value?.oemNoDisplay) {
     ElMessage.warning(t('common.feedback.info_004'))
     return
   }
   // V3(2026-08-25): 详情页加入对比 → 全局 store (useCompareStore), 不跳转;
   //   用户从哪来回哪去 (router.back 或继续浏览), 全局浮动栏/搜索页摘要条自动显示 N/6
-  store.add(data.value.id)
+  // 正式目录产品只能用 OEM NO 1 进入独立目录比较集合；数字 id 属于另一张旧产品表。
+  store.addCatalog(data.value.oemNoDisplay)
 }
 
 function numOrDash(v?: number | string) {

@@ -234,7 +234,7 @@ export const searchApi = {
     return http.post('/public/search/batch-oem', req).then((r) => r.data)
   },
 
-  // V24-F34 (spec Task 4.8.2/4.5.27): 聚合搜索 API (POST /public/search/aggregate)
+  // 公开搜索以 OEM NO.1 正式目录为数据源，保留相同响应契约供现有结果卡片消费。
   //   WHY: spec Task 4.8.2 要求 searchApi.aggregate 对接聚合 API
   //        之前 aggregate 挂在 publicSearchApi 上, 与 spec 不符, 此处补充 searchApi.aggregate
   //        publicSearchApi.aggregate 保留 (向后兼容, 后续版本可移除)
@@ -242,7 +242,7 @@ export const searchApi = {
     req: import('./types').AggregateSearchRequest,
     config?: { signal?: AbortSignal }
   ): Promise<import('./types').AggregateSearchResponse> {
-    return http.post('/public/search/aggregate', req, { signal: config?.signal }).then((r) => r.data)
+    return http.post('/public/oem-catalog/search', req, { signal: config?.signal }).then((r) => r.data)
   }
 }
 
@@ -369,17 +369,12 @@ export async function searchWithFallback(
 //   后端 GetBySlug 内部解析 slug 末段为 oem
 export const productApi = {
   getByOem(slug: string): Promise<PublicProductDetail> {
-    // 注意: 走 http 拦截器, 即使已登录后台 (有 token) 也可访问公开端点 (后端 [AllowAnonymous])
-    // 🔧 fix(2026-09-14): 保留 OEM 编号中的原始斜杠, 仅编码其他字符
-    //   WHY: 上游 /seo/:oem Vue 路由已把 route.params.oem 解码 (含编码斜杠 SL%2081322%2F1 → "SL 81322/1"),
-    //        再用 encodeURIComponent 会把 / 编码成 %2F, 而后端 catch-all {**slug} 收到整串编码值无法精确匹配 → 404。
-    //        实测: /public/product/SL%2081322/1 (空格编码、斜杠保留) 返回 200; %2F 全编码返回 404。
-    //   encodeURIComponent 不会误伤: 斜杠是唯一会被编码成 %2F 的字符, replace 还原安全。
-    return http.get(`/public/product/${encodeURIComponent(slug).replace(/%2F/g, '/')}`).then((r) => r.data)
+    // 当前公开目录以 OEM NO.1 为锚点；不再通过旧 products 表的 OEM3/MR.1 回退。
+    return http.get(`/public/oem-catalog/products/${encodeURIComponent(slug).replace(/%2F/g, '/')}`).then((r) => r.data)
   },
   getMachineApplicationsPage(oem: string, page: number, pageSize = 50): Promise<import('./types').MachineApplicationsPage> {
     const encodedOem = encodeURIComponent(oem).replace(/%2F/g, '/')
-    return http.get(`/public/product-applications/${encodedOem}`, { params: { page, pageSize } }).then((r) => r.data)
+    return http.get(`/public/oem-catalog/applications/${encodedOem}`, { params: { page, pageSize } }).then((r) => r.data)
   },
   // 同组其他 OEM 3 列表，参数使用公开 OEM3，服务端内部按 MR1 聚合。
   //   GET /api/public/products/{oem3}/sibling-oem3
@@ -402,6 +397,15 @@ export const publicCompareApi = {
   }
 }
 
+// 正式 OEM 目录比较始终以 OEM NO 1 为键，不复用旧 products 数字 ID API。
+export const publicOemCatalogCompareApi = {
+  compare(oemNo1: string[], config?: { signal?: AbortSignal }): Promise<import('./types').PublicOemCatalogCompareResponse> {
+    if (oemNo1.length === 0) return Promise.resolve({ count: 0, items: [] })
+    return http.get('/public/oem-catalog/compare', { params: { oemNo1: oemNo1.join(',') }, signal: config?.signal })
+      .then((r) => r.data)
+  }
+}
+
 // ===== P3.4 (Task 11.5): 公开搜索 (8 字段多框, 无需 token) =====
 //   GET /api/public/search?oemBrand=...&oemNo2=...&oemNo3=...&machineBrand=...&machineModel=...&modelName=...&engineBrand=...&engineType=...
 //   返: { total, page, pageSize, totalPages, elapsedMs, countMode, items: [{id, oemNoDisplay, oem2, productName1, type, d1Mm, h1Mm}] }
@@ -411,29 +415,37 @@ export const publicSearchApi = {
     return http.get('/public/machine-brands/catalog').then((r) => r.data)
   },
 
-  eightField(req: PublicEightRequest, config?: { signal?: AbortSignal }): Promise<PublicEightResponse> {
-    // 过滤 undefined / 空字符串, axios 不会把空串当未传, 显式构造 params
-    const params: Record<string, string | number> = {}
-    if (req.oemBrand) params.oemBrand = req.oemBrand
-    if (req.oemNo2) params.oemNo2 = req.oemNo2
-    if (req.oemNo3) params.oemNo3 = req.oemNo3
-    if (req.machineBrand) params.machineBrand = req.machineBrand
-    if (req.machineModel) params.machineModel = req.machineModel
-    if (req.modelName) params.modelName = req.modelName
-    if (req.engineBrand) params.engineBrand = req.engineBrand
-    if (req.engineType) params.engineType = req.engineType
-    // 🔧 fix(2026-08-23 走查): 融合搜索 fuzzy — 不区分字段, 全部字段 OR 匹配
-    if (req.fuzzy) params.fuzzy = req.fuzzy
-    params.page = req.page ?? 1
-    params.pageSize = req.pageSize ?? 20
-    return http.get('/public/search', { params, ...config }).then((r) => r.data)
+  async eightField(req: PublicEightRequest, config?: { signal?: AbortSignal }): Promise<PublicEightResponse> {
+    const response = await http.post<import('./types').AggregateSearchResponse>('/public/oem-catalog/search', {
+      q: req.fuzzy, page: req.page ?? 1, pageSize: req.pageSize ?? 20,
+      oemBrand: req.oemBrand, oemNo2: req.oemNo2, oemNo3: req.oemNo3,
+      machineBrand: req.machineBrand, machineModel: req.machineModel, modelName: req.modelName,
+      engineBrand: req.engineBrand, engineType: req.engineType
+    }, { signal: config?.signal }).then((r) => r.data)
+    const items = response.hits.map((hit) => {
+      const xref = hit.oemList?.find((item) => item.oemBrand || item.oemNo3)
+      const machine = hit.machineList?.[0]
+      return {
+        id: hit.productId ?? 0, oemNoDisplay: hit.oemNo1Display ?? hit.key, oem2: null,
+        oemBrand: xref?.oemBrand ?? null, machineBrand: machine?.machineBrand ?? null,
+        machineModel: machine?.machineModel ?? null, modelName: machine?.modelName ?? null,
+        engineBrand: machine?.engineBrand ?? null, engineType: machine?.engineType ?? null,
+        productName1: hit.productName1 ?? null, type: hit.type,
+        d1Mm: hit.d1Mm ?? null, h1Mm: hit.h1Mm ?? null
+      }
+    })
+    return {
+      total: response.total, page: response.page, pageSize: response.pageSize,
+      totalPages: response.totalPages, elapsedMs: response.elapsedMs ?? 0,
+      countMode: response.countMode ?? 'exact', items
+    }
   },
 
   // P-Demo: 8 字段 typeahead 候选项 (输入 2 字符起返回 distinct 候选, 最多 20 条)
   //   field ∈ oem-brand | oem-no2 | oem-no3 | machine-brand | machine-model | model-name | engine-brand | engine-type
   //   支持 AbortSignal 取消上一次请求 (快速输入时只保留最后一次)
   typeahead(field: string, q: string, limit = 20, signal?: AbortSignal): Promise<{ count: number; items: string[] }> {
-    return http.get(`/public/typeahead/${field}`, { params: { q, limit }, signal })
+    return http.get('/public/oem-catalog/typeahead', { params: { field, q, limit }, signal })
       .then((r) => r.data)
       .catch((err: any) => {
         // AbortError 静默 (用户快速输入时正常取消)
@@ -458,7 +470,7 @@ export const publicSearchApi = {
     req: import('./types').AggregateSearchRequest,
     config?: { signal?: AbortSignal }
   ): Promise<import('./types').AggregateSearchResponse> {
-    return http.post('/public/search/aggregate', req, { signal: config?.signal }).then((r) => r.data)
+    return http.post('/public/oem-catalog/search', req, { signal: config?.signal }).then((r) => r.data)
   }
 }
 

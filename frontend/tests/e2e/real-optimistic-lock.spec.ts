@@ -310,7 +310,8 @@ test.describe.serial('产品乐观锁并发冲突 E2E (SakuraFilter)', () => {
       const putRespA = await putAPromise
 
       // 断言: Context A 保存成功 (200)
-      expect(putRespA.status()).toBe(200)
+      const putBodyA = await putRespA.text()
+      expect(putRespA.status(), `Context A 保存失败: ${putBodyA}`).toBe(200)
       // 断言: 保存成功后前端 router.push('/admin/products') 跳转到列表页
       //   🔧 fix: 原 expect ElMessage '已保存' 在 router.push 跳转后立即消失, 容易误判
       //     改为等待 URL 变为 /admin/products (save() 成功路径必然触发)

@@ -12,7 +12,7 @@
 // 注意: 用例 2 会修改 sort_order, 用例 6 必须执行还原 (避免污染测试库)
 
 import { test, expect, type Page, type BrowserContext, type APIRequestContext } from '@playwright/test'
-import { requireIsolatedMutationEnv } from './helpers/isolated-env'
+import { getIsolatedPostgresCleanupTarget, requireIsolatedMutationEnv, type IsolatedPostgresCleanupTarget } from './helpers/isolated-env'
 import * as fs from 'fs'
 import { execSync } from 'child_process'
 
@@ -49,9 +49,7 @@ interface SeedState {
 }
 let seedState: SeedState = { isSeeded: false, seededBrand: '', createdBrand: false, seededItemIds: [] }
 
-const PG_CONTAINER = process.env.PG_CONTAINER || 'sakurafilter-perf-postgres-1'
-const PG_DB = process.env.PG_DB || 'spike_test_v3'
-const PG_USER = process.env.PG_USER || 'postgres'
+let pgCleanupTarget: IsolatedPostgresCleanupTarget | null = null
 
 // 确保某 brand 下有 ≥2 条白名单; 无则自动准备, 返回 seed 状态 (失败返回 isSeeded=false → 用例仍可 skip)
 async function ensureSeedData(request: APIRequestContext): Promise<SeedState> {
@@ -255,7 +253,10 @@ test.beforeAll(() => {
 })
 
 test.describe.serial('字典拖拽排序 → 搜索排序生效 全链路', () => {
-  test.beforeAll(() => requireIsolatedMutationEnv('real-dict-reorder'))
+  test.beforeAll(() => {
+    requireIsolatedMutationEnv('real-dict-reorder')
+    pgCleanupTarget = getIsolatedPostgresCleanupTarget()
+  })
   // 串行套件内 beforeAll: 接受 request fixture, 登录获取 adminLogin (JWT)
   //   WHY 放套件内: test.beforeAll (模块级) 不接受 fixture, 必须在 describe 内才能用 { request }
   test.beforeAll(async ({ request }) => {
@@ -281,15 +282,22 @@ test.describe.serial('字典拖拽排序 → 搜索排序生效 全链路', () =
     }
     if (seedState.createdBrand && seedState.seededBrand) {
       // WHY psql 直连: 品牌 (xref_oem_brand) 无 DELETE API; 与 api_smoke.ps1 L270 清理模式一致。
-      //   失败仅警告不阻断 (CI 每 run 独立环境无残留影响, 本地容器名/库名可经 PG_* env 覆盖)
+      //   清理必须命中调用方显式提供的隔离数据库；清理失败应使测试失败，避免留下脏夹具。
       try {
-        execSync(
-          `docker exec ${PG_CONTAINER} psql -U ${PG_USER} -d ${PG_DB} -t -A -c "DELETE FROM xref_oem_brand WHERE brand = '${seedState.seededBrand}';"`,
-          { stdio: 'pipe' }
+        if (!pgCleanupTarget || !/^QA_REORDER_[0-9]+$/.test(seedState.seededBrand)) {
+          throw new Error('清理目标未初始化或测试品牌格式不符合预期')
+        }
+        const cleanupOutput = execSync(
+          `docker exec ${pgCleanupTarget.container} psql -U ${pgCleanupTarget.user} -d ${pgCleanupTarget.database} -t -A -c "DELETE FROM xref_oem_brand WHERE brand = '${seedState.seededBrand}' RETURNING brand;"`,
+          { stdio: 'pipe', encoding: 'utf8' }
         )
+        const cleanupLines = cleanupOutput.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+        if (!cleanupLines.includes(seedState.seededBrand) || !cleanupLines.includes('DELETE 1')) {
+          throw new Error(`预期删除一个测试品牌，实际返回: ${cleanupOutput.trim() || '无记录'}`)
+        }
         console.log(`[P2-3 cleanup] 品牌 ${seedState.seededBrand} 已从 xref_oem_brand 删除`)
       } catch (e) {
-        console.warn(`[P2-3 cleanup] 品牌 ${seedState.seededBrand} psql 删除失败: ${(e as Error).message}`)
+        throw new Error(`[P2-3 cleanup] 品牌 ${seedState.seededBrand} 清理失败: ${(e as Error).message}`)
       }
     }
   })
@@ -495,7 +503,7 @@ test.describe.serial('字典拖拽排序 → 搜索排序生效 全链路', () =
       const responsePromise = page.waitForResponse(
         (resp) =>
           resp.request().method() === 'POST' &&
-          resp.url().includes('/public/search/aggregate'),
+          resp.url().includes('/public/oem-catalog/search'),
         { timeout: 15000 }
       )
       await page.goto(`${BASE}/search`, { waitUntil: 'domcontentloaded', timeout: 20000 })

@@ -16,6 +16,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
+const etlProgressState = vi.hoisted(() => ({
+  task: { value: { inProgress: false, activeTask: undefined as any } },
+  status: { value: 'idle' as string },
+  hasPausedTask: { value: false }
+}))
+
 // ===== Mock 依赖 =====
 // 必须在 import 组件前 mock, 避免 hoist 问题
 vi.mock('@/api', () => ({
@@ -46,14 +52,14 @@ vi.mock('vue-i18n', () => ({
 
 vi.mock('@/composables/useEtlProgress', () => ({
   useEtlProgress: () => ({
-    task: { value: { inProgress: false } },
+    task: etlProgressState.task,
     lastFinished: { value: null },
     reasonCodeAgg: { value: null },
     historyItems: { value: [] },
     historyLoading: { value: false },
-    hasPausedTask: { value: false },
+    hasPausedTask: etlProgressState.hasPausedTask,
     legacyStatus: { value: null },
-    status: { value: 'idle' },
+    status: etlProgressState.status,
     connect: vi.fn(),
     disconnect: vi.fn(),
     refreshHistory: vi.fn(),
@@ -110,8 +116,37 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 describe('AdminEtlView 全量重建 (V17-3.1)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    etlProgressState.task.value = { inProgress: false, activeTask: undefined }
+    etlProgressState.status.value = 'idle'
+    etlProgressState.hasPausedTask.value = false
     // 默认 ElMessageBox.confirm reject 模拟用户取消
     ;(ElMessageBox.confirm as any).mockRejectedValue(new Error('cancel'))
+  })
+
+  it('运行 products ETL 时不展示仅支持 xrefs 的暂停按钮', () => {
+    etlProgressState.task.value = {
+      inProgress: true,
+      activeTask: { entityType: 'products', status: 'running' }
+    }
+    etlProgressState.status.value = 'running'
+
+    const wrapper = mount(AdminEtlView, { global: { stubs: childStubs } })
+    const pauseButtons = wrapper.findAll('button').filter(button => button.text().includes('buttontext.pause'))
+
+    expect(pauseButtons).toHaveLength(0)
+  })
+
+  it('运行 xrefs ETL 时展示暂停按钮', () => {
+    etlProgressState.task.value = {
+      inProgress: true,
+      activeTask: { entityType: 'xrefs', status: 'running' }
+    }
+    etlProgressState.status.value = 'running'
+
+    const wrapper = mount(AdminEtlView, { global: { stubs: childStubs } })
+    const pauseButtons = wrapper.findAll('button').filter(button => button.text().includes('buttontext.pause'))
+
+    expect(pauseButtons).toHaveLength(1)
   })
 
   it('点击按钮触发二次确认对话框', async () => {

@@ -2,10 +2,10 @@
 /* eslint-disable vue/no-v-html -- 高亮内容由本文件 highlight() 先完整转义后仅插入固定 mark 标签 */
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
-// P3.4 (Task 11.5): 公开搜索页 8 字段多框模糊搜索
-//   URL 格式: /public/search?oemBrand=...&oemNo2=...&oemNo3=...&machineBrand=...&machineModel=...&modelName=...&engineBrand=...&engineType=...
-//   规格 (新思路.xlsx R2): 8 字段同时支持模糊搜索,任一字段命中即返回
-//   - 8 字段全部 optional, 全部空 → 提示 "至少输入 1 个搜索字段"
+// P3.4 (Task 11.5): 公开搜索页多字段搜索
+//   URL 可含旧 oemNo2 参数，但正式数据未提供该字段，因此忽略它
+//   当前正式目录支持 7 个搜索字段
+//   - 搜索字段全部 optional, 全部空 → 展示最新产品
 //   - 多字段 = AND 关系 (收窄范围)
 //   - 全部走 P0.1 ILIKE ESCAPE (后端负责转义)
 //   - URL 同步: 改字段 → 自动更新 URL, 浏览器后退/前进 → 还原字段
@@ -25,10 +25,9 @@ import { isHttpRedirecting } from '@/utils/http'
 const route = useRoute()
 const router = useRouter()
 
-// ===== 8 字段状态 (与 URL query 双向同步) =====
+// ===== 搜索字段状态 (与 URL query 双向同步) =====
 interface SearchForm {
   oemBrand: string
-  oemNo2: string
   oemNo3: string
   machineBrand: string
   machineModel: string
@@ -40,7 +39,6 @@ interface SearchForm {
 function emptyForm(): SearchForm {
   return {
     oemBrand: '',
-    oemNo2: '',
     oemNo3: '',
     machineBrand: '',
     machineModel: '',
@@ -58,7 +56,6 @@ const pageSize = ref(20)
 //   typeaheadField: 后端 /api/public/typeahead/{field} 的 field 名 (kebab-case)
 const fields = [
   { key: 'oemBrand',     label: 'OEM Brand',      placeholder: 'e.g. MANN, Bosch, CAT',  typeaheadField: 'oem-brand' },
-  { key: 'oemNo2',       label: 'OEM 2 NO.',      placeholder: '产品自身 OEM 2 编号',     typeaheadField: 'oem-no2' },
   { key: 'oemNo3',       label: 'OEM 3 NO.',      placeholder: 'e.g. 207-60... (交叉引用)', typeaheadField: 'oem-no3' },
   { key: 'machineBrand', label: 'Machine Brand',  placeholder: 'e.g. Caterpillar, JCB',  typeaheadField: 'machine-brand' },
   { key: 'machineModel', label: 'Machine Model',  placeholder: '机型',                   typeaheadField: 'machine-model' },
@@ -119,8 +116,8 @@ function highlight(text: string | null | undefined, keyword: string): string {
   out += escaped.slice(i)
   return out
 }
-// 融合搜索词优先级: fuzzy 框 > 8 字段任一非空 (高亮用户输入)
-// 高亮词: 优先 fuzzy 框; 否则 8 字段中任一非空值 (表单值)
+// 融合搜索词优先级: fuzzy 框 > 任一字段非空 (高亮用户输入)
+// 高亮词: 优先 fuzzy 框; 否则任一字段的表单值
 const highlightKeyword = computed(() => {
   if (fuzzy.value.trim()) return fuzzy.value.trim()
   const filled = fields.find(f => form[f.key])
@@ -146,20 +143,20 @@ const featuredLoading = ref(false)
 import { useCompareStore, MAX_COMPARE } from '@/composables/useCompareStore'
 const store = useCompareStore()
 
-// 8 字段是否全部空 — 仅表示 8 字段本身, 不包含融合搜索框 (模板"已填 N/8 字段"依赖此语义)
+// 可用字段是否全部空 — 不包含融合搜索框
 const allEmpty = computed(() =>
-  !form.oemBrand && !form.oemNo2 && !form.oemNo3
+  !form.oemBrand && !form.oemNo3
   && !form.machineBrand && !form.machineModel
   && !form.modelName && !form.engineBrand && !form.engineType
 )
 
 // 🔧 fix(2026-10-01 走查): 是否具备任一搜索条件 — 必须把融合搜索框 fuzzy 计入
-//   WHY: 原 doSearch 守卫只看 allEmpty(8 字段), 用户在融合框输入时 8 字段为空
+//   WHY: 原 doSearch 守卫只看 allEmpty, 用户在融合框输入时字段为空
 //        → 被误判为"空表单"并弹出对比上限提示(warn_040)后 return, 搜索根本不执行。
 //   注意: 不能用 allEmpty 替代本判断去禁用按钮/重置结果, 否则会再次漏掉融合框输入。
 const hasCondition = computed(() => !allEmpty.value || !!fuzzy.value.trim())
 
-// 当前填了几个字段 — 显示在结果区顶部 "8 字段中 N 项有值"
+// 当前填了几个字段 — 显示在结果区顶部
 const filledCount = computed(() =>
   fields.reduce((acc, f) => acc + (form[f.key] ? 1 : 0), 0)
 )
@@ -170,7 +167,6 @@ const filledCount = computed(() =>
 function syncFormFromUrl() {
   const q = route.query
   form.oemBrand = String(q.oemBrand ?? '')
-  form.oemNo2 = String(q.oemNo2 ?? '')
   form.oemNo3 = String(q.oemNo3 ?? '')
   form.machineBrand = String(q.machineBrand ?? '')
   form.machineModel = String(q.machineModel ?? '')
@@ -221,7 +217,7 @@ watch(fuzzy, (nv, ov) => {
   if (nv === ov) return
   if (fuzzyDebounceTimer) window.clearTimeout(fuzzyDebounceTimer)
   // 🔧 fix(2026-10-01 走查): 清空融合框 (或点「清空」按钮) 后条件为空时, 自动触发路径不得发起搜索 —
-  //   否则误弹「请在融合搜索框或 8 字段中输入至少一项」(用户主动清空却收到警示)。
+  //   否则误弹「请在融合搜索框或字段中输入至少一项」(用户主动清空却收到警示)。
   //   与上方 watch(form) 的空态处理保持一致: 静默重置结果。
   if (!hasCondition.value) {
     results.value = []
@@ -243,6 +239,7 @@ watch(() => route.query, () => {
   syncing = true
   syncFormFromUrl()
   syncing = false
+  if (route.query.oemNo2 !== undefined) syncUrlFromForm()
   // 🔧 fix(审查): 移除此处立即 doSearch — 输入时 watch(form) 同步 URL 会触发本 watch,
   //   与下方 500ms debounce watch(form) 叠加, 造成每按键 2 次请求 (1 次立即 + 1 次防抖)
   //   表单还原后的搜索由 debounce watch 自动承担, 初始分享链接搜索由 onMounted 处理
@@ -264,7 +261,6 @@ async function doSearch() {
   try {
     const resp: PublicEightResponse = await publicSearchApi.eightField({
       oemBrand: form.oemBrand || undefined,
-      oemNo2: form.oemNo2 || undefined,
       oemNo3: form.oemNo3 || undefined,
       machineBrand: form.machineBrand || undefined,
       machineModel: form.machineModel || undefined,
@@ -366,6 +362,11 @@ function addToCompare(row: PublicSearchHit, event?: Event) {
   store.add(row.id)
 }
 
+function addCatalogToCompare(row: PublicSearchHit, event?: Event) {
+  if (event) event.stopPropagation()
+  store.addCatalog(row.oemNoDisplay)
+}
+
 // 对比抽屉 (全局浮动栏 CompareFloatingBar 持有; 本页只触发开关)
 // ===== SEO meta =====
 let ogTags: HTMLMetaElement[] = []
@@ -377,7 +378,7 @@ function applySeo() {
   document.title = title
   ensureMeta('description', filled
     ? `共 ${total.value} 条结果 (${elapsedMs.value}ms). ${filled}`
-    : '8 字段多框模糊搜索 1M+ 滤芯产品')
+    : '多字段模糊搜索滤芯产品')
 }
 function ensureMeta(name: string, content: string) {
   let el = document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)
@@ -439,15 +440,15 @@ onUnmounted(() => {
     <!-- 标题 + 清空按钮 -->
     <div class="flex items-center justify-between mb-3">
       <div>
-        <h1 class="text-lg font-medium">产品搜索 (8 字段多框)</h1>
+        <h1 class="text-lg font-medium">产品搜索 (7 字段多框)</h1>
         <p class="text-xs text-muted mt-1">
-          规格: OEM Brand / OEM 2 / OEM 3 / Machine Brand / Machine Model / Model Name / Engine Brand / Engine Type
+          规格: OEM Brand / OEM 3 / Machine Brand / Machine Model / Model Name / Engine Brand / Engine Type
         </p>
       </div>
       <el-button @click="clearAll" size="small" :disabled="!hasCondition">清空</el-button>
     </div>
 
-    <!-- 🔧 fix(2026-08-23 走查): 融合搜索框 — 不区分 8 字段, 随便输入自动查 (全部字段 OR) -->
+    <!-- 融合搜索框 — 不区分字段, 随便输入自动查 (全部字段 OR) -->
     <div class="hairline p-3 mb-3">
       <label class="block text-xs text-muted mb-1">融合搜索 (不区分字段)</label>
       <el-autocomplete
@@ -484,7 +485,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 8 字段 2 行 4 列 grid 布局 (响应式) -->
+    <!-- 搜索字段网格布局 (响应式) -->
     <div class="hairline p-3 mb-3">
       <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
         <div v-for="f in fields" :key="f.key">
@@ -504,10 +505,11 @@ onUnmounted(() => {
         </div>
       </div>
       <div class="mt-2 text-xs text-muted flex items-center gap-3">
-        <span>已填 {{ filledCount }} / 8 字段</span>
+        <span>已填 {{ filledCount }} / 7 字段</span>
         <span v-if="filledCount > 0" class="text-blue-600">500ms 防抖自动搜索</span>
         <span v-else>输入任意字段开始搜索</span>
       </div>
+      <p class="mt-2 text-xs text-muted">OEM NO.2：当前正式数据未提供</p>
     </div>
 
     <!-- 错误提示 -->
@@ -609,12 +611,12 @@ onUnmounted(() => {
           <span>显示第 {{ (page - 1) * pageSize + 1 }}-{{ Math.min(page * pageSize, total) }} 条</span>
         </div>
         <div class="flex items-center gap-2">
-          <span v-if="store.state.ids.length > 0" class="text-blue-600">
-            已选 {{ store.state.ids.length }} / {{ MAX_COMPARE }} 个对比
+          <span v-if="store.catalogState.oemNo1.length > 0" class="text-blue-600">
+            已选 {{ store.catalogState.oemNo1.length }} / {{ MAX_COMPARE }} 个对比
           </span>
           <el-button
-            v-if="store.state.ids.length > 0"
-            @click="store.openCompare"
+            v-if="store.catalogState.oemNo1.length > 0"
+            @click="store.openCatalogCompare"
             size="small"
             plain
             type="primary"
@@ -649,7 +651,7 @@ onUnmounted(() => {
         </el-table-column>
         <el-table-column label="OEM 2" min-width="130" show-overflow-tooltip>
           <template #default="{ row }">
-            <span v-html="highlight(row.oem2, form.oemNo2 || highlightKeyword) || '—'"></span>
+            <span v-html="highlight(row.oem2, highlightKeyword) || '—'"></span>
           </template>
         </el-table-column>
         <el-table-column label="OEM 3" min-width="130" show-overflow-tooltip>
@@ -688,12 +690,12 @@ onUnmounted(() => {
         <el-table-column label="操作" width="110" fixed="right">
           <template #default="{ row }">
             <el-button
-              @click="(e: any) => addToCompare(row, e)"
-              :disabled="store.state.ids.includes(row.id)"
+              @click="(e: any) => addCatalogToCompare(row, e)"
+              :disabled="store.catalogState.oemNo1.includes(row.oemNoDisplay)"
               size="small"
               plain
               type="primary"
-            >{{ store.state.ids.includes(row.id) ? '已加入' : '加入对比' }}</el-button>
+            >{{ store.catalogState.oemNo1.includes(row.oemNoDisplay) ? '已加入' : '加入对比' }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -716,7 +718,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* 8 字段 grid 在窄屏 (mobile) 折叠为 1 列, 桌面 4 列 */
+/* 搜索字段网格在窄屏 (mobile) 折叠为 1 列, 桌面 4 列 */
 @media (max-width: 640px) {
   .grid-cols-1 { grid-template-columns: repeat(1, minmax(0, 1fr)) !important; }
 }

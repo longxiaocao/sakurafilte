@@ -338,7 +338,8 @@ interface GlobalSearchSuggestion {
 }
 
 function getSuggestionOem(hit: AggregateSearchHit): string {
-  return hit.oemList?.find((item) => item.oemNo3)?.oemNo3
+  return hit.oemNo1Display
+    ?? hit.oemList?.find((item) => item.oemNo3)?.oemNo3
     ?? hit.oem2
     ?? ''
 }

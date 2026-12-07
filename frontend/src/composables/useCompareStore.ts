@@ -1,6 +1,6 @@
 import { reactive, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { publicCompareApi } from '@/api'
+import { publicCompareApi, publicOemCatalogCompareApi } from '@/api'
 import type { PublicProductDetail } from '@/api/types'
 
 // V3(2026-08-25) 用户反馈: 加入对比后没有常驻浮动 N/6 控件, 客户没地方点"查看对比".
@@ -9,6 +9,7 @@ import type { PublicProductDetail } from '@/api/types'
 //   持久化: sessionStorage (key 与 PublicSearchView 历史一致, 兼容已存数据)
 export const MAX_COMPARE = 6
 export const COMPARE_STORAGE_KEY = 'sakurafilter_compare_ids'
+export const CATALOG_COMPARE_STORAGE_KEY = 'sakurafilter_catalog_compare_oem1'
 
 interface CompareState {
   ids: number[]
@@ -17,8 +18,22 @@ interface CompareState {
   loading: boolean
 }
 
+interface CatalogCompareState {
+  oemNo1: string[]
+  open: boolean
+  products: PublicProductDetail[]
+  loading: boolean
+}
+
 const state = reactive<CompareState>({
   ids: [],
+  open: false,
+  products: [],
+  loading: false,
+})
+
+const catalogState = reactive<CatalogCompareState>({
+  oemNo1: [],
   open: false,
   products: [],
   loading: false,
@@ -36,6 +51,17 @@ function restore() {
 }
 restore()
 
+function restoreCatalog() {
+  try {
+    const raw = sessionStorage.getItem(CATALOG_COMPARE_STORAGE_KEY)
+    if (raw) {
+      const list = (JSON.parse(raw) as string[]).filter((value) => typeof value === 'string' && normalizeOemKey(value))
+      catalogState.oemNo1 = list.slice(0, MAX_COMPARE)
+    }
+  } catch { /* 忽略损坏数据 */ }
+}
+restoreCatalog()
+
 // 任何变化持久化 (统一入口, 替代各页面手写)
 watch(
   () => state.ids,
@@ -47,10 +73,22 @@ watch(
   { deep: true }
 )
 
+watch(() => catalogState.oemNo1, (keys) => {
+  try { sessionStorage.setItem(CATALOG_COMPARE_STORAGE_KEY, JSON.stringify(keys)) } catch { /* 隐私模式忽略 */ }
+}, { deep: true })
+
 function persist() {
   try {
     sessionStorage.setItem(COMPARE_STORAGE_KEY, JSON.stringify(state.ids))
   } catch { /* 忽略 */ }
+}
+
+function persistCatalog() {
+  try { sessionStorage.setItem(CATALOG_COMPARE_STORAGE_KEY, JSON.stringify(catalogState.oemNo1)) } catch { /* 忽略 */ }
+}
+
+function normalizeOemKey(value: string): string {
+  return value.replace(/[^a-z\d]/gi, '').toUpperCase()
 }
 
 // V3(2026-08-26) 用户反馈: 3 个产品只显示 2 个 — 根因是 add() 多次并发 fetchProducts 竞态:
@@ -79,9 +117,66 @@ async function fetchProducts() {
   }
 }
 
+let catalogFetchAbort: AbortController | null = null
+async function fetchCatalogProducts() {
+  if (catalogState.oemNo1.length === 0) return
+  catalogFetchAbort?.abort()
+  const ctrl = new AbortController()
+  catalogFetchAbort = ctrl
+  const keysSnapshot = [...catalogState.oemNo1]
+  catalogState.loading = true
+  try {
+    const data = await publicOemCatalogCompareApi.compare(keysSnapshot, { signal: ctrl.signal })
+    // Abort 不能保证传输层一定及时丢弃成功响应；仅允许最新请求写回，避免旧快照复活已移除商品。
+    if (catalogFetchAbort !== ctrl) return
+    const items = new Map(data.items.map((item) => [normalizeOemKey(item.oemNo1), item]))
+    catalogState.products = catalogState.oemNo1.flatMap((key) => {
+      const item = items.get(normalizeOemKey(key))
+      if (!item) return []
+      return [{
+        id: item.catalogId,
+        oemNoDisplay: item.oemNo1Display,
+        productName1: item.productName1 ?? undefined,
+        type: item.type ?? undefined,
+        d1Mm: item.d1Mm ?? undefined, d2Mm: item.d2Mm ?? undefined,
+        d3Mm: item.d3Mm ?? undefined, d4Mm: item.d4Mm ?? undefined,
+        h1Mm: item.h1Mm ?? undefined, h2Mm: item.h2Mm ?? undefined,
+        h3Mm: item.h3Mm ?? undefined, h4Mm: item.h4Mm ?? undefined,
+        d7Thread: item.d7Thread ?? undefined, d8Thread: item.d8Thread ?? undefined,
+        media: item.media ?? undefined, mediaModel: item.mediaModel ?? undefined,
+        sealingMaterial: item.sealingMaterial ?? undefined,
+        efficiency1: item.efficiency1 ?? undefined, efficiency2: item.efficiency2 ?? undefined,
+        crossReferences: item.crossReferences,
+        machineApplications: item.machineApplications.map((application) => ({
+          id: application.sourceRowNo,
+          machineBrand: application.machineBrand ?? undefined,
+          machineModel: application.machineModel ?? undefined,
+          modelName: application.modelName ?? undefined,
+          engineBrand: application.engineBrand ?? undefined,
+          engineModel: application.engineModel ?? undefined,
+          productionDateStart: application.productionDate ?? undefined,
+          power: application.power ?? undefined,
+        })),
+        machineApplicationCount: item.machineApplications.length,
+        images: item.images,
+      } as PublicProductDetail]
+    })
+  } catch (e: any) {
+    if (e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED') return
+    ElMessage.error(e?.problem?.detail || e?.response?.data?.detail || e?.response?.data?.error || e?.message || '目录对比加载失败')
+  } finally {
+    // 被新请求取消的旧请求不得提前覆盖新请求的 loading 状态。
+    if (catalogFetchAbort === ctrl) {
+      catalogFetchAbort = null
+      catalogState.loading = false
+    }
+  }
+}
+
 export function useCompareStore() {
   return {
     state,
+    catalogState,
 
     get count() {
       return state.ids.length
@@ -104,6 +199,51 @@ export function useCompareStore() {
       fetchProducts().catch(() => {})
       ElMessage.success(`已加入对比 (${state.ids.length}/${MAX_COMPARE})`)
       return true
+    },
+
+    /** 正式 OEM 目录对比：以 OEM NO 1 字符串身份隔离旧产品数字 ID 集合。 */
+    addCatalog(oemNo1: string): boolean {
+      const key = normalizeOemKey(oemNo1)
+      if (!key) {
+        ElMessage.warning('缺少有效 OEM NO 1，无法加入目录对比')
+        return false
+      }
+      if (catalogState.oemNo1.some((value) => normalizeOemKey(value) === key)) {
+        ElMessage.info('该目录产品已在对比列表中')
+        return false
+      }
+      if (catalogState.oemNo1.length >= MAX_COMPARE) {
+        ElMessage.warning({ message: `目录产品最多对比 ${MAX_COMPARE} 个，请清空目录对比后重新添加`, duration: 4000 })
+        return false
+      }
+      catalogState.oemNo1.push(oemNo1.trim())
+      persistCatalog()
+      fetchCatalogProducts().catch(() => {})
+      ElMessage.success(`已加入目录对比 (${catalogState.oemNo1.length}/${MAX_COMPARE})`)
+      return true
+    },
+
+    removeCatalog(oemNo1: string) {
+      const key = normalizeOemKey(oemNo1)
+      catalogState.oemNo1 = catalogState.oemNo1.filter((value) => normalizeOemKey(value) !== key)
+      catalogState.products = catalogState.products.filter((product) => normalizeOemKey(product.oemNoDisplay) !== key)
+      persistCatalog()
+      if (catalogState.oemNo1.length === 0) {
+        catalogFetchAbort?.abort()
+        catalogState.loading = false
+        catalogState.open = false
+      } else {
+        fetchCatalogProducts().catch(() => {})
+      }
+    },
+
+    clearCatalog() {
+      catalogFetchAbort?.abort()
+      catalogState.oemNo1 = []
+      catalogState.products = []
+      catalogState.open = false
+      catalogState.loading = false
+      persistCatalog()
     },
 
     remove(id: number) {
@@ -131,8 +271,21 @@ export function useCompareStore() {
       if (state.products.length === 0) await fetchProducts()
     },
 
+    async openCatalogCompare() {
+      if (catalogState.oemNo1.length === 0) {
+        ElMessage.warning('请先从 OEM 目录产品详情加入对比')
+        return
+      }
+      catalogState.open = true
+      if (catalogState.products.length === 0) await fetchCatalogProducts()
+    },
+
     close() {
       state.open = false
+    },
+
+    closeCatalog() {
+      catalogState.open = false
     },
 
     /** URL ?compare= 落地: 只填入 ids 不开抽屉 (用户主动点浮动栏/摘要条才开) */

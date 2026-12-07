@@ -236,6 +236,19 @@ export interface OemCatalogCompareResponse {
   items: OemCatalogCompareItem[]
 }
 
+export interface PublicOemCatalogCompareItem extends OemCatalogCompareItem {
+  catalogId: number
+  images: PublicProductImageInfo[]
+  sealingMaterial?: string | null
+  efficiency1?: string | null
+  efficiency2?: string | null
+}
+
+export interface PublicOemCatalogCompareResponse {
+  count: number
+  items: PublicOemCatalogCompareItem[]
+}
+
 export interface OemCatalogCrossReference {
   productName1: string | null
   oemBrand: string | null
@@ -644,6 +657,7 @@ export interface EtlActiveTaskInfo {
   inProgress: boolean
   activeTask?: {
     status: string
+    entityType: 'products' | 'xrefs' | 'apps' | string
     currentFile?: string
     stage: string
     read: number
@@ -925,9 +939,11 @@ export interface AggregateSearchRequest {
   d1?: number
   d2?: number
   d3?: number
+  d4?: number
   h1?: number
   h2?: number
   h3?: number
+  h4?: number
   // W4 (2026-10-01): 8 字段多框条件并入聚合搜索
   //   语义与 GET /api/public/search 一致 (各字段 AND 收窄, 空字段不参与)
   //   后端注意: 这 8 字段不在 Meili filterableAttributes 中, 任一非空时控制器改走 PG 精确过滤
@@ -954,11 +970,16 @@ export interface AggregateOemItem {
 export interface AggregateMachineItem {
   machineBrand?: string | null
   machineModel?: string | null
+  modelName?: string | null
+  engineBrand?: string | null
+  engineType?: string | null
   machineCategory?: string | null
 }
 
 export interface AggregateSearchHit {
   key: string
+  /** 正式目录的公开锚点；当前 OEM NO.1。 */
+  oemNo1Display?: string
   /** 后端索引内部身份；MR.1 为空时仍可稳定标识产品 */
   productId?: number
   productName1?: string | null
@@ -970,6 +991,8 @@ export interface AggregateSearchHit {
   // 🔧 fix(2026-08-24): 搜索卡片主图 (R2 经后端代理) — 优先于旧 /oem2/{oem3}.jpg 静态路径
   primaryImageKey?: string | null
   primaryImageUrl?: string | null
+  d1Mm?: string | null
+  h1Mm?: string | null
   oemList: AggregateOemItem[]
   machineList: AggregateMachineItem[]
   // _formatted 高亮字段 (后端已做 XSS 防御, 前端 sanitizeFormatted 双保险)
@@ -982,6 +1005,8 @@ export interface AggregateSearchResponse {
   page: number
   pageSize: number
   totalPages: number
+  elapsedMs?: number
+  countMode?: string
   hits: AggregateSearchHit[]
 }
 

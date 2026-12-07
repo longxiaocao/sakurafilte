@@ -52,10 +52,12 @@ const EIGHT_FIELDS: ReadonlyArray<{ key: EightFieldKey; label: string; placehold
   { key: 'engineType',   label: 'Engine Type',   placeholder: '发动机型号' }
 ]
 
-// W5: 尺寸拆为 6 个子条件 (用户决策: D1/D2/D3 + H1/H2/H3 各自独立), 共用同一容差
+// 尺寸子条件独立筛选；共用上方容差设置。
 const DIMENSIONS: ReadonlyArray<{ key: DimensionKey; label: string }> = [
   { key: 'd1', label: 'D1 (mm)' }, { key: 'd2', label: 'D2 (mm)' }, { key: 'd3', label: 'D3 (mm)' },
-  { key: 'h1', label: 'H1 (mm)' }, { key: 'h2', label: 'H2 (mm)' }, { key: 'h3', label: 'H3 (mm)' }
+  { key: 'd4', label: 'D4 (mm)' },
+  { key: 'h1', label: 'H1 (mm)' }, { key: 'h2', label: 'H2 (mm)' }, { key: 'h3', label: 'H3 (mm)' },
+  { key: 'h4', label: 'H4 (mm)' }
 ]
 
 // W5: OEM Brand 在面板中单独一行展示 (独立语义), 其余 7 字段走网格
@@ -67,7 +69,7 @@ const OTHER_EIGHT_FIELDS = EIGHT_FIELDS.slice(1)
 type EightFieldKey =
   | 'oemBrand' | 'oemNo2' | 'oemNo3' | 'machineBrand'
   | 'machineModel' | 'modelName' | 'engineBrand' | 'engineType'
-type DimensionKey = 'd1' | 'd2' | 'd3' | 'h1' | 'h2' | 'h3'
+type DimensionKey = 'd1' | 'd2' | 'd3' | 'd4' | 'h1' | 'h2' | 'h3' | 'h4'
 
 interface AdvancedSearchFormModel {
   type: string
@@ -85,9 +87,11 @@ interface AdvancedSearchFormModel {
   d1: number | undefined
   d2: number | undefined
   d3: number | undefined
+  d4: number | undefined
   h1: number | undefined
   h2: number | undefined
   h3: number | undefined
+  h4: number | undefined
 }
 
 function queryStr(key: string): string {
@@ -107,16 +111,17 @@ const advancedForm = reactive<AdvancedSearchFormModel>({
   tolerance: [1, 5, 10].includes(routeTolerance) ? routeTolerance : 5,
   // 8 字段 (与融合搜索框可叠加, 互不替代)
   oemBrand: queryStr('oemBrand'),
-  oemNo2: queryStr('oemNo2'),
+  // 当前正式导入数据不包含 OEM NO.2；忽略旧分享链接中的该筛选值。
+  oemNo2: '',
   oemNo3: queryStr('oemNo3'),
   machineBrand: queryStr('machineBrand'),
   machineModel: queryStr('machineModel'),
   modelName: queryStr('modelName'),
   engineBrand: queryStr('engineBrand'),
   engineType: queryStr('engineType'),
-  // 尺寸 6 子条件
-  d1: queryNum('d1'), d2: queryNum('d2'), d3: queryNum('d3'),
-  h1: queryNum('h1'), h2: queryNum('h2'), h3: queryNum('h3')
+  // 尺寸条件从 URL 还原，确保分享链接与表单筛选一致。
+  d1: queryNum('d1'), d2: queryNum('d2'), d3: queryNum('d3'), d4: queryNum('d4'),
+  h1: queryNum('h1'), h2: queryNum('h2'), h3: queryNum('h3'), h4: queryNum('h4')
 })
 // 🔧 fix(切库 2026-10-01): 原快捷分类直接把展示名 ('Air Filter') 当过滤值发给后端,
 //   而 products.type 实际取值是短码 (air/oil/fuel/hydraulic/cabin/others, 由 catalog 派生分类写入),
@@ -368,20 +373,21 @@ async function doSearch() {
         machineCategory: advancedForm.machineCategory || undefined,
         // W4/W5: 8 字段多框条件 (后端任一非空 → 走 PG 精确过滤; 与 q 可叠加)
         oemBrand: advancedForm.oemBrand.trim() || undefined,
-        oemNo2: advancedForm.oemNo2.trim() || undefined,
         oemNo3: advancedForm.oemNo3.trim() || undefined,
         machineBrand: advancedForm.machineBrand.trim() || undefined,
         machineModel: advancedForm.machineModel.trim() || undefined,
         modelName: advancedForm.modelName.trim() || undefined,
         engineBrand: advancedForm.engineBrand.trim() || undefined,
         engineType: advancedForm.engineType.trim() || undefined,
-        // W5: 尺寸 6 子条件 (null → 该子条件不参与)
+        // 尺寸字段独立过滤；undefined 表示不参与。
         d1: advancedForm.d1 ?? undefined,
         d2: advancedForm.d2 ?? undefined,
         d3: advancedForm.d3 ?? undefined,
+        d4: advancedForm.d4 ?? undefined,
         h1: advancedForm.h1 ?? undefined,
         h2: advancedForm.h2 ?? undefined,
-        h3: advancedForm.h3 ?? undefined
+        h3: advancedForm.h3 ?? undefined,
+        h4: advancedForm.h4 ?? undefined
       },
       abortCtrl.signal
     )
@@ -501,7 +507,7 @@ function getPrimaryOem(hit: AggregateSearchHit) {
 }
 
 function getPublicOemLabel(hit: AggregateSearchHit): string {
-  return getPrimaryOem(hit)?.oemNo3 || hit.oem2 || 'OEM -'
+  return hit.oemNo1Display || getPrimaryOem(hit)?.oemNo3 || hit.oem2 || 'OEM -'
 }
 
 function stripSearchHighlight(value: string | null | undefined): string | undefined {
@@ -514,6 +520,8 @@ function getPrimaryImageUrl(hit: AggregateSearchHit): string {
   // 🔧 fix(2026-08-24): 优先用后端回填的 R2 主图 (经 /api/public/images 代理);
   //   旧 /oem2/{oem3}.jpg 静态路径仅作降级 (nginx 静态目录, 容器重建会丢图)
   if (hit.primaryImageUrl) return hit.primaryImageUrl
+  // 正式 OEM NO.1 目录没有关联图片时必须显示占位图，不能误读旧产品表中的同名 OEM3 图片。
+  if (hit.oemNo1Display) return placeholderImage
   const oemNo3 = getPrimaryOem(hit)?.oemNo3
   return oemNo3 ? `/oem2/${encodeURIComponent(oemNo3)}.jpg` : placeholderImage
 }
@@ -538,6 +546,10 @@ function usePlaceholder(event: Event): void {
 //   router.push 同一 URL 无刷新, 详情进入感知瞬间 (URL 不变, SEO/分享不受影响)。
 function viewDetail(hit: AggregateSearchHit) {
   persistBatchState()
+  if (hit.oemNo1Display) {
+    void router.push({ name: 'SeoProductDetail', params: { oem: hit.key } })
+    return
+  }
   const firstOem = getPrimaryOem(hit)
   const url = buildProductUrl({
     productName1: stripSearchHighlight(hit.productName1),
@@ -737,7 +749,19 @@ onBeforeUnmount(() => {
               :label="field.label"
               class="!mb-0"
             >
+              <template v-if="field.key === 'oemNo2'">
+                <el-input
+                  disabled
+                  placeholder="当前正式数据未提供"
+                  size="small"
+                  data-testid="oem-no2-disabled-input"
+                />
+                <div class="mt-1 text-xs text-gray-500 dark:text-[var(--color-text-muted)]" data-testid="oem-no2-unavailable">
+                  本次正式数据未提供 OEM NO.2，暂不能按此字段筛选
+                </div>
+              </template>
               <el-input
+                v-else
                 v-model="advancedForm[field.key]"
                 :placeholder="field.placeholder"
                 clearable
@@ -771,7 +795,7 @@ onBeforeUnmount(() => {
             </el-form-item>
           </div>
 
-          <!-- 尺寸 6 子条件 (用户决策: D1/D2/D3 与 H1/H2/H3 各自独立, 共用上方容差) -->
+          <!-- D1-D4/H1-H4 八个尺寸条件独立筛选，共用上方容差。 -->
           <div class="mt-3 pt-3 border-t border-gray-100 dark:border-[var(--color-border-subtle)]">
             <div class="text-xs text-gray-500 mb-2 dark:text-[var(--color-text-muted)]">
               尺寸 (mm) — 填写则按容差匹配, 留空不参与

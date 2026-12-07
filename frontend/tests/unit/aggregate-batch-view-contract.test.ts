@@ -48,4 +48,30 @@ describe('批量粘贴结果与快捷新建', () => {
     expect(form).toContain('imageApi')
     expect(form).toContain('images.value[1]')
   })
+
+  it('正式数据缺少 OEM NO.2 时显示不可用说明且不提交筛选值', () => {
+    // 正式数据没有 OEM NO.2，不能让用户提交一个必然返回零结果的条件。
+    expect(view).toContain("{ key: 'oemNo2',       label: 'OEM 2 NO.'")
+    expect(view).toContain('data-testid="oem-no2-disabled-input"')
+    expect(view).toContain('data-testid="oem-no2-unavailable"')
+    const requestBlock = view.slice(view.indexOf('searchWithFallback('), view.indexOf('abortCtrl.signal'))
+    expect(requestBlock).not.toContain('oemNo2: advancedForm.oemNo2')
+  })
+
+  it('公开高级搜索将 D4/H4 从链接状态和表单一路提交到搜索请求', () => {
+    const requestBlock = view.slice(view.indexOf('searchWithFallback('), view.indexOf('abortCtrl.signal'))
+    const aggregateRequest = read('src/api/types.ts').slice(
+      read('src/api/types.ts').indexOf('export interface AggregateSearchRequest'),
+      read('src/api/types.ts').indexOf('\n}', read('src/api/types.ts').indexOf('export interface AggregateSearchRequest'))
+    )
+
+    expect(view).toContain("d4: queryNum('d4')")
+    expect(view).toContain("h4: queryNum('h4')")
+    expect(view).toContain("{ key: 'd4', label: 'D4 (mm)' }")
+    expect(view).toContain("{ key: 'h4', label: 'H4 (mm)' }")
+    expect(requestBlock).toContain('d4: advancedForm.d4 ?? undefined')
+    expect(requestBlock).toContain('h4: advancedForm.h4 ?? undefined')
+    expect(aggregateRequest).toContain('d4?: number')
+    expect(aggregateRequest).toContain('h4?: number')
+  })
 })
