@@ -45,7 +45,10 @@ done
 
 STAMP=$(date +%Y%m%d_%H%M%S)
 OUT_FILE="${BACKUP_DIR}/${PG_DB}_${STAMP}.dump"
-TMP_IN_CONTAINER="/tmp/sakura_backup_${STAMP}.dump"
+# WHY: Git Bash (MSYS) 会把 "/tmp/x" 自动改写为 "C:/Users/.../Temp/x" 再传给 docker exec,
+#   在 Linux 容器内该路径不存在导致 pg_dump 写入失败。用 "//tmp" 可规避 MSYS 的路径转换,
+#   而 Linux 下 "//tmp" 与 "/tmp" 等价, 不影响原生 bash/CI 环境。
+TMP_IN_CONTAINER="//tmp/sakura_backup_${STAMP}.dump"
 
 mkdir -p "$BACKUP_DIR"
 
