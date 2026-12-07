@@ -26,6 +26,7 @@ public static class EndpointRouteBuilderExtensions
         app.MapAdminMachineTreeEndpoints();  // Task 1: 机型三级树查询
         app.MapAdminOemMappingEndpoints();  // OEM NO 1 到 MR.1 审核队列
         app.MapAdminOemCatalogEndpoints();  // OEM NO 1 锚点目录核验
+        app.MapPublicOemCatalogEndpoints();  // 前台搜索读取正式 OEM NO 1 目录
         app.MapSiteContentEndpoints();  // 站点内容维护 (about/contact/news/站点名/logo)
         app.MapPublicTypeaheadEndpoints();
         // V2 Task 4.3: sitemap.xml 端点

@@ -1,0 +1,521 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+using SakuraFilter.Api.Endpoints;
+using SakuraFilter.Api.Services;
+using SakuraFilter.Core.Interfaces;
+using Moq;
+using Xunit;
+
+namespace SakuraFilter.Api.Tests.Integration;
+
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class RequiresIsolatedOemCatalogDatabaseFactAttribute : FactAttribute
+{
+    public RequiresIsolatedOemCatalogDatabaseFactAttribute()
+    {
+        var configured = Environment.GetEnvironmentVariable("PG_TEST_CONNECTION_STRING");
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            Skip = "需要 PG_TEST_CONNECTION_STRING 指向隔离数据库 sakurafilter_int_tests；集成验证已跳过，不能记为通过。";
+            return;
+        }
+
+        try
+        {
+            if (new NpgsqlConnectionStringBuilder(configured).Database != "sakurafilter_int_tests")
+                Skip = "拒绝对非 sakurafilter_int_tests 数据库运行 OEM catalog 集成验证。";
+        }
+        catch (ArgumentException)
+        {
+            Skip = "PG_TEST_CONNECTION_STRING 格式无效，OEM catalog 集成验证已跳过。";
+        }
+    }
+}
+
+[Trait("Category", "Integration")]
+[Collection("PgSequential")]
+public sealed class PublicOemCatalogSearchIntegrationTests
+{
+    private readonly string? _connectionString;
+
+    public PublicOemCatalogSearchIntegrationTests()
+    {
+        var configured = Environment.GetEnvironmentVariable("PG_TEST_CONNECTION_STRING");
+        if (!string.IsNullOrWhiteSpace(configured)
+            && new NpgsqlConnectionStringBuilder(configured).Database == "sakurafilter_int_tests")
+            _connectionString = configured;
+    }
+
+    [RequiresIsolatedOemCatalogDatabaseFact]
+    public async Task SearchReturnsOemNo1AsPublicKeyAndDoesNotSerializeMr1()
+    {
+        var connectionString = GetRequiredConnectionString();
+
+        var suffix = Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
+        var normalized = $"SH56212{suffix}";
+        var display = $"SH 56212 {suffix}";
+        long? batchId = null;
+        await using var dataSource = new NpgsqlDataSourceBuilder(connectionString).Build();
+        try
+        {
+            batchId = await CreateFixtureAsync(normalized, display);
+            await CreateMachineFixturesAsync(normalized, batchId.Value, suffix);
+            var oem3Alias = $"OEM-3-{suffix}";
+            await CreateOem3AliasFixtureAsync(normalized, batchId.Value, oem3Alias);
+
+            using var host = await CreateHostAsync(dataSource);
+            using var response = await host.GetTestClient().PostAsync("/api/public/oem-catalog/search",
+                new StringContent(JsonSerializer.Serialize(new { q = $"SH-56212 {suffix}", page = 1, pageSize = 10 }), Encoding.UTF8, "application/json"));
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var hit = body.RootElement.GetProperty("hits").EnumerateArray().Single();
+            hit.GetProperty("key").GetString().Should().Be(normalized);
+            hit.GetProperty("oemNo1Display").GetString().Should().Be(display);
+            hit.TryGetProperty("mr1", out _).Should().BeFalse();
+            hit.GetProperty("oemList").GetArrayLength().Should().Be(1);
+            hit.GetProperty("oemList")[0].GetProperty("oemNo3").GetString().Should().Be(oem3Alias);
+            hit.GetProperty("productName2").GetString().Should().Be($"VISIBLE-NAME-{suffix}");
+            var visibleMachine = hit.GetProperty("machineList").EnumerateArray().Single();
+            visibleMachine.GetProperty("machineBrand").GetString().Should().Be($"VISIBLE-{suffix}");
+            visibleMachine.GetProperty("machineCategory").GetString().Should().Be("agriculture");
+
+            foreach (var equivalentQuery in new[] { $"SH 56212 {suffix}", $"SH56212{suffix}" })
+            {
+                using var equivalentResponse = await host.GetTestClient().PostAsync("/api/public/oem-catalog/search",
+                    new StringContent(JsonSerializer.Serialize(new { q = equivalentQuery, page = 1, pageSize = 10 }), Encoding.UTF8, "application/json"));
+                equivalentResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+                using var equivalentBody = JsonDocument.Parse(await equivalentResponse.Content.ReadAsStringAsync());
+                equivalentBody.RootElement.GetProperty("total").GetInt64().Should().Be(1);
+                var equivalentHit = equivalentBody.RootElement.GetProperty("hits").EnumerateArray().Single();
+                equivalentHit.GetProperty("key").GetString().Should().Be(normalized);
+                equivalentHit.GetProperty("oemNo1Display").GetString().Should().Be(display);
+            }
+
+            using var disabledMachineResponse = await host.GetTestClient().PostAsync("/api/public/oem-catalog/search",
+                new StringContent(JsonSerializer.Serialize(new { machineBrand = $"HIDDEN-{suffix}" }), Encoding.UTF8, "application/json"));
+            disabledMachineResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var disabledMachineBody = JsonDocument.Parse(await disabledMachineResponse.Content.ReadAsStringAsync());
+            disabledMachineBody.RootElement.GetProperty("total").GetInt64().Should().Be(0);
+
+            using var disabledCategoryResponse = await host.GetTestClient().PostAsync("/api/public/oem-catalog/search",
+                new StringContent(JsonSerializer.Serialize(new { machineCategory = "industrial" }), Encoding.UTF8, "application/json"));
+            disabledCategoryResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var disabledCategoryBody = JsonDocument.Parse(await disabledCategoryResponse.Content.ReadAsStringAsync());
+            disabledCategoryBody.RootElement.GetProperty("total").GetInt64().Should().Be(0);
+
+            using var detailResponse = await host.GetTestClient().GetAsync(
+                $"/api/public/oem-catalog/products/{Uri.EscapeDataString(display)}");
+            detailResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var detailBody = JsonDocument.Parse(await detailResponse.Content.ReadAsStringAsync());
+            detailBody.RootElement.GetProperty("oemNoDisplay").GetString().Should().Be(display);
+            detailBody.RootElement.TryGetProperty("mr1", out _).Should().BeFalse();
+            detailBody.RootElement.GetProperty("machineApplications").GetArrayLength().Should().Be(1);
+            detailBody.RootElement.GetProperty("machineApplicationCount").GetInt64().Should().Be(1);
+            detailBody.RootElement.GetProperty("machineApplications")[0]
+                .TryGetProperty("internalNote", out _).Should().BeFalse("source workbook columns outside the public contract must not be exposed");
+
+            using var applicationsResponse = await host.GetTestClient().GetAsync(
+                $"/api/public/oem-catalog/applications/{Uri.EscapeDataString(display)}?page=1&pageSize=10");
+            applicationsResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var applicationsBody = JsonDocument.Parse(await applicationsResponse.Content.ReadAsStringAsync());
+            applicationsBody.RootElement.GetProperty("items").GetArrayLength().Should().Be(1);
+            applicationsBody.RootElement.GetProperty("items")[0]
+                .TryGetProperty("internalNote", out _).Should().BeFalse("paged applications must expose only the documented public fields");
+
+            using var aliasResponse = await host.GetTestClient().GetAsync(
+                $"/api/public/oem-catalog/products/{Uri.EscapeDataString($"OEM 3 {suffix}")}");
+            aliasResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var aliasBody = JsonDocument.Parse(await aliasResponse.Content.ReadAsStringAsync());
+            aliasBody.RootElement.GetProperty("oemNoDisplay").GetString().Should().Be(display);
+
+            using var missingResponse = await host.GetTestClient().GetAsync(
+                $"/api/public/oem-catalog/products/MISSING-{suffix}");
+            missingResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        }
+        finally
+        {
+            if (batchId is long createdBatchId)
+                await DeleteFixtureAsync(normalized, createdBatchId);
+        }
+    }
+
+    [RequiresIsolatedOemCatalogDatabaseFact]
+    public async Task SearchMatchesAndReturnsManualProductNameOverride()
+    {
+        var connectionString = GetRequiredConnectionString();
+        var suffix = Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
+        var normalized = $"OVERRIDE{suffix}";
+        var display = $"OVERRIDE {suffix}";
+        var productName = $"Manual Name {suffix}";
+        long? batchId = null;
+        await using var dataSource = new NpgsqlDataSourceBuilder(connectionString).Build();
+        try
+        {
+            batchId = await CreateFixtureAsync(normalized, display);
+            await CreateProductNameOverrideFixtureAsync(normalized, productName);
+            using var host = await CreateHostAsync(dataSource);
+            var client = host.GetTestClient();
+
+            using var searchResponse = await client.PostAsync("/api/public/oem-catalog/search",
+                new StringContent(JsonSerializer.Serialize(new { q = $"manualname{suffix}", page = 1, pageSize = 10 }), Encoding.UTF8, "application/json"));
+            searchResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var searchBody = JsonDocument.Parse(await searchResponse.Content.ReadAsStringAsync());
+            var hit = searchBody.RootElement.GetProperty("hits").EnumerateArray()
+                .Single(item => item.GetProperty("key").GetString() == normalized);
+            hit.GetProperty("productName1").GetString().Should().Be(productName);
+
+            using var detailResponse = await client.GetAsync(
+                $"/api/public/oem-catalog/products/{Uri.EscapeDataString(display)}");
+            detailResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var detailBody = JsonDocument.Parse(await detailResponse.Content.ReadAsStringAsync());
+            detailBody.RootElement.GetProperty("productName1").GetString().Should().Be(productName);
+
+            using var compareResponse = await client.GetAsync(
+                $"/api/public/oem-catalog/compare?oemNo1={Uri.EscapeDataString(display)}");
+            compareResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var compareBody = JsonDocument.Parse(await compareResponse.Content.ReadAsStringAsync());
+            compareBody.RootElement.GetProperty("count").GetInt32().Should().Be(1);
+            var comparedItem = compareBody.RootElement.GetProperty("items").EnumerateArray().Single();
+            comparedItem.GetProperty("oemNo1").GetString().Should().Be(normalized);
+            comparedItem.GetProperty("productName1").GetString().Should().Be(productName);
+        }
+        finally
+        {
+            if (batchId is long createdBatchId)
+                await DeleteFixtureAsync(normalized, createdBatchId);
+        }
+    }
+
+    [RequiresIsolatedOemCatalogDatabaseFact]
+    public async Task PublicCatalogCompareResolvesByOemNo1AndReturnsCatalogIdentity()
+    {
+        var connectionString = GetRequiredConnectionString();
+        var suffix = Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
+        var normalized = $"CMP{suffix}";
+        var display = $"CMP {suffix}";
+        long? batchId = null;
+        await using var dataSource = new NpgsqlDataSourceBuilder(connectionString).Build();
+        try
+        {
+            batchId = await CreateFixtureAsync(normalized, display);
+            using var host = await CreateHostAsync(dataSource);
+
+            using var response = await host.GetTestClient().GetAsync(
+                $"/api/public/oem-catalog/compare?oemNo1={Uri.EscapeDataString(display)}");
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            body.RootElement.GetProperty("count").GetInt32().Should().Be(1);
+            var item = body.RootElement.GetProperty("items").EnumerateArray().Single();
+            item.GetProperty("oemNo1").GetString().Should().Be(normalized);
+            item.GetProperty("oemNo1Display").GetString().Should().Be(display);
+            item.GetProperty("mr1").ValueKind.Should().Be(JsonValueKind.Null);
+        }
+        finally
+        {
+            if (batchId is long id) await DeleteFixtureAsync(normalized, id);
+        }
+    }
+
+    [Fact]
+    public async Task PublicCatalogCompareRejectsInvalidNonEmptyItemsInsteadOfSilentlyDroppingThem()
+    {
+        // WHY: 该请求必须在访问数据库前完成校验；用不可达地址保证测试只验证边界行为。
+        await using var dataSource = new NpgsqlDataSourceBuilder(
+            "Host=127.0.0.1;Port=1;Database=sakurafilter_int_tests;Username=test;Password=test;Timeout=1")
+            .Build();
+        using var host = await CreateHostAsync(dataSource);
+
+        using var response = await host.GetTestClient().GetAsync(
+            "/api/public/oem-catalog/compare?oemNo1=SH-56212%2C%40%40%40");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("code").GetString().Should().Be("OEM_COMPARE_INVALID_ITEM");
+    }
+
+    [Fact]
+    public async Task PublicCatalogCompareRejectsMoreThanSixDistinctItemsBeforeDatabaseAccess()
+    {
+        await using var dataSource = new NpgsqlDataSourceBuilder(
+            "Host=127.0.0.1;Port=1;Database=sakurafilter_int_tests;Username=test;Password=test;Timeout=1")
+            .Build();
+        using var host = await CreateHostAsync(dataSource);
+
+        using var response = await host.GetTestClient().GetAsync(
+            "/api/public/oem-catalog/compare?oemNo1=A1%2CB2%2CC3%2CD4%2CE5%2CF6%2CG7");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("code").GetString().Should().Be("OEM_COMPARE_MAX_ITEMS");
+    }
+
+    [RequiresIsolatedOemCatalogDatabaseFact]
+    public async Task SearchFiltersByD4AndH4WithConfiguredTolerance()
+    {
+        var connectionString = GetRequiredConnectionString();
+        var suffix = Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
+        var normalized = $"D4H4-{suffix}";
+        var display = $"D4H4 {suffix}";
+        long? batchId = null;
+        await using var dataSource = new NpgsqlDataSourceBuilder(connectionString).Build();
+        try
+        {
+            batchId = await CreateFixtureAsync(normalized, display);
+            await SetFixtureDimensionsAsync(normalized, 987.25m, 876.5m);
+            using var host = await CreateHostAsync(dataSource);
+
+            await AssertFixtureIsReturnedAsync(new { d4 = 987.25m });
+            await AssertFixtureIsReturnedAsync(new { h4 = 876.5m });
+            await AssertFixtureIsReturnedAsync(new { d4 = 987.25m, h4 = 876.5m, tolerance = 1 });
+
+            using var matching = await host.GetTestClient().PostAsync("/api/public/oem-catalog/search",
+                new StringContent(JsonSerializer.Serialize(new { q = normalized, d4 = 987.25m, h4 = 876.5m, tolerance = 1 }), Encoding.UTF8, "application/json"));
+            matching.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var matchingBody = JsonDocument.Parse(await matching.Content.ReadAsStringAsync());
+            matchingBody.RootElement.GetProperty("total").GetInt64().Should().Be(1);
+
+            using var d4Mismatch = await host.GetTestClient().PostAsync("/api/public/oem-catalog/search",
+                new StringContent(JsonSerializer.Serialize(new { q = normalized, d4 = 1000m, h4 = 876.5m, tolerance = 1 }), Encoding.UTF8, "application/json"));
+            using var d4MismatchBody = JsonDocument.Parse(await d4Mismatch.Content.ReadAsStringAsync());
+            d4MismatchBody.RootElement.GetProperty("total").GetInt64().Should().Be(0);
+
+            using var h4Mismatch = await host.GetTestClient().PostAsync("/api/public/oem-catalog/search",
+                new StringContent(JsonSerializer.Serialize(new { q = normalized, d4 = 987.25m, h4 = 900m, tolerance = 1 }), Encoding.UTF8, "application/json"));
+            using var h4MismatchBody = JsonDocument.Parse(await h4Mismatch.Content.ReadAsStringAsync());
+            h4MismatchBody.RootElement.GetProperty("total").GetInt64().Should().Be(0);
+
+            async Task AssertFixtureIsReturnedAsync(object request)
+            {
+                using var response = await host.GetTestClient().PostAsync("/api/public/oem-catalog/search",
+                    new StringContent(JsonSerializer.Serialize(request), Encoding.UTF8, "application/json"));
+                response.StatusCode.Should().Be(HttpStatusCode.OK);
+                using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                body.RootElement.GetProperty("hits").EnumerateArray()
+                    .Any(hit => hit.GetProperty("key").GetString() == normalized).Should().BeTrue();
+            }
+        }
+        finally
+        {
+            if (batchId is long createdBatchId)
+                await DeleteFixtureAsync(normalized, createdBatchId);
+        }
+    }
+
+    [RequiresIsolatedOemCatalogDatabaseFact]
+    public async Task ApplicationsRejectAmbiguousOem3SeparatorAlias()
+    {
+        var connectionString = GetRequiredConnectionString();
+        var suffix = Guid.NewGuid().ToString("N")[..10].ToUpperInvariant();
+        var firstOem = $"APPAMB{suffix} 1/23";
+        var secondOem = $"APPAMB{suffix} 12/3";
+        var alias = $"ALIAS-{suffix}";
+        long? firstBatch = null;
+        long? secondBatch = null;
+        await using var dataSource = new NpgsqlDataSourceBuilder(connectionString).Build();
+        try
+        {
+            firstBatch = await CreateFixtureAsync(firstOem, firstOem);
+            secondBatch = await CreateFixtureAsync(secondOem, secondOem);
+            await CreateOem3AliasFixtureAsync(firstOem, firstBatch.Value, alias);
+            await CreateOem3AliasFixtureAsync(secondOem, secondBatch.Value, alias);
+            using var host = await CreateHostAsync(dataSource);
+
+            using var response = await host.GetTestClient().GetAsync(
+                $"/api/public/oem-catalog/applications/{Uri.EscapeDataString(alias)}?page=1&pageSize=10");
+
+            response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            body.RootElement.GetProperty("code").GetString().Should().Be("OEM_CATALOG_OEM_ALIAS_AMBIGUOUS");
+        }
+        finally
+        {
+            if (firstBatch is long first) await DeleteFixtureAsync(firstOem, first);
+            if (secondBatch is long second) await DeleteFixtureAsync(secondOem, second);
+        }
+    }
+
+    private string GetRequiredConnectionString()
+    {
+        if (_connectionString is null)
+            throw new InvalidOperationException("集成测试已被特性过滤；若看到此错误，PG_TEST_CONNECTION_STRING 必须指向 sakurafilter_int_tests。");
+        return _connectionString;
+    }
+
+    private static async Task<IHost> CreateHostAsync(NpgsqlDataSource dataSource) =>
+        await new HostBuilder().ConfigureWebHost(webBuilder =>
+        {
+            webBuilder.UseTestServer();
+            webBuilder.ConfigureServices(services =>
+            {
+                services.AddRouting();
+                services.AddSingleton(dataSource);
+                services.AddSingleton(new OemCatalogImageService(dataSource, Mock.Of<IObjectStorage>(), new ConfigurationBuilder().Build()));
+            });
+            webBuilder.Configure(app =>
+            {
+                app.UseRouting();
+                app.UseEndpoints(endpoints => endpoints.MapPublicOemCatalogEndpoints());
+            });
+        }).StartAsync();
+
+    private async Task<long> CreateFixtureAsync(string normalized, string display)
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var batch = new NpgsqlCommand("""
+            INSERT INTO staging.import_batches (id, status) OVERRIDING SYSTEM VALUE
+            SELECT COALESCE(MAX(id),0)+1,'completed' FROM staging.import_batches RETURNING id
+            """, connection, transaction);
+        var batchId = (long)(await batch.ExecuteScalarAsync())!;
+        await using (var syncSequence = new NpgsqlCommand(
+            "SELECT setval(pg_get_serial_sequence('staging.import_batches','id'),@id,true)", connection, transaction))
+        {
+            syncSequence.Parameters.AddWithValue("id", batchId);
+            await syncSequence.ExecuteScalarAsync();
+        }
+        await using (var product = new NpgsqlCommand("""
+            INSERT INTO catalog.oem_products (oem_no_1_normalized,oem_no_1_display,source_batch_id)
+            VALUES (@normalized,@display,@batch_id)
+            """, connection, transaction))
+        {
+            product.Parameters.AddWithValue("normalized", normalized);
+            product.Parameters.AddWithValue("display", display);
+            product.Parameters.AddWithValue("batch_id", batchId);
+            await product.ExecuteNonQueryAsync();
+        }
+        await transaction.CommitAsync();
+        return batchId;
+    }
+
+    private async Task CreateProductNameOverrideFixtureAsync(string normalized, string productName)
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO catalog.oem_product_overrides (oem_product_id, override_values, updated_by, change_reason)
+            SELECT id, jsonb_build_object('productName1', @product_name), 'integration-test', 'search override regression'
+            FROM catalog.oem_products WHERE oem_no_1_normalized=@normalized
+            """, connection);
+        command.Parameters.AddWithValue("product_name", productName);
+        command.Parameters.AddWithValue("normalized", normalized);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task CreateMachineFixturesAsync(string normalized, long batchId, string suffix)
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        foreach (var machine in new[]
+        {
+            (Brand: $"VISIBLE-{suffix}", Model: "ACTIVE-1", Category: "agriculture", Enabled: true),
+            (Brand: $"HIDDEN-{suffix}", Model: "DISABLED-1", Category: "industrial", Enabled: false)
+        })
+        {
+            await using (var dictionary = new NpgsqlCommand("""
+                INSERT INTO catalog.oem_machine_dictionary
+                    (source_batch_id,machine_brand,machine_model,machine_category,oem_product_count,application_row_count,
+                     first_seen_at,last_seen_at,is_enabled,disabled_at,disabled_by)
+                VALUES (@batch_id,@brand,@model,@category,1,1,now(),now(),@enabled,
+                        CASE WHEN @enabled THEN NULL ELSE now() END,
+                        CASE WHEN @enabled THEN NULL ELSE 'integration-test' END)
+                """, connection, transaction))
+            {
+                dictionary.Parameters.AddWithValue("batch_id", batchId);
+                dictionary.Parameters.AddWithValue("brand", machine.Brand);
+                dictionary.Parameters.AddWithValue("model", machine.Model);
+                dictionary.Parameters.AddWithValue("category", machine.Category);
+                dictionary.Parameters.AddWithValue("enabled", machine.Enabled);
+                await dictionary.ExecuteNonQueryAsync();
+            }
+
+            await using var application = new NpgsqlCommand("""
+                INSERT INTO catalog.oem_machine_applications
+                    (oem_product_id,source_batch_id,source_application_id,source_row_no,machine_brand,machine_model,
+                     product_name_2,row_hash,raw_payload)
+                SELECT id,@batch_id,@row_no,@row_no,@brand,@model,@product_name_2,lpad(@row_no::text,64,'0'),
+                       jsonb_build_object('internalNote','fixture-only-secret')
+                FROM catalog.oem_products WHERE oem_no_1_normalized=@normalized
+                """, connection, transaction);
+            application.Parameters.AddWithValue("batch_id", batchId);
+            application.Parameters.AddWithValue("row_no", machine.Enabled ? 1 : 2);
+            application.Parameters.AddWithValue("brand", machine.Brand);
+            application.Parameters.AddWithValue("model", machine.Model);
+            application.Parameters.AddWithValue("product_name_2", machine.Enabled ? $"VISIBLE-NAME-{suffix}" : $"HIDDEN-NAME-{suffix}");
+            application.Parameters.AddWithValue("normalized", normalized);
+            await application.ExecuteNonQueryAsync();
+        }
+        await transaction.CommitAsync();
+    }
+
+    private async Task CreateOem3AliasFixtureAsync(string normalized, long batchId, string alias)
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO catalog.oem_cross_references
+                (oem_product_id,source_batch_id,product_name_key,product_name_1,oem_brand_key,oem_brand,
+                 oem_no_3_key,oem_no_3,source_row_nos,merged_source_row_count)
+            SELECT id,@batch_id,@key,'Test Product',@key,'Test OEM Brand',@key,@alias,ARRAY[1],1
+            FROM catalog.oem_products WHERE oem_no_1_normalized=@normalized
+            """, connection);
+        command.Parameters.AddWithValue("batch_id", batchId);
+        command.Parameters.AddWithValue("key", alias.ToLowerInvariant());
+        command.Parameters.AddWithValue("alias", alias);
+        command.Parameters.AddWithValue("normalized", normalized);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task SetFixtureDimensionsAsync(string normalized, decimal d4, decimal h4)
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            UPDATE catalog.oem_products
+            SET spec_payload = COALESCE(spec_payload, '{}'::jsonb) || jsonb_build_object('d4', @d4, 'h4', @h4)
+            WHERE oem_no_1_normalized=@normalized
+            """, connection);
+        command.Parameters.AddWithValue("d4", d4);
+        command.Parameters.AddWithValue("h4", h4);
+        command.Parameters.AddWithValue("normalized", normalized);
+        (await command.ExecuteNonQueryAsync()).Should().Be(1);
+    }
+
+    private async Task DeleteFixtureAsync(string normalized, long batchId)
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using (var product = new NpgsqlCommand(
+            "DELETE FROM catalog.oem_products WHERE oem_no_1_normalized=@normalized", connection, transaction))
+        {
+            product.Parameters.AddWithValue("normalized", normalized);
+            await product.ExecuteNonQueryAsync();
+        }
+        await using (var dictionary = new NpgsqlCommand(
+            "DELETE FROM catalog.oem_machine_dictionary WHERE source_batch_id=@id", connection, transaction))
+        {
+            dictionary.Parameters.AddWithValue("id", batchId);
+            await dictionary.ExecuteNonQueryAsync();
+        }
+        await using (var batch = new NpgsqlCommand(
+            "DELETE FROM staging.import_batches WHERE id=@id", connection, transaction))
+        {
+            batch.Parameters.AddWithValue("id", batchId);
+            await batch.ExecuteNonQueryAsync();
+        }
+        await transaction.CommitAsync();
+    }
+}

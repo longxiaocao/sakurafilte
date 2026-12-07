@@ -573,7 +573,7 @@ public class EtlImportService
     ///   - 用于 admin 点 "恢复" 按钮
     ///   - 找不到 paused 记录时抛 InvalidOperationException (前端弹窗提示)
     /// </summary>
-    public async Task<(long checkpointId, string entity, string mode, string filePath)> GetLastPausedCheckpointAsync()
+    public async Task<(long logId, long checkpointId, string entity, string mode, string filePath)> GetLastPausedCheckpointAsync()
     {
         using var scope = _sp.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ProductDbContext>();
@@ -586,7 +586,19 @@ public class EtlImportService
         {
             throw new InvalidOperationException("找不到 paused 状态的 ETL 记录, 无法 Resume");
         }
-        return (last.CheckpointId.Value, last.EntityType, last.Mode, last.FilePath);
+        return (last.Id, last.CheckpointId.Value, last.EntityType, last.Mode, last.FilePath);
+    }
+
+    /// <summary>恢复任务成功启动后，将原暂停历史标记为已恢复，避免完成后重复显示旧检查点。</summary>
+    public async Task MarkCheckpointResumedAsync(long logId, CancellationToken ct = default)
+    {
+        using var scope = _sp.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ProductDbContext>();
+        var updated = await db.EtlProgressLogs
+            .Where(log => log.Id == logId && log.Status == "paused")
+            .ExecuteUpdateAsync(setters => setters.SetProperty(log => log.Status, "resumed"), ct);
+        if (updated != 1)
+            throw new InvalidOperationException($"ETL 暂停检查点已变化，无法标记为已恢复 (logId={logId})");
     }
 
     /// <summary>
@@ -632,6 +644,9 @@ public class EtlImportService
         lock (_ctsLock)
         {
             if (_activeCts == null || _activeCts.IsCancellationRequested)
+                return false;
+            // 目前只有 xrefs 按批次提交并持久化 checkpoint；products/apps 不能安全续跑。
+            if (!string.Equals(_activeTaskEntity, "xrefs", StringComparison.OrdinalIgnoreCase))
                 return false;
             Interlocked.Exchange(ref _pausedFlag, 1);
             _logger.LogInformation("ETL 任务暂停信号已发送 entity={Entity}", _activeTaskEntity);
@@ -798,6 +813,8 @@ public class EtlImportService
     {
         var p = Progress;
         var inProgress = p.Status == "running";
+        string? activeEntity;
+        lock (_ctsLock) activeEntity = _activeTaskEntity;
         // Day 9.2: stage 优先取 Progress.Stage (精确), running 状态下 fallback 推断
         string stage = p.Status switch
         {
@@ -832,6 +849,7 @@ public class EtlImportService
             activeTask = inProgress ? new
             {
                 status = p.Status,
+                entityType = activeEntity,
                 stage,
                 currentFile = p.CurrentFile,
                 read = p.Read,

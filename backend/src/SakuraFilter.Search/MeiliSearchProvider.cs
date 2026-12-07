@@ -365,7 +365,15 @@ public class MeiliSearchProvider : ISearchProvider
         };
 
         var query = req.Q?.Trim() ?? "";
-        var rawResult = await _index.SearchAsync<JsonObject>(query, searchQuery, ct);
+        var exactOemHits = ContainsDigit(query)
+            ? await LoadOemExactBoostHitsAsync(query.ToLowerInvariant(), ct)
+            : new List<AggregateSearchHit>();
+        var normalizedOemQuery = OemSearchNormalizer.Normalize(query);
+        var meiliQuery = exactOemHits.Count > 0
+            && query.Any(c => !char.IsAsciiLetterOrDigit(c))
+                ? normalizedOemQuery
+                : query;
+        var rawResult = await _index.SearchAsync<JsonObject>(meiliQuery, searchQuery, ct);
         var total = (rawResult as SearchResult<JsonObject>)?.EstimatedTotalHits ?? rawResult.Hits.Count;
 
         // V3(2026-08-24): Hybrid 白名单补位 — Meili 命中集上限 1000, 白名单产品(竞价排名)
@@ -385,8 +393,7 @@ public class MeiliSearchProvider : ISearchProvider
             if (ContainsDigit(qLower))
             {
                 // 含数字 → OEM 号特征, 精确子串补位 (精确匹配优先)
-                var oemExact = await LoadOemExactBoostHitsAsync(qLower, ct);
-                boostHits = boostHits.Concat(oemExact).ToList();
+                boostHits = boostHits.Concat(exactOemHits).ToList();
             }
             boostProductIds = boostHits.Select(h => h.ProductId).ToHashSet();
         }

@@ -359,14 +359,24 @@ public static class Program
                 "oss" => config["Oss:AccessKey"],
                 "r2" => config["R2:AccessKeyId"],
                 _ => config["Minio:AccessKey"]
-            }) ?? "minioadmin";
+            });
         var secretKey = ResolveArg(args, "--secret-key",
             storageType switch
             {
                 "oss" => config["Oss:SecretKey"],
                 "r2" => config["R2:AccessKeySecret"],
                 _ => config["Minio:SecretKey"]
-            }) ?? "minioadmin";
+            });
+        if (string.IsNullOrWhiteSpace(accessKey) || string.IsNullOrWhiteSpace(secretKey))
+        {
+            var credentialConfig = storageType switch
+            {
+                "oss" => "Oss:AccessKey / Oss:SecretKey",
+                "r2" => "R2:AccessKeyId / R2:AccessKeySecret",
+                _ => "Minio:AccessKey / Minio:SecretKey"
+            };
+            return Fail($"存储凭据未配置。请通过 --access-key/--secret-key 或配置 {credentialConfig}；不使用默认凭据。");
+        }
         var prefix = ResolveArg(args, "--prefix", "products/") ?? "products/";
         var dryRun = Array.IndexOf(args, "--dry-run") >= 0;
         // 🔧 fix(2026-08-23 Codex 审查): 环境不匹配时强制清理的显式确认参数

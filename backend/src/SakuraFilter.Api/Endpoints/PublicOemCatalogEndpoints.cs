@@ -1,0 +1,516 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Npgsql;
+using NpgsqlTypes;
+using SakuraFilter.Api.Services;
+
+namespace SakuraFilter.Api.Endpoints;
+
+/// <summary>公开端只读正式 OEM NO.1 目录；旧 products 表保留给兼容入口，不作为当前目录的数据源。</summary>
+public static class PublicOemCatalogEndpoints
+{
+    public static IEndpointRouteBuilder MapPublicOemCatalogEndpoints(this IEndpointRouteBuilder app)
+    {
+        var group = app.MapGroup("/api/public/oem-catalog").WithTags("PublicOemCatalog").AllowAnonymous();
+
+        group.MapGet("/compare", async (string? oemNo1, NpgsqlDataSource dataSource, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(oemNo1))
+                return Results.BadRequest(new { code = "OEM_COMPARE_REQUIRED", detail = "至少提供一个 OEM NO 1" });
+
+            var inputItems = oemNo1.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(value => !string.IsNullOrWhiteSpace(value)).ToArray();
+            var normalizedItems = inputItems.Select(NormalizeOem).ToArray();
+            if (normalizedItems.Any(value => value is null))
+                return Results.BadRequest(new { code = "OEM_COMPARE_INVALID_ITEM", detail = "对比编号包含无效的 OEM NO 1" });
+
+            var requested = normalizedItems.Select(value => value!)
+                .Distinct(StringComparer.Ordinal).Take(7).ToArray();
+            if (requested.Length == 0)
+                return Results.BadRequest(new { code = "OEM_COMPARE_REQUIRED", detail = "至少提供一个有效 OEM NO 1" });
+            if (requested.Length > 6)
+                return Results.BadRequest(new { code = "OEM_COMPARE_MAX_ITEMS", detail = "最多对比 6 个产品" });
+
+            // 目录对比必须以 OEM NO 1 解析；不可把 catalog 数字 id 送入旧 products 表。
+            const string sql = """
+                WITH requested AS (
+                    SELECT value AS oem_key, ordinality
+                    FROM unnest(@oem_no_1::text[]) WITH ORDINALITY AS input(value, ordinality)
+                )
+                SELECT p.id, p.oem_key, p.oem_no_1_display,
+                       COALESCE(o.override_values->>'productName1', p.product_name_candidates->>0),
+                       p.product_category,
+                       p.spec_payload || jsonb_strip_nulls(jsonb_build_object(
+                           'd1',o.override_values->'d1','d2',o.override_values->'d2','d3',o.override_values->'d3','d4',o.override_values->'d4',
+                           'h1',o.override_values->'h1','h2',o.override_values->'h2','h3',o.override_values->'h3','h4',o.override_values->'h4',
+                           'd7',o.override_values->'d7','d8',o.override_values->'d8','media',o.override_values->'media',
+                           'media_model',o.override_values->'mediaModel','seal_material',o.override_values->'sealingMaterial',
+                           'efficiency_1',o.override_values->'efficiency1','efficiency_2',o.override_values->'efficiency2')),
+                       COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                           'productName1',x.product_name_1,'oemBrand',x.oem_brand,'oemNo3',x.oem_no_3,
+                           'sourceRowNos',x.source_row_nos,'mergedSourceRowCount',x.merged_source_row_count)
+                           ORDER BY x.oem_brand_key,x.oem_no_3_key)
+                        FROM catalog.oem_cross_references x
+                        WHERE x.oem_product_id=p.id
+                          AND NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b WHERE b.brand=x.oem_brand AND b.deleted_at IS NOT NULL)), '[]'::jsonb),
+                       COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                           'machineBrand',a.machine_brand,'machineModel',a.machine_model,'modelName',a.model_name,
+                           'engineBrand',a.engine_brand,'engineType',a.engine_type)
+                        ORDER BY a.source_row_no)
+                        FROM catalog.oem_machine_applications a
+                        JOIN catalog.oem_machine_dictionary d ON d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled
+                        WHERE a.oem_product_id=p.id), '[]'::jsonb),
+                       (SELECT jsonb_agg(jsonb_build_object('slot',i.slot,'imageKey',i.image_key,
+                           'imageUrl','/api/public/images/' || i.image_key,'isPrimary',i.slot=1,
+                           'imageRole',CASE WHEN i.slot=1 THEN 'primary' ELSE 'secondary' END,'showDimension',false)
+                        ORDER BY i.slot)
+                        FROM catalog.oem_product_images i WHERE i.oem_product_id=p.id)
+                FROM requested r
+                JOIN catalog.oem_products p ON p.oem_key=r.oem_key
+                LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id=p.id
+                ORDER BY r.ordinality;
+                """;
+            await using var command = dataSource.CreateCommand(sql);
+            command.Parameters.AddWithValue("oem_no_1", NpgsqlDbType.Array | NpgsqlDbType.Text, requested);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var items = new List<object>();
+            while (await reader.ReadAsync(ct))
+            {
+                var specs = ReadJson(reader, 5);
+                decimal? Spec(string key) => specs.TryGetProperty(key, out var value)
+                    && decimal.TryParse(value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString(),
+                        System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var number)
+                    ? number : null;
+                var imageRows = reader.IsDBNull(8) ? "[]" : reader.GetString(8);
+                items.Add(new
+                {
+                    catalogId = reader.GetInt64(0),
+                    oemNo1 = reader.GetString(1),
+                    oemNo1Display = reader.GetString(2),
+                    productName1 = reader.IsDBNull(3) ? null : reader.GetString(3),
+                    type = reader.IsDBNull(4) ? null : reader.GetString(4),
+                    mr1 = (string?)null,
+                    oem2 = (string?)null,
+                    d1Mm = Spec("d1"), d2Mm = Spec("d2"), d3Mm = Spec("d3"), d4Mm = Spec("d4"),
+                    h1Mm = Spec("h1"), h2Mm = Spec("h2"), h3Mm = Spec("h3"), h4Mm = Spec("h4"),
+                    d7Thread = ReadSpecText(specs, "d7"), d8Thread = ReadSpecText(specs, "d8"),
+                    media = ReadSpecText(specs, "media"), mediaModel = ReadSpecText(specs, "media_model"),
+                    sealingMaterial = ReadSpecText(specs, "seal_material"),
+                    efficiency1 = ReadSpecText(specs, "efficiency_1"), efficiency2 = ReadSpecText(specs, "efficiency_2"),
+                    crossReferences = ReadJson(reader, 6), machineApplications = ReadJson(reader, 7),
+                    images = JsonSerializer.Deserialize<JsonElement>(imageRows)
+                });
+            }
+            return Results.Ok(new { count = items.Count, items });
+        }).WithName("PublicOemCatalogCompare").WithOpenApi().RequireRateLimiting("search");
+
+        group.MapPost("/search", async (CatalogSearchRequest? request, NpgsqlDataSource dataSource, CancellationToken ct) =>
+        {
+            request ??= new CatalogSearchRequest();
+            var page = Math.Clamp(request.Page, 1, 100_000);
+            var pageSize = Math.Clamp(request.PageSize == 0 ? 20 : request.PageSize, 1, 100);
+            var offset = (page - 1) * pageSize;
+            var tolerance = request.Tolerance is 1 or 5 or 10 ? request.Tolerance : 5;
+            var filters = Normalize(request);
+            if (filters.Values.All(string.IsNullOrEmpty) && request.D1 is null && request.D2 is null
+                && request.D3 is null && request.D4 is null && request.H1 is null && request.H2 is null
+                && request.H3 is null && request.H4 is null)
+                return Results.BadRequest(new { code = "SEARCH_QUERY_REQUIRED", detail = "至少需要输入一个搜索条件" });
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+            // WHY: 把不同关系表上的全文本 OR/EXISTS 都挂在 products 行过滤上时，PG 会误估行数
+            //      并扫描整张产品表。先在每张源表分别用 trigram 索引找候选，再合并产品 ID。
+            var queryPredicate = string.IsNullOrEmpty(filters["q"])
+                ? "TRUE"
+                : """
+                    p.id IN (
+                        SELECT product.id FROM catalog.oem_products product
+                        WHERE regexp_replace(lower(product.oem_no_1_display), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%'
+                           OR regexp_replace(lower(product.oem_no_1_normalized), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%'
+                           OR regexp_replace(lower(product.product_name_candidates::text), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%'
+                           OR EXISTS (SELECT 1 FROM catalog.oem_product_overrides manual_name
+                                      WHERE manual_name.oem_product_id=product.id
+                                        AND regexp_replace(lower(manual_name.override_values->>'productName1'), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%')
+                        UNION
+                        SELECT x.oem_product_id FROM catalog.oem_cross_references x
+                        WHERE NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b WHERE b.brand=x.oem_brand AND b.deleted_at IS NOT NULL)
+                          AND (regexp_replace(lower(x.oem_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%'
+                               OR regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%')
+                        UNION
+                        SELECT a.oem_product_id FROM catalog.oem_machine_applications a
+                        WHERE EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d
+                                      WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled)
+                          AND (regexp_replace(lower(a.machine_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%'
+                               OR regexp_replace(lower(a.machine_model), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%'
+                               OR regexp_replace(lower(a.model_name), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%'
+                               OR regexp_replace(lower(a.engine_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%'
+                               OR regexp_replace(lower(a.engine_type), '[^[:alnum:]]', '', 'g') LIKE '%' || @q || '%')
+                    )
+                    """;
+            var where = $"""
+                WHERE {queryPredicate}
+                  AND (CAST(@oem_brand AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_cross_references x WHERE x.oem_product_id=p.id
+                    AND NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b WHERE b.brand=x.oem_brand AND b.deleted_at IS NOT NULL)
+                    AND regexp_replace(lower(x.oem_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @oem_brand || '%'))
+                  AND CAST(@oem_no_2 AS text) IS NULL
+                  AND (CAST(@oem_no_3 AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_cross_references x WHERE x.oem_product_id=p.id
+                    AND NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b WHERE b.brand=x.oem_brand AND b.deleted_at IS NOT NULL)
+                    AND regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @oem_no_3 || '%'))
+                  AND (CAST(@machine_brand AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.machine_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @machine_brand || '%'))
+                  AND (CAST(@machine_model AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.machine_model), '[^[:alnum:]]', '', 'g') LIKE '%' || @machine_model || '%'))
+                  AND (CAST(@model_name AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.model_name), '[^[:alnum:]]', '', 'g') LIKE '%' || @model_name || '%'))
+                  AND (CAST(@engine_brand AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.engine_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @engine_brand || '%'))
+                  AND (CAST(@engine_type AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.engine_type), '[^[:alnum:]]', '', 'g') LIKE '%' || @engine_type || '%'))
+                  AND (CAST(@machine_category AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a JOIN catalog.oem_machine_dictionary d ON d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled WHERE a.oem_product_id=p.id AND d.machine_category=@machine_category))
+                  AND (CAST(@type AS text) IS NULL OR regexp_replace(lower(p.product_category), '[^[:alnum:]]', '', 'g')=@type)
+                  AND (CAST(@d1 AS numeric) IS NULL OR catalog.spec_number(e.specs, 'd1') BETWEEN @d1 - @tolerance AND @d1 + @tolerance)
+                  AND (CAST(@d2 AS numeric) IS NULL OR catalog.spec_number(e.specs, 'd2') BETWEEN @d2 - @tolerance AND @d2 + @tolerance)
+                  AND (CAST(@d3 AS numeric) IS NULL OR catalog.spec_number(e.specs, 'd3') BETWEEN @d3 - @tolerance AND @d3 + @tolerance)
+                  AND (CAST(@d4 AS numeric) IS NULL OR catalog.spec_number(e.specs, 'd4') BETWEEN @d4 - @tolerance AND @d4 + @tolerance)
+                  AND (CAST(@h1 AS numeric) IS NULL OR catalog.spec_number(e.specs, 'h1') BETWEEN @h1 - @tolerance AND @h1 + @tolerance)
+                  AND (CAST(@h2 AS numeric) IS NULL OR catalog.spec_number(e.specs, 'h2') BETWEEN @h2 - @tolerance AND @h2 + @tolerance)
+                  AND (CAST(@h3 AS numeric) IS NULL OR catalog.spec_number(e.specs, 'h3') BETWEEN @h3 - @tolerance AND @h3 + @tolerance)
+                  AND (CAST(@h4 AS numeric) IS NULL OR catalog.spec_number(e.specs, 'h4') BETWEEN @h4 - @tolerance AND @h4 + @tolerance)
+                """;
+            const string from = """
+                FROM catalog.oem_products p
+                LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id=p.id
+                CROSS JOIN LATERAL (SELECT p.spec_payload || jsonb_strip_nulls(jsonb_build_object(
+                    'd1',o.override_values->'d1','d2',o.override_values->'d2','d3',o.override_values->'d3','d4',o.override_values->'d4',
+                    'h1',o.override_values->'h1','h2',o.override_values->'h2','h3',o.override_values->'h3','h4',o.override_values->'h4',
+                    'media',o.override_values->'media','media_model',o.override_values->'mediaModel')) AS specs) e
+                """;
+
+            await using var countCommand = dataSource.CreateCommand("SELECT COUNT(*) " + from + " " + where);
+            AddParameters(countCommand, filters, request, tolerance);
+            var total = (long)(await countCommand.ExecuteScalarAsync(ct) ?? 0L);
+
+            var sql = """
+                SELECT p.id, p.oem_no_1_normalized, p.oem_no_1_display,
+                       COALESCE(o.override_values->>'productName1', p.product_name_candidates->>0, ''), COALESCE(p.product_category, ''),
+                       e.specs->>'media',
+                       (SELECT a.product_name_2 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND a.product_name_2 IS NOT NULL
+                         AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled)
+                         ORDER BY a.id LIMIT 1),
+                       COALESCE((SELECT jsonb_agg(jsonb_build_object('oemBrand',x.oem_brand,'oemNo3',x.oem_no_3,'oem2',NULL,'sortOrder',x.id,'machineType',NULL,'isPublished',true) ORDER BY x.id)
+                                 FROM catalog.oem_cross_references x WHERE x.oem_product_id=p.id
+                                   AND NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b WHERE b.brand=x.oem_brand AND b.deleted_at IS NOT NULL)), '[]'::jsonb),
+                       COALESCE((SELECT jsonb_agg(DISTINCT jsonb_build_object('machineBrand',a.machine_brand,'machineModel',a.machine_model,
+                                   'modelName',a.model_name,'engineBrand',a.engine_brand,'engineType',a.engine_type,'machineCategory',d.machine_category))
+                                 FROM catalog.oem_machine_applications a JOIN catalog.oem_machine_dictionary d
+                                   ON d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled
+                                 WHERE a.oem_product_id=p.id), '[]'::jsonb),
+                       (SELECT i.image_key FROM catalog.oem_product_images i WHERE i.oem_product_id=p.id AND i.slot=1),
+                       catalog.spec_number(e.specs, 'd1'), catalog.spec_number(e.specs, 'h1')
+                """ + from + " " + where + " ORDER BY p.oem_no_1_normalized LIMIT @limit OFFSET @offset";
+            await using var command = dataSource.CreateCommand(sql);
+            AddParameters(command, filters, request, tolerance);
+            command.Parameters.AddWithValue("limit", pageSize);
+            command.Parameters.AddWithValue("offset", offset);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var hits = new List<object>();
+            while (await reader.ReadAsync(ct))
+            {
+                var imageKey = reader.IsDBNull(9) ? null : reader.GetString(9);
+                hits.Add(new
+                {
+                    key = reader.GetString(1),
+                    productId = reader.GetInt64(0),
+                    oemNo1Display = reader.GetString(2),
+                    productName1 = reader.GetString(3),
+                    productName2 = reader.IsDBNull(6) ? null : reader.GetString(6),
+                    type = reader.GetString(4),
+                    media = reader.IsDBNull(5) ? null : reader.GetString(5),
+                    primaryImageKey = imageKey,
+                    primaryImageUrl = imageKey is null ? null : $"/api/public/images/{imageKey}",
+                    oemList = ReadJson(reader, 7),
+                    machineList = ReadJson(reader, 8),
+                    d1Mm = reader.IsDBNull(10) ? null : reader.GetDecimal(10).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    h1Mm = reader.IsDBNull(11) ? null : reader.GetDecimal(11).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                });
+            }
+
+            return Results.Ok(new { total, page, pageSize, totalPages = (int)Math.Ceiling(total / (double)pageSize), elapsedMs = stopwatch.ElapsedMilliseconds, countMode = "exact", hits });
+        }).WithName("PublicOemCatalogSearch").WithOpenApi().RequireRateLimiting("search");
+
+        group.MapGet("/typeahead", async (string? field, string? q, NpgsqlDataSource dataSource, CancellationToken ct) =>
+        {
+            var query = NormalizeText(q);
+            if (query is null || query.Length < 2) return Results.Ok(new { count = 0, items = Array.Empty<string>() });
+            var sql = field switch
+            {
+                "oem-brand" => OemTypeaheadSql("oem_brand"),
+                "oem-no2" => null, // 原始正式数据没有 OEM 2 列，不从旧测试产品表补值。
+                "oem-no3" => OemTypeaheadSql("oem_no_3"),
+                "machine-brand" => MachineTypeaheadSql("machine_brand"),
+                "machine-model" => MachineTypeaheadSql("machine_model"),
+                "model-name" => MachineTypeaheadSql("model_name"),
+                "engine-brand" => MachineTypeaheadSql("engine_brand"),
+                "engine-type" => MachineTypeaheadSql("engine_type"),
+                _ => null
+            };
+            if (sql is null)
+            {
+                if (field == "oem-no2") return Results.Ok(new { count = 0, items = Array.Empty<string>() });
+                return Results.BadRequest(new { code = "INVALID_TYPEAHEAD_FIELD" });
+            }
+            await using var command = dataSource.CreateCommand(sql);
+            command.Parameters.AddWithValue("query", query);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var items = new List<string>();
+            while (await reader.ReadAsync(ct)) items.Add(reader.GetString(0));
+            return Results.Ok(new { count = items.Count, items });
+        }).WithName("PublicOemCatalogTypeahead").WithOpenApi().RequireRateLimiting("search");
+
+        group.MapGet("/products/{**oemNo1}", async (
+            string oemNo1, NpgsqlDataSource dataSource, [FromServices] OemCatalogImageService images, CancellationToken ct) =>
+        {
+            var requested = Uri.UnescapeDataString(oemNo1 ?? string.Empty);
+            var compact = NormalizeOem(requested);
+            if (compact is null)
+                return Results.BadRequest(new { code = "OEM_NO_1_REQUIRED", detail = "OEM NO 1 不能为空" });
+
+            const string sql = """
+                SELECT p.id, p.oem_no_1_display,
+                       COALESCE(o.override_values->>'productName1', p.product_name_candidates->>0),
+                       (SELECT a.product_name_2 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND a.product_name_2 IS NOT NULL
+                         AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled)
+                         ORDER BY a.id LIMIT 1),
+                       COALESCE(p.product_category, ''),
+                       p.spec_payload || jsonb_strip_nulls(jsonb_build_object(
+                         'd1',o.override_values->'d1','d2',o.override_values->'d2','d3',o.override_values->'d3','d4',o.override_values->'d4',
+                         'h1',o.override_values->'h1','h2',o.override_values->'h2','h3',o.override_values->'h3','h4',o.override_values->'h4',
+                         'd7',o.override_values->'d7','d8',o.override_values->'d8','media',o.override_values->'media','media_model',o.override_values->'mediaModel',
+                         'seal_material',o.override_values->'sealingMaterial','efficiency_1',o.override_values->'efficiency1','efficiency_2',o.override_values->'efficiency2')),
+                       COALESCE((SELECT jsonb_agg(jsonb_build_object('id',x.id,'productName1',x.product_name_1,'oemBrand',x.oem_brand,'oemNo3',x.oem_no_3) ORDER BY x.id)
+                                 FROM catalog.oem_cross_references x WHERE x.oem_product_id=p.id
+                                   AND NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b WHERE b.brand=x.oem_brand AND b.deleted_at IS NOT NULL)), '[]'::jsonb),
+                       COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                           'id',app.id,'machineBrand',app.machine_brand,'machineModel',app.machine_model,'modelName',app.model_name,
+                           'engineBrand',app.engine_brand,'engineType',app.engine_type,'engineEnergy',app.engine_energy,
+                           'productionDateStart',app.production_date,'power',app.power,'engineModel',app.engine_model) ORDER BY app.id)
+                                 FROM (SELECT a.* FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id
+                                   AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled)
+                                   ORDER BY a.id LIMIT 50) app), '[]'::jsonb),
+                       (SELECT COUNT(*) FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id
+                         AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled))
+                FROM catalog.oem_products p
+                LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id=p.id
+                WHERE regexp_replace(upper(p.oem_no_1_normalized), '[^[:alnum:]]', '', 'g')=@oem
+                   OR (NOT EXISTS (SELECT 1 FROM catalog.oem_products direct
+                       WHERE regexp_replace(upper(direct.oem_no_1_normalized), '[^[:alnum:]]', '', 'g')=@oem)
+                    AND EXISTS (SELECT 1 FROM catalog.oem_cross_references x WHERE x.oem_product_id=p.id
+                       AND NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b WHERE b.brand=x.oem_brand AND b.deleted_at IS NOT NULL)
+                       AND regexp_replace(upper(x.oem_no_3), '[^[:alnum:]]', '', 'g')=@oem)
+                   )
+                ORDER BY CASE WHEN regexp_replace(upper(p.oem_no_1_normalized), '[^[:alnum:]]', '', 'g')=@oem THEN 0 ELSE 1 END,
+                         p.oem_no_1_normalized
+                LIMIT 2;
+                """;
+            await using var command = dataSource.CreateCommand(sql);
+            command.Parameters.AddWithValue("oem", compact);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct))
+                return Results.NotFound(new { code = "OEM_CATALOG_PRODUCT_NOT_FOUND", detail = "未找到该 OEM NO 1 目录记录" });
+            var id = reader.GetInt64(0);
+            var display = reader.GetString(1);
+            var name1 = reader.IsDBNull(2) ? null : reader.GetString(2);
+            var name2 = reader.IsDBNull(3) ? null : reader.GetString(3);
+            var category = reader.GetString(4);
+            var specs = ReadJson(reader, 5);
+            var crossReferences = ReadJson(reader, 6);
+            var applications = ReadJson(reader, 7);
+            var applicationCount = reader.GetInt64(8);
+            if (await reader.ReadAsync(ct))
+                return Results.Conflict(new { code = "OEM_CATALOG_OEM_ALIAS_AMBIGUOUS", detail = "该编号忽略分隔符后对应多个目录记录，请使用完整 OEM NO 1" });
+            await reader.DisposeAsync();
+            var imageRows = await images.ListAsync(display, ct);
+
+            decimal? Spec(string key)
+            {
+                // Specs have already been loaded; parse only the scalar string in-process to avoid per-field queries.
+                if (!specs.TryGetProperty(key, out var jsonValue)) return null;
+                var raw = jsonValue.ValueKind == JsonValueKind.String ? jsonValue.GetString() : jsonValue.ToString();
+                var match = System.Text.RegularExpressions.Regex.Match(raw ?? string.Empty, @"[-+]?\d+(?:\.\d+)?");
+                return match.Success && decimal.TryParse(match.Value, System.Globalization.NumberStyles.Number,
+                    System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
+            }
+
+            var dimension1 = Spec("d1");
+            var dimension2 = Spec("d2");
+            var dimension3 = Spec("d3");
+            var dimension4 = Spec("d4");
+            var height1 = Spec("h1");
+            var height2 = Spec("h2");
+            var height3 = Spec("h3");
+            var height4 = Spec("h4");
+            return Results.Ok(new
+            {
+                id, oemNoDisplay = display, oem2 = (string?)null, productName1 = name1, productName2 = name2,
+                type = category, remark = (string?)null, d1Mm = dimension1, d2Mm = dimension2, d3Mm = dimension3, d4Mm = dimension4,
+                h1Mm = height1, h2Mm = height2, h3Mm = height3, h4Mm = height4,
+                d7Thread = ReadSpecText(specs, "d7"), d8Thread = ReadSpecText(specs, "d8"),
+                noCheckValves = (int?)null, noBypassValves = (int?)null, noCheckValvesRaw = (string?)null, noBypassValvesRaw = (string?)null,
+                media = ReadSpecText(specs, "media"), mediaModel = ReadSpecText(specs, "media_model"),
+                bypassValveLr = (decimal?)null, bypassValveHr = (decimal?)null,
+                efficiency1 = ReadSpecText(specs, "efficiency_1"), efficiency2 = ReadSpecText(specs, "efficiency_2"),
+                bypassPressure = (decimal?)null, collapsePressureBar = (decimal?)null,
+                bypassValveLrRaw = (string?)null, bypassValveHrRaw = (string?)null, bypassPressureRaw = (string?)null, collapsePressureBarRaw = (string?)null,
+                sealingMaterial = ReadSpecText(specs, "seal_material"), tempRange = (string?)null,
+                qtyPerCarton = (int?)null, weightKgs = (decimal?)null, cartonLengthMm = (decimal?)null, cartonWidthMm = (decimal?)null,
+                cartonHeightMm = (decimal?)null, volumePerCartonM3 = (decimal?)null,
+                crossReferences, machineApplications = applications, machineApplicationCount = applicationCount,
+                images = imageRows.Select(image => new
+                {
+                    image.Slot, image.ImageKey, image.ImageUrl, isPrimary = image.Slot == 1,
+                    oemNo3 = (string?)null, imageRole = image.Slot == 1 ? "primary" : "secondary", showDimension = false
+                })
+            });
+        }).WithName("PublicOemCatalogProductDetail").WithOpenApi().RequireRateLimiting("public");
+
+        group.MapGet("/applications/{**oemNo1}", async (
+            string oemNo1, int page, int pageSize, NpgsqlDataSource dataSource, CancellationToken ct) =>
+        {
+            var compact = NormalizeOem(Uri.UnescapeDataString(oemNo1 ?? string.Empty));
+            if (compact is null) return Results.BadRequest(new { code = "OEM_NO_1_REQUIRED" });
+            var normalizedPage = Math.Clamp(page, 1, 100_000);
+            var normalizedPageSize = Math.Clamp(pageSize == 0 ? 50 : pageSize, 1, 200);
+            // 与详情接口使用相同的 OEM1 / OEM3 解析规则；不能在别名冲突时静默挑一个产品。
+            const string resolveSql = """
+                SELECT p.id
+                FROM catalog.oem_products p
+                WHERE regexp_replace(upper(p.oem_no_1_normalized), '[^[:alnum:]]', '', 'g')=@oem
+                   OR EXISTS (SELECT 1 FROM catalog.oem_cross_references x WHERE x.oem_product_id=p.id
+                       AND NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b WHERE b.brand=x.oem_brand AND b.deleted_at IS NOT NULL)
+                       AND regexp_replace(upper(x.oem_no_3), '[^[:alnum:]]', '', 'g')=@oem)
+                ORDER BY CASE WHEN regexp_replace(upper(p.oem_no_1_normalized), '[^[:alnum:]]', '', 'g')=@oem THEN 0 ELSE 1 END,
+                         p.oem_no_1_normalized
+                LIMIT 2
+                """;
+            var candidateIds = new List<long>(2);
+            await using (var resolve = dataSource.CreateCommand(resolveSql))
+            {
+                resolve.Parameters.AddWithValue("oem", compact);
+                await using var resolver = await resolve.ExecuteReaderAsync(ct);
+                while (await resolver.ReadAsync(ct)) candidateIds.Add(resolver.GetInt64(0));
+            }
+            if (candidateIds.Count == 0)
+                return Results.NotFound(new { code = "OEM_CATALOG_PRODUCT_NOT_FOUND", detail = "未找到该 OEM NO 1 目录记录" });
+            if (candidateIds.Count > 1)
+                return Results.Conflict(new { code = "OEM_CATALOG_OEM_ALIAS_AMBIGUOUS", detail = "该编号忽略分隔符后对应多个目录记录，请使用完整 OEM NO 1" });
+
+            const string sql = """
+                SELECT a.id, jsonb_build_object('id',a.id,'machineBrand',a.machine_brand,'machineModel',a.machine_model,
+                    'modelName',a.model_name,'engineBrand',a.engine_brand,'engineType',a.engine_type,'engineEnergy',a.engine_energy,
+                    'productionDateStart',a.production_date,'power',a.power,'engineModel',a.engine_model),
+                    COUNT(*) OVER() AS total
+                FROM catalog.oem_machine_applications a JOIN catalog.oem_products p ON p.id=a.oem_product_id
+                WHERE EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled)
+                  AND p.id = @product_id
+                ORDER BY a.id LIMIT @limit OFFSET @offset
+                """;
+            await using var command = dataSource.CreateCommand(sql);
+            command.Parameters.AddWithValue("product_id", candidateIds[0]);
+            command.Parameters.AddWithValue("limit", normalizedPageSize);
+            command.Parameters.AddWithValue("offset", (normalizedPage - 1) * normalizedPageSize);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var items = new List<JsonElement>();
+            long total = 0;
+            while (await reader.ReadAsync(ct)) { items.Add(ReadJson(reader, 1)); total = reader.GetInt64(2); }
+            return Results.Ok(new { page = normalizedPage, pageSize = normalizedPageSize, total, items });
+        }).WithName("PublicOemCatalogProductApplications").WithOpenApi().RequireRateLimiting("public");
+
+        return app;
+    }
+
+    private static Dictionary<string, string?> Normalize(CatalogSearchRequest request) => new()
+    {
+        ["q"] = NormalizeText(request.Q), ["oemBrand"] = NormalizeText(request.OemBrand),
+        ["oemNo2"] = NormalizeText(request.OemNo2), ["oemNo3"] = NormalizeText(request.OemNo3),
+        ["machineBrand"] = NormalizeText(request.MachineBrand), ["machineModel"] = NormalizeText(request.MachineModel),
+        ["modelName"] = NormalizeText(request.ModelName), ["engineBrand"] = NormalizeText(request.EngineBrand),
+                ["engineType"] = NormalizeText(request.EngineType), ["type"] = NormalizeText(request.Type)?.ToLowerInvariant(),
+                ["machineCategory"] = NormalizeText(request.MachineCategory)?.ToLowerInvariant()
+    };
+
+    private static string? NormalizeText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var normalized = new string(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        return normalized.Length == 0 ? null : normalized;
+    }
+
+    private static string? NormalizeOem(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var normalized = new string(value.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
+        return normalized.Length == 0 ? null : normalized;
+    }
+
+    private static string? ReadSpecText(JsonElement specs, string key)
+    {
+        if (!specs.TryGetProperty(key, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return null;
+        return value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString();
+    }
+
+    private static string OemTypeaheadSql(string column) => $"""
+        SELECT DISTINCT x.{column}
+        FROM catalog.oem_cross_references x
+        WHERE x.{column} IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b WHERE b.brand=x.oem_brand AND b.deleted_at IS NOT NULL)
+          AND regexp_replace(lower(x.{column}), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
+        ORDER BY x.{column}
+        LIMIT 20;
+        """;
+
+    private static string MachineTypeaheadSql(string column) => $"""
+        SELECT DISTINCT a.{column}
+        FROM catalog.oem_machine_applications a
+        JOIN catalog.oem_machine_dictionary d
+          ON d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled
+        WHERE a.{column} IS NOT NULL
+          AND regexp_replace(lower(a.{column}), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
+        ORDER BY a.{column}
+        LIMIT 20;
+        """;
+
+    private static void AddParameters(NpgsqlCommand command, IReadOnlyDictionary<string, string?> filters,
+        CatalogSearchRequest request, int tolerance)
+    {
+        foreach (var filter in filters)
+        {
+            // 空全局关键词不参与 SQL；避免为未引用的 @q 绑定参数。
+            if (filter.Key == "q" && filter.Value is null) continue;
+            command.Parameters.AddWithValue(filter.Key switch
+            {
+                "oemBrand" => "oem_brand", "oemNo2" => "oem_no_2", "oemNo3" => "oem_no_3",
+                "machineBrand" => "machine_brand", "machineModel" => "machine_model", "modelName" => "model_name",
+                "engineBrand" => "engine_brand", "engineType" => "engine_type", "machineCategory" => "machine_category", _ => filter.Key
+            }, NpgsqlDbType.Text, (object?)filter.Value ?? DBNull.Value);
+        }
+        command.Parameters.AddWithValue("tolerance", tolerance);
+        command.Parameters.AddWithValue("d1", NpgsqlDbType.Numeric, (object?)request.D1 ?? DBNull.Value);
+        command.Parameters.AddWithValue("d2", NpgsqlDbType.Numeric, (object?)request.D2 ?? DBNull.Value);
+        command.Parameters.AddWithValue("d3", NpgsqlDbType.Numeric, (object?)request.D3 ?? DBNull.Value);
+        command.Parameters.AddWithValue("d4", NpgsqlDbType.Numeric, (object?)request.D4 ?? DBNull.Value);
+        command.Parameters.AddWithValue("h1", NpgsqlDbType.Numeric, (object?)request.H1 ?? DBNull.Value);
+        command.Parameters.AddWithValue("h2", NpgsqlDbType.Numeric, (object?)request.H2 ?? DBNull.Value);
+        command.Parameters.AddWithValue("h3", NpgsqlDbType.Numeric, (object?)request.H3 ?? DBNull.Value);
+        command.Parameters.AddWithValue("h4", NpgsqlDbType.Numeric, (object?)request.H4 ?? DBNull.Value);
+    }
+
+    private static JsonElement ReadJson(NpgsqlDataReader reader, int ordinal)
+    {
+        using var document = JsonDocument.Parse(reader.GetString(ordinal));
+        return document.RootElement.Clone();
+    }
+}
+
+public sealed record CatalogSearchRequest(
+    string? Q = null, int Page = 1, int PageSize = 20, int Tolerance = 5,
+    string? Type = null, string? MachineCategory = null, string? OemBrand = null, string? OemNo2 = null, string? OemNo3 = null,
+    string? MachineBrand = null, string? MachineModel = null, string? ModelName = null,
+    string? EngineBrand = null, string? EngineType = null,
+    decimal? D1 = null, decimal? D2 = null, decimal? D3 = null, decimal? D4 = null,
+    decimal? H1 = null, decimal? H2 = null, decimal? H3 = null, decimal? H4 = null);

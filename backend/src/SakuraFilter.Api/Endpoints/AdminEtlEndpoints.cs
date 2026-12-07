@@ -264,7 +264,7 @@ public static class AdminEtlEndpoints
         {
             var paused = etl.PauseActiveTask();
             if (!paused)
-                return Results.Ok(new { paused = false, reason = "无活跃任务或任务已被取消" });
+                return Results.Ok(new { paused = false, reason = "仅 xrefs 任务支持暂停，或当前没有可暂停任务" });
             logger.LogInformation("ETL 暂停信号已发送 (admin 手动暂停)");
             return Results.Ok(new
             {
@@ -281,12 +281,24 @@ public static class AdminEtlEndpoints
         {
             try
             {
-                var (checkpointId, entity, mode, filePath) = await etl.GetLastPausedCheckpointAsync();
+                var (logId, checkpointId, entity, mode, filePath) = await etl.GetLastPausedCheckpointAsync();
                 if (!File.Exists(filePath))
                     return Results.BadRequest(new { error = "暂停时记录的 JSONL 文件不存在, 无法 Resume", filePath });
                 logger.LogInformation("ETL Resume 触发 entity={Entity} mode={Mode} checkpointId={Cp} file={File}",
                     entity, mode, checkpointId, filePath);
-                _ = Task.Run(async () => await etl.TriggerAsync(entity, filePath, mode, checkpointId, CancellationToken.None));
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var progress = await etl.TriggerAsync(entity, filePath, mode, checkpointId, CancellationToken.None);
+                        if (progress.Status is "completed" or "paused")
+                            await etl.MarkCheckpointResumedAsync(logId, CancellationToken.None);
+                    }
+                    catch (Exception resumeError)
+                    {
+                        logger.LogError(resumeError, "ETL 恢复任务后台执行异常 logId={LogId}", logId);
+                    }
+                });
                 return Results.Ok(new
                 {
                     resumed = true,

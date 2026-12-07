@@ -31,6 +31,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\SakuraFilter.Api\SakuraFilter.Api.csproj" />
     <ProjectReference Include="..\..\src\SakuraFilter.Core\SakuraFilter.Core.csproj" />
+    <ProjectReference Include="..\..\src\SakuraFilter.Cli\SakuraFilter.Cli.csproj" />
   </ItemGroup>
 
 </Project>

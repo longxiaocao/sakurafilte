@@ -540,6 +540,65 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
         Assert.Equal(1, result.Total);
     }
 
+    [Theory]
+    [InlineData("SH56212")]
+    [InlineData("SH 56212")]
+    [InlineData("SH-56212")]
+    public async Task AggregateSearchAsync_SeparatorVariantsUseSameCompactMeiliQuery(string query)
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        var product = await db.Products.SingleAsync(p => p.Mr1 == "MR10001");
+        product.Mr1 = null;
+        product.Oem2 = "SH 56212";
+        await db.SaveChangesAsync();
+
+        var hasSeparators = query.Any(c => !char.IsAsciiLetterOrDigit(c));
+        var meiliResponse = hasSeparators ? """
+            {"hits":[{"id":999999,"mr_1":"FUZZY","oem_2":"UNRELATED 999","is_published":true,"is_discontinued":false}],"query":"SH-56212","processingTimeMs":1,"limit":20,"offset":0,"estimatedTotalHits":1000,"facetDistribution":{}}
+            """ : """
+            {"hits":[],"processingTimeMs":1,"limit":20,"offset":0,"estimatedTotalHits":0,"facetDistribution":{}}
+            """;
+        using var meiliHandler = new StaticMeiliHandler(meiliResponse, broadQuery: hasSeparators ? query : null);
+        var provider = new MeiliSearchProvider(
+            Options.Create(new MeiliSearchOptions { Endpoint = "http://127.0.0.1:7700" }),
+            NullLogger<MeiliSearchProvider>.Instance,
+            db,
+            meiliHandler);
+
+        var result = await provider.AggregateSearchAsync(new AggregateSearchRequest(
+            Q: query, Page: 1, PageSize: 20));
+
+        var hit = Assert.Single(result.Hits);
+        Assert.Equal(product.Id, hit.ProductId);
+        Assert.Equal(1, result.Total);
+        Assert.Equal("SH56212", meiliHandler.Query);
+    }
+
+    [Fact]
+    public async Task AggregateSearchAsync_UnmatchedNumericPhrasePreservesOriginalMeiliQuery()
+    {
+        if (!IsEnabled) return;
+
+        await using var db = CreateDbContext();
+        await SeedTestDataAsync(db);
+        using var meiliHandler = new StaticMeiliHandler("""
+            {"hits":[],"processingTimeMs":1,"limit":20,"offset":0,"estimatedTotalHits":0,"facetDistribution":{}}
+            """);
+        var provider = new MeiliSearchProvider(
+            Options.Create(new MeiliSearchOptions { Endpoint = "http://127.0.0.1:7700" }),
+            NullLogger<MeiliSearchProvider>.Instance,
+            db,
+            meiliHandler);
+
+        await provider.AggregateSearchAsync(new AggregateSearchRequest(
+            Q: "Hydraulic Filter 12345", Page: 1, PageSize: 20));
+
+        Assert.Equal("Hydraulic Filter 12345", meiliHandler.Query);
+    }
+
     private sealed class SqlCommandCaptureInterceptor : DbCommandInterceptor
     {
         public List<string> Commands { get; } = new();
@@ -1009,14 +1068,35 @@ public class PostgresSearchProviderIntegrationTests : PgIntegrationTestBase
         }
     }
 
-    private sealed class StaticMeiliHandler(string responseJson) : HttpMessageHandler
+    private sealed class StaticMeiliHandler(string responseJson, string? broadQuery = null) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(
+        public string? Query { get; private set; }
+
+        private readonly string _responseJson = responseJson;
+        private readonly string? _broadQuery = broadQuery;
+
+        protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
-            => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            if (request.Content is not null)
             {
-                Content = new StringContent(responseJson, System.Text.Encoding.UTF8, "application/json")
-            });
+                using var body = System.Text.Json.JsonDocument.Parse(
+                    await request.Content.ReadAsStringAsync(cancellationToken));
+                if (body.RootElement.TryGetProperty("q", out var query))
+                    Query = query.GetString();
+            }
+
+            var responseJsonToSend = _broadQuery is not null
+                ? string.Equals(Query, _broadQuery, StringComparison.Ordinal)
+                    ? _responseJson
+                    : """{"hits":[],"processingTimeMs":1,"limit":20,"offset":0,"estimatedTotalHits":0,"facetDistribution":{}}"""
+                : _responseJson;
+
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(responseJsonToSend, System.Text.Encoding.UTF8, "application/json")
+            };
+        }
     }
 }
