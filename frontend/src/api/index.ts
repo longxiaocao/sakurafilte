@@ -160,6 +160,18 @@ export interface TypeItem {
 export interface TypeTypeaheadItem { id: number; type: string }
 export interface TypeReorderItem { id: number; sortOrder: number }
 
+// 分类依据可观测 (迁移 059): 名称表 / 正则 / 前缀推断 / 待裁决
+export interface FamilySummaryRow { family: string; source: string; products: number }
+export interface UnclassifiedProductRow {
+  id: number
+  oemNo: string
+  productName: string | null
+  xrefRows: number
+  brandCount: number
+  appRows: number
+  specMissing: boolean
+}
+
 export interface OemNo3Item {
   id: number
   oemNo3: string
@@ -932,6 +944,13 @@ export const dictApi = {
     },
     reorder(items: TypeReorderItem[]): Promise<{ updated: number }> {
       return http.post('/admin/dict/types/reorder', { items }).then((r) => r.data)
+    },
+    // 分类依据可观测: 一眼看出分类里有多少靠名称表、多少靠推断、多少无信息
+    familySummary(): Promise<{ total: number; unclassified: number; items: FamilySummaryRow[] }> {
+      return http.get('/admin/dict/types/family-summary').then((r) => r.data)
+    },
+    unclassified(limit = 200): Promise<{ count: number; items: UnclassifiedProductRow[] }> {
+      return http.get('/admin/dict/types/unclassified', { params: { limit } }).then((r) => r.data)
     }
   },
   // ===== P2.2: OEM 3 =====

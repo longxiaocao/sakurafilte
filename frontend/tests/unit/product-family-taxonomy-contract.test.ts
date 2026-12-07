@@ -92,3 +92,42 @@ describe('产品族 (Type) 十类口径契约', () => {
     }
   })
 })
+
+// ===== 059: 三级派生的兜底链路契约 =====
+describe('产品族三级派生的兜底链路 (迁移 059)', () => {
+  const mig059 = () => readRepo('backend/migrations/059_product_family_prefix_consensus.sql')
+
+  it('名称表把 others 当"无结论"往下传, 不能短路前缀兜底', () => {
+    const sql = mig059()
+    // WHY: 057 把 "filter"/"complete filter" 显式裁决为 others。若它以 'others' 返回,
+    //   会短路掉后续的前缀共识 pass —— 这正是试跑时 6 条 SH 53xxx 未被救回的原因。
+    expect(sql).toMatch(/NULLIF\(\s*t\.family\s*,\s*'others'\s*\)/)
+    expect(sql).toMatch(/NULLIF\(\s*catalog\.product_family_of\(d\.nm\)\s*,\s*'others'\s*\)/)
+  })
+
+  it('前缀共识只把名称/正则已建立的产品当样本, 避免判断自我强化', () => {
+    expect(mig059()).toMatch(/product_family_source\s+IS\s+DISTINCT\s+FROM\s+'prefix'/)
+  })
+
+  it('前缀共识阈值锁定为 90% 一致 + 样本 30 (小样本前缀必须排除)', () => {
+    const sql = mig059()
+    expect(sql).toMatch(/dom_pct\s*>=\s*90/)
+    expect(sql).toMatch(/sample\s*>=\s*30/)
+  })
+
+  it('分类依据写入 source 列, 四种取值都有落点', () => {
+    const sql = mig059()
+    for (const src of ["'name_table'", "'regex'", "'prefix'", "'unclassified'"]) {
+      expect(sql).toContain(src)
+    }
+    expect(sql).toMatch(/ADD COLUMN IF NOT EXISTS product_family_source/)
+  })
+
+  it('后台可观测到分类依据与待裁决清单', () => {
+    const endpoints = readRepo('backend/src/SakuraFilter.Api/Endpoints/DictionaryEndpoints.cs')
+    expect(endpoints).toContain('/family-summary')
+    expect(endpoints).toContain('/unclassified')
+    // 前端面板必须留着 data-testid, 否则 e2e 无法定位
+    expect(readSrc('views/admin/AdminTypesView.vue')).toContain('unclassified-table')
+  })
+})

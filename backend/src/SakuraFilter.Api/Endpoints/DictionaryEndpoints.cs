@@ -568,6 +568,23 @@ public static class DictionaryEndpoints
             return Results.Ok(new { count = items.Count, items });
         }).WithName("AdminTypeaheadTypes").RequireAuthorization("ReadOnly");
 
+        // 分类依据可观测 (迁移 059): 有多少靠名称表 / 正则 / 前缀推断, 多少完全无信息。
+        g.MapGet("/family-summary", async (TypeDictService svc, CancellationToken ct) =>
+        {
+            var items = await svc.GetFamilySummaryAsync(ct);
+            var total = items.Sum(x => x.Products);
+            var unclassified = items.Where(x => x.Source == "unclassified").Sum(x => x.Products);
+            return Results.Ok(new { total, unclassified, items });
+        }).WithName("AdminTypeFamilySummary").RequireAuthorization("ReadOnly");
+
+        // 待裁决队列: 名称无品类信息且无前缀共识的产品。
+        g.MapGet("/unclassified", async (
+            [FromQuery] int? limit, TypeDictService svc, CancellationToken ct) =>
+        {
+            var items = await svc.ListUnclassifiedAsync(limit ?? 200, ct);
+            return Results.Ok(new { count = items.Count, items });
+        }).WithName("AdminListUnclassifiedProducts").RequireAuthorization("ReadOnly");
+
         g.MapPost("/", async (
             TypeCreateRequest body, TypeDictService svc, HttpContext ctx, CancellationToken ct) =>
         {
