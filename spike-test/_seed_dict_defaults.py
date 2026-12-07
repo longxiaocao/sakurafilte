@@ -2,8 +2,10 @@
 """Day 10+ P2.3 seed 脚本: dict_type 默认值 + dict_machine 4 大类分配
 
 任务 P2.3 (Task 8.1):
-  1) dict_type: 固定 6 值 (oil/fuel/air/cabin/hydraulic/others) ON CONFLICT DO UPDATE SET sort_order
-     排序按 P2.3 计划: oil=1, fuel=2, air=3, cabin=4, hydraulic=7, others=99
+  1) dict_type: 10 个 canonical 产品族 ON CONFLICT DO UPDATE SET sort_order
+     排序以迁移 057_product_family_taxonomy.sql 为准:
+       hydraulic=1 air=2 fuel=3 oil=4 cabin=5
+       separator=6 breather=7 process=8 accessory=9 others=10
   2) dict_machine: 已有 brand 按规则分配 category (4 大类)
      - Agriculture 关键词: tractor, agri, farm, kubota, john deere, case ih, new holland, fendt, massey
      - Commercial  关键词: truck, volvo, scania, mercedes, man, iveco, daf, renault, hino, isuzu, daihatsu
@@ -25,17 +27,23 @@ PG = dict(host="localhost", port=5432, dbname="spike_test_v3",
           user="postgres", password="784533")
 
 # ========== 1) dict_type seed ==========
-# P2.3 排序: oil=1, fuel=2, air=3, cabin=4, hydraulic=7, others=99
-#   others=99 让其永远排最后, 兼容后续值扩展
-#   hydraulic=7 与 migration 036_catalog_to_public_cutover.sql 的补充行保持一致
-#   (catalog 派生分类之一, 前端 AdminTypesView.FIXED_TYPES 已同步为 6 类)
+# 唯一真值源: 与 backend/migrations/057_product_family_taxonomy.sql 的 sort_order 逐值一致。
+#   WHY 不再是 6 族: 057 把产品分类扩到 10 族(用户在源数据核定后拍板)。此前这里仍按
+#   6 族 seed(oil=1/fuel=2/air=3/cabin=4/hydraulic=7/others=99), 每次 E2E 都会把
+#   057 排好的 10 族顺序改回旧布局, 导致 _test_type_ordering 在 CI 稳定失败。
+#   _test_type_ordering.py 直接 import 本常量, 不再各自硬编码, 防止再次漂移。
+#   others 必须严格最大(排最后), 由 _test_type_ordering 断言守护。
 DEFAULTS_TYPE = [
-    ("oil", 1),
-    ("fuel", 2),
-    ("air", 3),
-    ("cabin", 4),
-    ("hydraulic", 7),
-    ("others", 99),
+    ("hydraulic", 1),
+    ("air", 2),
+    ("fuel", 3),
+    ("oil", 4),
+    ("cabin", 5),
+    ("separator", 6),
+    ("breather", 7),
+    ("process", 8),
+    ("accessory", 9),
+    ("others", 10),
 ]
 
 # ========== 2) dict_machine category 关键词分类 ==========

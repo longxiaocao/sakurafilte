@@ -12,7 +12,6 @@ export interface AggregateSearchRequest {
   tolerance?: number | null
   includeDiscontinued?: boolean | null
   machineCategory?: string | null
-  machineName?: string | null
   type?: string | null
   d1?: number | null
   d2?: number | null
@@ -103,6 +102,7 @@ export interface CatalogSearchRequest {
   modelName?: string | null
   engineBrand?: string | null
   engineType?: string | null
+  machineName?: string | null
   d1?: number | null
   d2?: number | null
   d3?: number | null

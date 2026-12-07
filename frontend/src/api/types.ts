@@ -965,9 +965,13 @@ export interface BatchBindResponse {
   notFound: string[]
 }
 
-// ===== V2 Task 1.3: 聚合搜索 (POST /api/public/search/aggregate) =====
+// ===== V2 Task 1.3: 聚合搜索入参 (页面 /search/aggregate 使用) =====
 //   文档级返回: 公开键 + OEM3 嵌套数组 + _formatted 高亮
-//   与后端 AggregateSearchDto.cs 一一对应 (PascalCase 序列化)
+//   ⚠️ 2026-12-08 校正: 本类型名沿用 V2 初期, 但 searchApi.aggregate 实际请求的是
+//     POST /api/public/oem-catalog/search (后端 DTO = CatalogSearchRequest),
+//     不是 POST /api/public/search/aggregate。那个旧端点仍在服务端保留(兼容),
+//     但 UI 已不走它 —— 所以这里列出的 machineName/d4/h4 是 oem-catalog 端点支持的字段。
+//     若不是服务端生成的 (generated-types.ts 才是), 改字段前务必先看 api/index.ts 里的 URL。
 export interface AggregateSearchRequest {
   q?: string
   page?: number

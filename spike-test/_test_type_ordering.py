@@ -2,17 +2,19 @@
 """Day 10+ P2.3 E2E 测试: Type 字典排序 + Machine 4 大类
 
 覆盖:
-  1) dict_type 6 行 seed (oil=1, fuel=2, air=3, cabin=4, hydraulic=7, others=99)
+  1) dict_type 10 个 canonical 产品族的 sort_order (以迁移 057 为准)
   2) dict_machine 加 category 列后, 默认值 'others'
-  3) GET /api/public/products/by-type 返按 sort_order 升序的 6 个 group
+  3) GET /api/public/products/by-type 返按 sort_order 升序的全部 group
   4) GET /api/public/machine-brands/aggregated 返 4 大类 (含空 list)
   5) dict_type 拖动 sort_order 后, GET 顺序变化
   6) dict_machine 加 category 后, ListMachinesByCategoryAsync 正确返回
   7) 全部 5 个场景独立 PASS, 至少保证脚本可解析 + DB seed 可执行 (API 端点 1+2+5 走 DB 直查)
 
-WHY 6 类: migration 036_catalog_to_public_cutover.sql 为 catalog 派生分类补充了
-  hydraulic (sort_order=7), 前端 AdminTypesView.FIXED_TYPES 亦为 6 类;
-  本脚本原按 5 类断言, 会在 hydraulic 落于 1-99 排序区间时失败。
+WHY 10 族: 057_product_family_taxonomy.sql 把产品分类从 6 桶扩到 10 族
+  (hydraulic/air/fuel/oil/cabin/separator/breather/process/accessory/others),
+  前端 AdminTypesView.FIXED_TYPES 同步为 10 类。本脚本此前硬编码 6 族期望,
+  在 057 落地后会在 CI 稳定失败 —— 现改为从 _seed_dict_defaults.DEFAULTS_TYPE 派生,
+  断言"canonical 族相对顺序 = 种子顺序"这一契约, 而不是锁死某一版字面量。
 
 依赖: PostgreSQL spike_test_v3, dict_machine.machine_category 列已通过 EF Migration AddMachineCategory 添加
   (运行前需先启动后端一次, 让 Migrate() 自动应用)
@@ -35,9 +37,15 @@ H_ADMIN = {"X-Admin-Token": TOKEN, "Content-Type": "application/json"}
 PG = dict(host="localhost", port=5432, dbname="spike_test_v3",
           user="postgres", password="784533")
 
-# P2.3 计划排序: oil=1, fuel=2, air=3, cabin=4, hydraulic=7, others=99
-EXPECTED_TYPE_ORDER = ["oil", "fuel", "air", "cabin", "hydraulic", "others"]
-EXPECTED_TYPE_SORTORDER = [1, 2, 3, 4, 7, 99]
+# 产品族顺序的唯一真值源: 与 seed 脚本同源, 不再各自硬编码。
+#   WHY: 057 扩到 10 族后本文件仍写死 6 族期望, CI 稳定失败 —— 这种"同一事实存两份"
+#        是泄漏点, 改为从 DEFAULTS_TYPE 派生, 只有一处需要维护。
+from _seed_dict_defaults import DEFAULTS_TYPE
+
+_ORDERED_DEFAULTS = sorted(DEFAULTS_TYPE, key=lambda x: x[1])
+EXPECTED_TYPE_ORDER = [t for t, _ in _ORDERED_DEFAULTS]
+EXPECTED_TYPE_SORTORDER = [so for _, so in _ORDERED_DEFAULTS]
+CANONICAL_TYPES = tuple(EXPECTED_TYPE_ORDER)
 
 # 4 大类
 EXPECTED_CATEGORIES = ["Agriculture", "Commercial", "Construction", "others"]
@@ -89,62 +97,72 @@ def db_conn():
     return psycopg2.connect(**PG)
 
 
-# ========== Case 1: seed dict_type 6 行 + 验证排序 ==========
+# ========== Case 1: seed dict_type 10 族 + 验证排序 ==========
 def test_seed_dict_type():
-    """seed 6 行 dict_type (ON CONFLICT DO UPDATE SET sort_order) + 推后 sort_order=0 历史脏数据
+    """seed 10 个 canonical 产品族的 sort_order + 推后 sort_order=0 历史脏数据
+
     Day 11 fix v2: 调 _seed_dict_defaults.seed_dict_type 走完整流程
-    WHY: 历史 40+ 行 dict_type sort_order=0, 即便 canonical 六类已 seed 1/2/3/4/7/99,
-         验证 "全部 active type 按 sort_order 排序" 时, sort_order=0 的行混在 canonical 之后
-         → 实际返 47 行, 而 expected 只有 6 行 → 列表长度比较失败
-    修复: 用完整 seed_dict_type (含脏数据推后), 然后只校验前 6 个
+    WHY: 历史 40+ 行 dict_type sort_order=0, 若与 canonical 族混排, 校验
+         "全部 active type 按 sort_order 排序" 时 expected/actual 列表长度不一致
+    修复: 用完整 seed_dict_type (含脏数据推后), 只校验 canonical 族这一段
+
+    契约(不再写死字面量, 防 057 那类"扩族后测试仍按旧族数断言"的漂移):
+      a) canonical 族的成员、顺序、sort_order 必须与 DEFAULTS_TYPE 完全一致
+      b) others 必须严格最大(排最后), 不依赖某个魔法数字
+      c) canonical 族之间 sort_order 连续(无空洞/无重复)
+      d) canonical 族占据全部 active type 的最前段
     """
     import _seed_dict_defaults as seed_mod
     conn = db_conn()
     cur = conn.cursor()
     res = seed_mod.seed_dict_type(cur, conn)
     conn.commit()
-    # 验证 canonical 六类的 sort_order 正确
+    # 验证 canonical 10 族的 sort_order 正确
     cur.execute("""
         SELECT type, sort_order FROM dict_type
-        WHERE deleted_at IS NULL
-          AND type IN ('oil', 'fuel', 'air', 'cabin', 'hydraulic', 'others')
+        WHERE deleted_at IS NULL AND type IN %s
         ORDER BY sort_order, type
-    """)
+    """, (CANONICAL_TYPES,))
     p23_rows = cur.fetchall()
     actual_order = [r[0] for r in p23_rows]
     actual_sortorder = [r[1] for r in p23_rows]
+    assert len(actual_order) == len(EXPECTED_TYPE_ORDER), \
+        f"canonical 产品族数量错误, 期望 {len(EXPECTED_TYPE_ORDER)} 个 {EXPECTED_TYPE_ORDER}, " \
+        f"实际 {len(actual_order)} 个 {actual_order} (缺族或有族被软删)"
     assert actual_order == EXPECTED_TYPE_ORDER, \
-        f"dict_type canonical 六类顺序错误, 期望 {EXPECTED_TYPE_ORDER}, 实际 {actual_order}"
+        f"dict_type canonical 族顺序错误, 期望 {EXPECTED_TYPE_ORDER}, 实际 {actual_order}"
     assert actual_sortorder == EXPECTED_TYPE_SORTORDER, \
-        f"dict_type canonical 六类 sort_order 错误, 期望 {EXPECTED_TYPE_SORTORDER}, 实际 {actual_sortorder}"
-    # 验证: 6 类排在前 6 位 (历史 type 已被推后到 100+)
+        f"dict_type canonical 族 sort_order 错误, 期望 {EXPECTED_TYPE_SORTORDER}, 实际 {actual_sortorder}"
+    # others 必须排最后: 用相对大小判定, 而不是"必须是 99"
+    assert actual_order[-1] == "others" and actual_sortorder[-1] == max(actual_sortorder), \
+        f"others 必须排最后, 实际顺序 {actual_order} / {actual_sortorder}"
+    # canonical 族 sort_order 连续, 防止插族时留下空洞
+    assert actual_sortorder == list(range(actual_sortorder[0], actual_sortorder[0] + len(actual_sortorder))), \
+        f"canonical 族 sort_order 应连续, 实际 {actual_sortorder}"
+    # 验证: canonical 族排在全部 active type 的最前面
     cur.execute("""
         SELECT type, sort_order FROM dict_type
         WHERE deleted_at IS NULL
         ORDER BY sort_order, type
     """)
     all_rows = cur.fetchall()
-    assert all_rows[0][1] == 1, f"前 6 个 sort_order 应从 1 开始, 实际 {all_rows[0][1]}"
-    assert [r[0] for r in all_rows[:6]] == EXPECTED_TYPE_ORDER, \
-        f"前 6 个 type 顺序错误, 期望 {EXPECTED_TYPE_ORDER}, 实际 {[r[0] for r in all_rows[:6]]}"
-    # 验证: canonical 六类之外的 type 都不在 1-99 排序区间
-    cur.execute("""
-        SELECT COUNT(*) FROM dict_type
-        WHERE deleted_at IS NULL AND sort_order > 0 AND sort_order < 100
-          AND type NOT IN ('oil', 'fuel', 'air', 'cabin', 'hydraulic', 'others')
-    """)
-    in_p23_band = cur.fetchone()[0]
-    assert in_p23_band == 0, f"canonical 排序区间 (1-99) 不应有其他 type, 实际 {in_p23_band} 条"
+    head = [r[0] for r in all_rows[:len(EXPECTED_TYPE_ORDER)]]
+    assert head == EXPECTED_TYPE_ORDER, \
+        f"canonical 族应占据排序最前 {len(EXPECTED_TYPE_ORDER)} 位, 实际前段 {head}"
+    # 验证: canonical 之外的历史 type 都排在 others 之后 (seed 已把 sort_order=0 的推到 100+)
+    tail = [r for r in all_rows[len(EXPECTED_TYPE_ORDER):]]
+    stray = [r[0] for r in tail if r[1] <= actual_sortorder[-1]]
+    assert not stray, f"canonical 产品族之后仍有行排在 others 之前/同序: {stray[:8]}"
     conn.close()
-    print(f"  ✓ canonical 六类 sort_order={actual_sortorder}, "
-          f"前 6 个顺序 = {actual_order}, "
+    print(f"  ✓ canonical {len(EXPECTED_TYPE_ORDER)} 族 sort_order={actual_sortorder}, "
+          f"顺序 = {actual_order}, "
           f"被推后 {res['moved_zero']} 条历史脏数据, "
           f"总 active type = {len(all_rows)}")
 
 
 # ========== Case 2: GET /api/public/products/by-type ==========
 def test_by_type_order():
-    """GET by-type 验证顺序 = oil(1) fuel(2) air(3) cabin(4) hydraulic(7) others(99)"""
+    """GET by-type: canonical 族的相对顺序与 sortOrder 必须与 dict_type 一致"""
     code, body = http("GET", "/api/public/by-type")
     if code == 0:
         raise AssertionError(f"后端未启动或不可达: {body[:200]}")
@@ -152,22 +170,25 @@ def test_by_type_order():
     obj = json.loads(body)
     groups = obj.get("groups", [])
     actual_order = [g["type"] for g in groups]
-    # 至少有 6 个 group, 顺序符合预期
-    assert len(groups) >= 6, f"by-type 应至少返 6 个 group, 实际 {len(groups)}"
-    # 检查前 6 个按预期排序
-    assert actual_order[:6] == EXPECTED_TYPE_ORDER, \
-        f"by-type 前 6 个 group 顺序错误, 期望 {EXPECTED_TYPE_ORDER}, 实际 {actual_order[:6]}"
-    # 检查 sortOrder 字段也正确
-    actual_so = [g["sortOrder"] for g in groups[:6]]
-    assert actual_so == EXPECTED_TYPE_SORTORDER, \
-        f"by-type sortOrder 错误, 期望 {EXPECTED_TYPE_SORTORDER}, 实际 {actual_so}"
+    # 至少要覆盖全部 canonical 族
+    assert len(groups) >= len(EXPECTED_TYPE_ORDER), \
+        f"by-type 应至少返 {len(EXPECTED_TYPE_ORDER)} 个 group, 实际 {len(groups)}"
+    # 契约: 只比较 canonical 族的相对顺序(允许历史 type 混排其中, 但不影响 canonical 顺序)
+    canonical_seen = [t for t in actual_order if t in CANONICAL_TYPES]
+    assert canonical_seen == EXPECTED_TYPE_ORDER, \
+        f"by-type canonical 族相对顺序错误, 期望 {EXPECTED_TYPE_ORDER}, 实际 {canonical_seen}"
+    # 每个 canonical group 回传的 sortOrder 必须与 dict_type 一致
+    by_type_so = {g["type"]: g.get("sortOrder") for g in groups}
+    mismatch = [(t, by_type_so.get(t), so) for t, so in
+                zip(EXPECTED_TYPE_ORDER, EXPECTED_TYPE_SORTORDER) if by_type_so.get(t) != so]
+    assert not mismatch, f"by-type sortOrder 与 dict_type 不一致 (type, 实际, 期望): {mismatch}"
     # 检查 productCount 和 products 字段
     for g in groups:
         assert "productCount" in g, f"group 缺 productCount: {g.keys()}"
         assert "products" in g, f"group 缺 products: {g.keys()}"
         assert len(g["products"]) == g["productCount"], \
             f"group {g['type']} products.length != productCount"
-    print(f"  ✓ by-type 顺序正确 = {actual_order[:6]}, 总类型数 = {len(groups)}")
+    print(f"  ✓ by-type canonical 顺序 = {canonical_seen}, 总类型数 = {len(groups)}")
 
 
 # ========== Case 3: GET /api/public/machine-brands/aggregated ==========
@@ -200,9 +221,13 @@ def test_drag_type_reorder():
     # 备份原值
     cur.execute("SELECT type, sort_order FROM dict_type WHERE deleted_at IS NULL ORDER BY type")
     original = {r[0]: r[1] for r in cur.fetchall()}
-    # 把 others 改到 1, oil 改到 99
-    cur.execute("UPDATE dict_type SET sort_order = 1 WHERE type = 'others'")
-    cur.execute("UPDATE dict_type SET sort_order = 99 WHERE type = 'oil'")
+    # 把 others 拖到最前(比当前最小更小), oil 拖到最后(比当前最大更大)
+    #   WHY 不用固定的 1/99: 10 族布局下 hydraulic 也是 1, others 改成 1 会与之并列,
+    #   断言"others 第一"就不成立。改成相对当前极值, 与族数解耦。
+    cur.execute("SELECT min(sort_order), max(sort_order) FROM dict_type WHERE deleted_at IS NULL")
+    min_so, max_so = cur.fetchone()
+    cur.execute("UPDATE dict_type SET sort_order = %s WHERE type = 'others'", (min_so - 1,))
+    cur.execute("UPDATE dict_type SET sort_order = %s WHERE type = 'oil'", (max_so + 1,))
     conn.commit()
     try:
         # 调 by-type 验证
@@ -211,9 +236,14 @@ def test_drag_type_reorder():
             raise AssertionError(f"后端未启动: {body[:200]}")
         assert code == 200, f"by-type 期望 200, 实际 {code}"
         obj = json.loads(body)
-        actual = [g["type"] for g in obj.get("groups", [])][:2]
-        assert actual == ["others", "fuel"], \
-            f"拖动后 by-type 前 2 顺序应 = ['others', 'fuel'], 实际 {actual}"
+        actual = [g["type"] for g in obj.get("groups", [])]
+        if not actual:
+            print("  [SKIP] by-type 无 group (空库), 跳过拖动顺序断言")
+        else:
+            assert actual[0] == "others", \
+                f"拖动后 others 应排第 1, 实际前 3 = {actual[:3]}"
+            assert actual[-1] == "oil", \
+                f"拖动后 oil 应排最后, 实际末 3 = {actual[-3:]}"
     finally:
         # 恢复
         for t, so in original.items():

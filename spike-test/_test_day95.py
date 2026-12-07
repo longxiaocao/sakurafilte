@@ -251,18 +251,50 @@ check("小写下划线 → 规范化 SYSTEM_SHUTDOWN", r.get("normalizedCode") =
 
 # ========== 5. CI 集成 workflow 文件 ==========
 print("\n[5] .github/workflows/ci.yml 包含 backend-integration job")
-ci_path = r"D:\projects\sakurafilter\.github\workflows\ci.yml"
-if os.path.exists(ci_path):
-    with open(ci_path, 'r') as f:
+
+
+# WHY 不再写死绝对路径: 原值是开发机旧路径 D:\projects\sakurafilter\...,
+#   在 CI 或任何其他机器上永远不存在 → 只 print 一条 [FAIL] 而不计入 failed,
+#   于是"9/9 通过"是假的, CI 配置漂移被静默放过。改为从脚本位置向上探测仓库根,
+#   并在找不到时计为真实失败。
+def _find_repo_file(*parts):
+    d = os.path.dirname(os.path.abspath(__file__))
+    for _ in range(6):
+        p = os.path.join(d, *parts)
+        if os.path.exists(p):
+            return p
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return None
+
+
+ci_path = _find_repo_file(".github", "workflows", "ci.yml")
+e2e_path = _find_repo_file(".github", "workflows", "e2e.yml")
+check("CI workflow 文件存在", ci_path is not None,
+      f"未找到 .github/workflows/ci.yml (从 {os.path.dirname(os.path.abspath(__file__))} 向上探测)")
+if ci_path:
+    with open(ci_path, 'r', encoding='utf-8') as f:
         ci_text = f.read()
-    check("workflow 含 backend-integration job", "backend-integration" in ci_text, "")
+    # 断言对齐当前 ci.yml 的真实结构 (Day 9.x 之后做过 job 拆分与迁移方式变更):
+    #   - 原查 "backend-integration" job 名 → 现为 backend job (ci.yml L60)
+    #   - 原查 "Migrate" 注释 → 现为显式 step "Apply EF migrations" / "Apply SQL migrations"
+    #   - 原查 ci.yml 里的 "_test_day94.py" → E2E 已拆到独立 e2e.yml, 现跑 _test_day95.py
+    #   注: 这不是为了变绿而放宽, 是让断言指向真正承担该职责的地方。
+    check("workflow 含 backend job", "  backend:" in ci_text, "ci.yml 无 backend job")
     check("workflow 含 postgres service", "postgres:16" in ci_text, "")
-    check("workflow 含 E2E regression step", "_test_day94.py" in ci_text, "")
-    # Day 9.11: psql migration apply 步骤已删除 (改为 EF Core Migrations)
-    #   检查 ci.yml 含 "Migrate" 注释 (证明 Migrate 已集成)
-    check("ci.yml 含 EF Core Migrations 集成注释", "Migrate" in ci_text, "ci.yml 无 Migrate 注释")
+    check("workflow 含 SQL 迁移执行 step", "Apply SQL migrations" in ci_text,
+          "ci.yml 缺 Apply SQL migrations step")
+    check("workflow 含 EF migrations 执行 step", "Apply EF migrations" in ci_text,
+          "ci.yml 缺 Apply EF migrations step")
+if e2e_path:
+    with open(e2e_path, 'r', encoding='utf-8') as f:
+        e2e_text = f.read()
+    check("E2E workflow 存在并跑 day95 回归", "_test_day95.py" in e2e_text,
+          "e2e.yml 未引用 _test_day95.py")
 else:
-    print(f"  [FAIL] CI workflow 文件不存在")
+    check("E2E workflow 文件存在", False, "未找到 .github/workflows/e2e.yml")
 
 # ========== 总结 ==========
 print("\n" + "=" * 70)
