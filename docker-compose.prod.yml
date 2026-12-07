@@ -58,6 +58,12 @@ services:
       # 保持与 appsettings.json 一致，避免生产环境变量覆盖回旧 products 索引。
       MeiliSearch__IndexName: products_v3
       MeiliSearch__WriteTargets__0: products_v3
+      # 聚合搜索富化结果缓存容量 (2026-12-07 容量可配置化)
+      #   WHY: 覆盖率 = SizeLimit / 产品数。默认 50000 适配当前 2 万级产品;
+      #   扩到百万行时需上调到 >= 产品数, 否则每次搜索回 PG 富化, 高并发退化且无报错。
+      #   详见 docs/perf-regression-gate.md §6.5。
+      Search__EnrichmentCache__SizeLimit: "${SEARCH_ENRICHMENT_CACHE_SIZE_LIMIT:-50000}"
+      Search__EnrichmentCache__TtlSeconds: "${SEARCH_ENRICHMENT_CACHE_TTL_SECONDS:-180}"
       Jwt__SigningKey: "${JWT_SIGNING_KEY}"
       Jwt__Issuer: "${JWT_ISSUER}"
       Jwt__Audience: "${JWT_AUDIENCE}"

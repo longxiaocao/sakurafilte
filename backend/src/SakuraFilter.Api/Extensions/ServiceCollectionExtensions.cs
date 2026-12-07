@@ -227,7 +227,15 @@ public static class ServiceCollectionExtensions
         services.AddScoped<PostgresSearchProvider>();
         services.AddScoped<MeiliSearchProvider>();
         // 2026-08 性能优化: 富化结果缓存 + 搜索响应缓存 (独立 MemoryCache 实例, 单例共享, 不与全局 10000 槽竞争)
-        services.AddSingleton<EnrichmentCache>();
+        // 2026-12-07: 容量按数据规模可配置 (Search:EnrichmentCache:SizeLimit / :TtlSeconds)
+        //   WHY: 覆盖率 = SizeLimit / 产品数。默认 50000 在 2 万级产品上几乎全命中,
+        //   但百万行时仅 5% → 每次搜索回 PG 富化, 高并发退化且无报错。
+        //   数据规模扩大时改配置即可, 不必改代码。缺省值与原硬编码行为一致。
+        var enrichCacheSize = configuration.GetValue("Search:EnrichmentCache:SizeLimit", EnrichmentCache.DefaultSizeLimit);
+        var enrichCacheTtlSeconds = configuration.GetValue("Search:EnrichmentCache:TtlSeconds", EnrichmentCache.DefaultTtlMinutes * 60);
+        services.AddSingleton<EnrichmentCache>(_ => new EnrichmentCache(
+            ttl: TimeSpan.FromSeconds(enrichCacheTtlSeconds),
+            sizeLimit: enrichCacheSize));
         services.AddSingleton<SearchResponseCache>();
         services.AddScoped<ISearchProvider, ResilientSearchProvider>();
         // v30-20: Meili 主路径性能指标 (Singleton, 与 PerfMetrics 同模式)

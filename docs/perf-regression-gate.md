@@ -89,7 +89,86 @@ CI run `47769414382`（2026-12-07）实测：
 
 ---
 
-## 六、单机 runner 运维要点
+## 六、支撑百万数据：约束定位（2026-12-07 实测）
+
+> 常见误解：「要优化代码才能支撑百万数据」。实测结论：**热路径已与总量解耦，真正缺的是资源，外加 1 个可调的缓存参数。**
+
+### 6.1 热路径已是规模无关设计
+
+| 环节 | 实现 | 与总量的关系 |
+|---|---|---|
+| Meili 检索 | `Limit=pageSize`（≤100）、`Offset=(page-1)*pageSize` | 只取当前页 |
+| PG 富化 | `WHERE p.id = ANY(@productIds)`（`MeiliSearchProvider.cs`） | **只回填当前页**，与总量无关 |
+| `total` | Meili `EstimatedTotalHits`（估算） | 非精确 COUNT，无全量扫描 |
+| 索引文档 | 已移出 `oem_list`/`machine_list` 嵌套数组（最大字段仅 586 字符） | 文档体积恒定 |
+
+**唯一规模敏感点**：`Offset` 深分页在百万行下退化。已有 keyset 方案备选（ADR #5，`_perf_v30_14_1m_offset_report.md` 测得 OFFSET=500000 约 5.2s vs keyset 约 0.59s）。
+
+### 6.2 实测：延迟不由产品总数主导
+
+同查询集（oil/filter/CAT/bosch/MANN/Hydraulic）对比：
+
+| 栈 | 规模 | c1 P95 | c10 P95 |
+|---|---|---|---|
+| perf | 22,229 | 30.3ms | 51.9ms |
+| prod | 48,733 | 32.7ms | 112.3ms |
+
+规模翻倍后 c1 基本持平；c10 差异主因为并发压测批次不同（生产机同时承载客户检验流量），非数据量效应。
+
+### 6.3 索引体积外推（实测 20.5 KB/doc）
+
+| 文档数 | 索引体积 | Docker VM 23.4GB 判定 |
+|---|---|---|
+| 48,733（当前） | 1.0GB | ✅ 充裕 |
+| 200,000 | 3.9GB | ✅ 安全 |
+| 500,000 | 9.8GB | ✅ 安全（余量约 13GB） |
+| **1,000,000** | **19.5GB** | ⚠️ **临界**（索引 + PG + 后端会溢出） |
+| 2,000,000 | 39.1GB | ❌ 必须独立机器 |
+
+注：生产 Meili 容器 RSS 实测仅 **69.7MB**（16GiB 限额的 0.43%）——索引走 mmap + OS page cache，并非全部常驻堆。故真实约束是 **VM 总内存分配与磁盘 I/O**，而非"索引必须塞进内存"。
+
+### 6.4 PG 侧体积构成（实测 catalog schema，库总 4211MB）
+
+| 表 | 体积 | 说明 |
+|---|---|---|
+| `oem_machine_applications` | **795MB**（heap 627MB + 索引 168MB） | 随规模线性增长的大头 |
+| `oem_cross_references` | 170MB | — |
+| `oem_machine_dictionary` | 29MB | 字典，增长慢 |
+| `oem_products` | 32MB | — |
+
+每产品平均 **10.87 xrefs / 14.57 apps** —— 这部分**已从 Meili 移出**，只存于 PG，故 PG 随规模线性增长但不拖慢检索。
+
+### 6.5 唯一需要按规模调整的代码参数
+
+`EnrichmentCache`（`backend/src/SakuraFilter.Search/EnrichmentCache.cs`）：
+
+```
+SizeLimit = 50_000 条, TTL = 3 分钟, 键 = enrich:{mr_1}
+```
+
+| 规模 | 缓存覆盖率 | 后果 |
+|---|---|---|
+| 22,229 | 225%（几乎全命中） | 富化走缓存，无 PG 回填压力 |
+| 1,000,000 | **5%** | 每次搜索都要回 PG 富化 → 高并发瓶颈 |
+
+代码注释已自述此风险：「高并发 c50/c100 瓶颈 = 每次搜索回 PG 富化」。
+**处置**：百万行前调大 `SizeLimit`（或延长 TTL / 改按页批量缓存），属参数调整，**不必重写架构**。
+
+### 6.6 行动清单
+
+| # | 事项 | 性质 | 触发条件 |
+|---|---|---|---|
+| 1 | 保持每日 Perf Regression 门控 | 运维 | 持续 —— 它能在逼近临界前提前发现退化 |
+| 2 | 按规模上调 `EnrichmentCache.SizeLimit` | 代码（单参数） | 数据量 >10 万前 |
+| 3 | 深分页走 keyset（替代大 OFFSET） | 代码 | 用户翻页深度 >1 万时 |
+| 4 | Docker VM 内存 ≥64GB **或** 独立性能机 + 独立磁盘 | **资源/采购** | 数据量 >50 万前必须完成 |
+| 5 | 百万行专项实测（瘦身后结构） | 验证 | 需 #4 先完成 |
+
+**结论**：不需要"优化代码才能支撑百万数据"。热路径架构已就绪；缺的是 **#4 的资源** 和 **#2 的一个参数**。#1 已在运行，负责在问题出现前发现它。
+
+---
+
+## 七、单机 runner 运维要点
 
 - **runner**：`C:\actions-runner`，标签 `self-hosted,Windows,X64,perf`，名称 `sakura-perf-runner`。
 - **开机自启**：Windows 计划任务 `GitHubActionsRunner`（AtLogOn，`C\C`，`cmd.exe /c C:\actions-runner\run.cmd`，失败重启 3 次）。注意：手工 `run.cmd` 实例与计划任务实例会并存，重复实例需停掉。
