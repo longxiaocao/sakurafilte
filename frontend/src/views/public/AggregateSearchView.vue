@@ -33,9 +33,9 @@ const page = ref<number>(route.query.page ? Number(route.query.page) : 1)
 // 🔧 fix(2026-08-23 走查): pageSize 20 → 6 (首屏仅 6 张图并发 ≈ 100ms 完, 避免 20 张图冷启动 ~500ms 卡顿)
 //   配合页面底部"加载更多"按钮, 用户主动翻页, 每次 +6 条/图, 显著降低返回时感知卡顿
 const pageSize = ref<number>(6)
-// 高级筛选 (默认收起; ?advanced=1 时直达展开面板, 供顶栏"高级搜索"入口使用)
-// WHY: Product 与高级搜索合并到同一工作台后, 两个入口必须在行为上可区分,
-//   否则用户在同一页点击顶栏按钮只会看到无反应。
+// 高级筛选 (默认收起; ?advanced=1 可直达展开面板, 供分享链接/旧书签还原)
+// WHY: 高级搜索已并入本页, 顶栏只保留单一 Product 入口;
+//   条件面板由页面内主按钮切换, 状态同步到 URL 保证刷新/分享一致。
 const showAdvanced = ref(route.query.advanced === '1')
 const routeTolerance = Number(route.query.tolerance)
 
@@ -340,13 +340,13 @@ const hasMachineCatalog = computed(() => machineCatalog.value.categories.some((c
 // 🔧 fix(审查): 程序性批量更新标志 (selectMachine 合并触发, 防重复请求)
 let programmaticUpdate = false
 
-// 顶栏入口切换面板: 同步 URL, 保证刷新/分享后状态一致。
+// 页面内主按钮切换面板: 同步 URL, 保证刷新/分享后状态一致。
 function toggleAdvanced() {
   showAdvanced.value = !showAdvanced.value
   syncUrl()
 }
 
-// 顶栏 Product (advanced=0) 与高级搜索 (advanced=1) 共用本页, query 变化需驱动面板状态。
+// Product 入口写 advanced=0, 分享链接可带 advanced=1; query 变化需驱动面板状态。
 watch(() => route.query.advanced, (value) => {
   const next = value === '1'
   if (showAdvanced.value !== next) showAdvanced.value = next
@@ -741,7 +741,7 @@ onBeforeUnmount(() => {
       <!-- W5 (2026-10-01 走查): 原「高级筛选」与 8 字段搜索合并为统一入口「高级搜索与筛选」 — 见用户需求 6/8 -->
       <div class="mt-2">
         <div class="flex items-center justify-between gap-2">
-          <el-button text size="small" data-testid="advanced-search-toggle" @click="toggleAdvanced">
+          <el-button type="primary" plain size="small" data-testid="advanced-search-toggle" @click="toggleAdvanced">
             {{ showAdvanced ? '收起高级搜索与筛选' : '展开高级搜索与筛选' }}
           </el-button>
           <span v-if="showAdvanced" class="text-xs text-muted">多条件同时填写时按 AND 收窄，留空不参与</span>

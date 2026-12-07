@@ -77,6 +77,41 @@ export interface CancelRequest {
   reasonCode?: string | null
 }
 
+export interface CatalogCompareRequest {
+  oemNo1?: string[] | null
+}
+
+export interface CatalogProductOverrideRequest {
+  values?: any
+  rowVersion?: string | null
+  changeReason?: string | null
+}
+
+export interface CatalogSearchRequest {
+  q?: string | null
+  page?: number | null
+  pageSize?: number | null
+  tolerance?: number | null
+  type?: string | null
+  machineCategory?: string | null
+  oemBrand?: string | null
+  oemNo2?: string | null
+  oemNo3?: string | null
+  machineBrand?: string | null
+  machineModel?: string | null
+  modelName?: string | null
+  engineBrand?: string | null
+  engineType?: string | null
+  d1?: number | null
+  d2?: number | null
+  d3?: number | null
+  d4?: number | null
+  h1?: number | null
+  h2?: number | null
+  h3?: number | null
+  h4?: number | null
+}
+
 export interface ChangePasswordRequest {
   oldPassword?: string | null
   newPassword?: string | null
@@ -278,6 +313,7 @@ export interface OemNo3UpdateRequest {
 }
 
 export interface ProductFormDto {
+  oemNo1?: string | null
   oem2?: string | null
   productName1?: string | null
   productName2?: string | null
@@ -513,4 +549,4 @@ export interface XrefReorderRequest {
   oemBrand?: string | null
   items?: XrefReorderItem[] | null
 }
-// 共生成 70 个 interface (跳过 1 个框架内置 schema)
+// 共生成 73 个 interface (跳过 1 个框架内置 schema)

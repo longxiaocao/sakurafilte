@@ -45,9 +45,11 @@ env:
   # 后端服务内部端口 (与 ASPNETCORE_URLS 一致)
   BACKEND_PORT: 5148
   DOTNET_VERSION: 8.0.x
-  # V3 fix(2026-08-25): .NET 10 SDK 抢占 8.0 → backend build 失败 (docs commit db38966 实测)
-  #   8.0.x 与 global.json(8.0.301 latestFeature) 在 runner 上可能被 10.x 干扰, 强制 roll forward
-  DOTNET_ROLL_FORWARD: LatestMajor
+  # 🔧 fix(2026-12-07): 原 LatestMajor 让 net8.0 测试进程跑到 .NET 10 runtime,
+  #   Microsoft.AspNetCore.TestHost 8.x 的 ResponseBodyPipeWriter 未实现新增的
+  #   PipeWriter.UnflushedBytes → 4 个返回 JSON 的测试抛 InvalidOperationException。
+  #   实测 LatestPatch 本机 4/4 通过; SDK 版本由仓库根 global.json 锁定在 8.0。
+  DOTNET_ROLL_FORWARD: LatestPatch
   NODE_VERSION: 20
   PYTHON_VERSION: 3.12
 

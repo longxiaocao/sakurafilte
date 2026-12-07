@@ -87,13 +87,14 @@ describe('批量粘贴结果与快捷新建', () => {
     expect(panel).toContain('(暂无数据)')
   })
 
-  it('Product 与高级搜索两个顶栏入口在同一页有不同行为且可通过 URL 还原', () => {
-    // 覆盖: 本次前端调整 — Product 点击无响应
+  it('顶栏只保留单一 Product 入口，高级搜索由页面内醒目开关控制且可通过 URL 还原', () => {
+    // 覆盖: 两个入口指向同一路由的重复导航已移除; Product 同页点击必有反馈。
     const header = read('src/components/AppHeader.vue')
     expect(header).toContain("query: { advanced: '0' }")
-    expect(header).toContain("query: { advanced: '1' }")
+    expect(header).not.toContain("key: 'adv-search'")
     expect(header).toContain('document.querySelector<HTMLInputElement>(\'[data-testid="aggregate-search-input"]\')')
     expect(header).toContain("route.path === '/search/aggregate'")
+    expect(view).toContain('type="primary" plain size="small" data-testid="advanced-search-toggle"')
     expect(view).toContain("route.query.advanced === '1'")
     expect(view).toContain("if (showAdvanced.value) query.advanced = '1'")
     expect(view).toContain('data-testid="aggregate-search-input"')

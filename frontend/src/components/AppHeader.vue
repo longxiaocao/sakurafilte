@@ -53,14 +53,12 @@ const allNavItems = computed(() => {
   const items: Array<{ key: string; labelKey: string; icon: string; path?: string; query?: Record<string, string>; action?: string; dropdown?: string; priority: number }> = [
     // 公共区 (始终在池子里, 不论路径不论登录)
     { key: 'about', labelKey: 'nav.about', path: '/about', icon: 'OfficeBuilding', priority: 1 },
-    // Product = 产品目录工作台 (条件面板收起); 高级搜索 = 同一工作台但直达展开面板。
+    // 单一产品搜索入口: W9 (2026-10-01) 起高级搜索已并入本页的「高级搜索与筛选」面板。
+    // 顶栏不再重复显示两个指向同一路由的按钮; 条件面板由页面内主按钮切换。
     { key: 'product', labelKey: 'nav.product', path: '/search', query: { advanced: '0' }, icon: 'Search', priority: 2 },
     { key: 'news', labelKey: 'nav.news', path: '/news', icon: 'Document', priority: 3 },
     { key: 'contact', labelKey: 'nav.contact', path: '/contact', icon: 'Message', priority: 4 },
     { key: 'oem', labelKey: 'nav.oemLookup', action: 'oemLookup', icon: 'Document', priority: 5 },
-    // V3(2026-08-25) 用户反馈: 高级搜索是公共功能, 从 admin 菜单移出归公共区
-    // W9 (2026-10-01): 8 字段搜索页已并入聚合搜索页的「高级搜索与筛选」面板 → 导航直指合并页
-    { key: 'adv-search', labelKey: 'nav.advSearch', path: '/search/aggregate', query: { advanced: '1' }, icon: 'Filter', priority: 4.5 },
   ]
   // 管理员/操作员登录后在公开页也保留后台入口, 便于从高级搜索等页面继续管理数据。
   // 未登录用户仍只看到公共菜单; 用户管理由下方 isAdmin() 单独限制。
@@ -259,9 +257,10 @@ async function go(item: { path?: string; query?: Record<string, string>; action?
   }
   if (item.path) {
     const query = item.query
-    // WHY: Product 与高级搜索共用 /search/aggregate。若已在该页, 同路由 push 不会产生任何
-    //   视觉变化 (用户实测 "点击没反应")。Product 改为滚动置顶 + 聚焦关键词框 + 收起面板,
-    //   高级搜索则直达展开面板并滚动到条件区, 两个入口行为明确区分。
+    // WHY: 高级搜索已并入 /search/aggregate, 顶栏只有 Product 一个入口。若已在该页,
+    //   同路由 push 不会产生任何视觉变化 (用户实测 "点击没反应")。改为滚动置顶 +
+    //   聚焦关键词框 + 收起面板; 展开条件由页面内主按钮负责, 这个 query 分支保留兼容
+    //   旧链接 (advanced=1) 的直达滚动行为。
     if (route.path === '/search/aggregate' && query?.advanced === '0') {
       window.scrollTo({ top: 0, behavior: 'smooth' })
       // WHY: 面板收起会触发组件重渲染, 提前聚焦会被新 DOM 覆盖 — 必须等路由替换与 nextTick 之后再聚焦。
