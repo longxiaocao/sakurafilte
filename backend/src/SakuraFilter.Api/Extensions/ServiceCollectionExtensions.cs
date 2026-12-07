@@ -212,11 +212,33 @@ public static class ServiceCollectionExtensions
         //         + AddDbContext 默认池 (100 槽位) = 200 条连接上限, PG max_connections=100 时主池借连接被拒
         //   修复: 统一 DataSource, AddDbContext + EtlProgressBroadcaster + AuthTokenStore 等全部复用
         //   WHY AddNpgsqlDataSource: 单例注册, AddDbContext(opt => opt.UseNpgsql(dataSource)) 复用同一池
-        var dataSource = new NpgsqlDataSourceBuilder(pgConn).Build();
+        var dataSource = new NpgsqlDataSourceBuilder(BuildApiConnectionString(pgConn)).Build();
         services.AddSingleton(dataSource);
 
         services.AddDbContext<ProductDbContext>(opt => opt.UseNpgsql(dataSource));
         return services;
+    }
+
+    /// <summary>
+    /// 构造 API 侧连接串：在原始连接串上追加启动参数 <c>-c jit=off</c>。
+    /// </summary>
+    /// <remarks>
+    /// WHY 关掉 JIT（2026-12-07 生产库实测，机型目录分类过滤列表接口）：
+    /// <list type="bullet">
+    /// <item>SQL 里多层 EXISTS 子计划让 PG 把估价推到 1.81 亿，超过 <c>jit_above_cost</c>(100000)，触发 JIT 编译 114 个函数。</item>
+    /// <item>JIT 自身耗时 1463ms，而真实执行只要 191ms —— 同一条 SQL：JIT on <b>1474ms</b> / off <b>204ms</b>（7 倍差）。</item>
+    /// <item>API 侧全是毫秒级、小结果集查询，JIT 不会带来收益，只会放大估价误差的代价。</item>
+    /// </list>
+    /// 作用域：只影响 API 的 <see cref="NpgsqlDataSource"/>。ETL 用独立连接串（<c>EtlImportService</c>）保持 PG 默认，
+    /// 批量导入这类长事务仍可享受 JIT。
+    /// </remarks>
+    public static string BuildApiConnectionString(string pgConn)
+    {
+        var builder = new NpgsqlConnectionStringBuilder(pgConn);
+        builder.Options = string.IsNullOrWhiteSpace(builder.Options)
+            ? "-c jit=off"
+            : builder.Options + " -c jit=off";
+        return builder.ConnectionString;
     }
 
     // -------------------- 搜索 --------------------
