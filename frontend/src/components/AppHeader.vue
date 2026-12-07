@@ -267,7 +267,9 @@ async function go(item: { path?: string; query?: Record<string, string>; action?
       // WHY: 面板收起会触发组件重渲染, 提前聚焦会被新 DOM 覆盖 — 必须等路由替换与 nextTick 之后再聚焦。
       void router.replace({ path: '/search/aggregate', query: { ...route.query, advanced: '0' } }).then(() => {
         void nextTick(() => {
-          const input = document.querySelector<HTMLInputElement>('[data-testid="aggregate-search-input"] input')
+          // WHY: el-input 的 data-testid 直接落在原生 <input> 上; 兼容包装 div 的旧结构做兜底。
+          const input = document.querySelector<HTMLInputElement>('[data-testid="aggregate-search-input"]')
+            ?? document.querySelector<HTMLInputElement>('[data-testid="aggregate-search-input"] input')
           input?.focus()
           input?.select()
         })

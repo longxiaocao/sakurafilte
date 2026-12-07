@@ -92,7 +92,7 @@ describe('批量粘贴结果与快捷新建', () => {
     const header = read('src/components/AppHeader.vue')
     expect(header).toContain("query: { advanced: '0' }")
     expect(header).toContain("query: { advanced: '1' }")
-    expect(header).toContain('[data-testid="aggregate-search-input"] input')
+    expect(header).toContain('document.querySelector<HTMLInputElement>(\'[data-testid="aggregate-search-input"]\')')
     expect(header).toContain("route.path === '/search/aggregate'")
     expect(view).toContain("route.query.advanced === '1'")
     expect(view).toContain("if (showAdvanced.value) query.advanced = '1'")
