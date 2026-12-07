@@ -134,6 +134,41 @@ public sealed class PublicOemCatalogEndpointsContractTests
         }
     }
 
+    /// <summary>
+    /// 机型品牌/型号过滤必须「字典反向驱动」，不能写回 apps 的相关 EXISTS。
+    ///
+    /// WHY: 写成 EXISTS(... a.oem_product_id=p.id ...) 时 PG 会改写成 semi join 并全量扫
+    ///   apps 索引 (709,843 行) 再逐行 regexp 过滤 —— 实测 machineBrand=CAT 单条件 278~307ms，
+    ///   点目录品牌 (category+brand+model) 叠加到 ~950ms。
+    ///   改成「字典(104,331 行) 找命中 (brand, model) → apps(brand, model) 索引反查产品」后
+    ///   同一查询 33ms。这个退化无报错、只是慢，因此在契约里拦住。
+    /// </summary>
+    [Fact]
+    public void MachineBrandAndModelFilters_DriveFromDictionaryIndex()
+    {
+        var source = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "PublicOemCatalogEndpoints.cs"));
+        var whereStart = source.IndexOf("var whereCore", StringComparison.Ordinal);
+        var dimStart = source.IndexOf("var whereDim", whereStart, StringComparison.Ordinal);
+        var whereCore = source[whereStart..dimStart];
+
+        foreach (var column in new[] { "machine_brand", "machine_model" })
+        {
+            // 反向驱动: 字典命中列 + apps (brand, model) 等值 join
+            whereCore.Should().Contain("SELECT a.oem_product_id FROM catalog.oem_machine_dictionary d");
+            whereCore.Should().Contain("JOIN catalog.oem_machine_applications a ON a.machine_brand=d.machine_brand AND a.machine_model=d.machine_model");
+            whereCore.Should().Contain($"regexp_replace(lower(d.{column})");
+            // 旧写法 (触发 apps 全表扫描) 不得回归
+            whereCore.Should().NotContain($"regexp_replace(lower(a.{column})");
+            whereCore.Should().NotContain($"EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.{column})");
+        }
+
+        // 字典里没有列的三个字段仍走 apps
+        foreach (var column in new[] { "model_name", "engine_brand", "engine_type" })
+        {
+            whereCore.Should().Contain($"regexp_replace(lower(a.{column})");
+        }
+    }
+
     private static string FindRepoFile(params string[] segments)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

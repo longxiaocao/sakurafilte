@@ -156,6 +156,14 @@ public static class PublicOemCatalogEndpoints
             // WHY 拆分 whereCore / whereDim:
             //   尺寸条件依赖 LATERAL 里的 e.specs (每行 jsonb 拼接, 代价高)；
             //   无线尺寸条件时计数与筛选都不该为 4.8 万行都算一遍 specs。
+            // WHY 机型品牌/型号过滤改「字典反向驱动」(2026-12-07 实测):
+            //   原来写成 `EXISTS (SELECT 1 FROM oem_machine_applications a WHERE a.oem_product_id=p.id ...)`，
+            //   PG 会把它改写成 semi join 并选择「全量扫 apps 索引 (709,843 行) + 逐行 regexp 过滤」——
+            //   光这一步 278~307ms (machineBrand=CAT 实测)。点目录里的品牌更慢 (叠加分类条件后 ~950ms)。
+            //   改成先从字典 (104,331 行, 已按 brand+model 去重) 找出命中的 (brand, model)，
+            //   再用 apps 的 (machine_brand, machine_model) 索引反查产品 id，同样语义只需 44ms。
+            //   ⚠️ 只对字典里有列的 machine_brand / machine_model 这么做；
+            //   model_name / engine_brand / engine_type 字典里没有，只能继续走 apps。
             var whereCore = $"""
                 WHERE {queryPredicate}
                   AND (CAST(@oem_brand AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_cross_references x WHERE x.oem_product_id=p.id
@@ -165,8 +173,14 @@ public static class PublicOemCatalogEndpoints
                   AND (CAST(@oem_no_3 AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_cross_references x WHERE x.oem_product_id=p.id
                     AND NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b WHERE b.brand=x.oem_brand AND b.deleted_at IS NOT NULL)
                     AND regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @oem_no_3 || '%'))
-                  AND (CAST(@machine_brand AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.machine_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @machine_brand || '%'))
-                  AND (CAST(@machine_model AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.machine_model), '[^[:alnum:]]', '', 'g') LIKE '%' || @machine_model || '%'))
+                  AND (CAST(@machine_brand AS text) IS NULL OR p.id IN (
+                    SELECT a.oem_product_id FROM catalog.oem_machine_dictionary d
+                    JOIN catalog.oem_machine_applications a ON a.machine_brand=d.machine_brand AND a.machine_model=d.machine_model
+                    WHERE d.is_enabled AND regexp_replace(lower(d.machine_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @machine_brand || '%'))
+                  AND (CAST(@machine_model AS text) IS NULL OR p.id IN (
+                    SELECT a.oem_product_id FROM catalog.oem_machine_dictionary d
+                    JOIN catalog.oem_machine_applications a ON a.machine_brand=d.machine_brand AND a.machine_model=d.machine_model
+                    WHERE d.is_enabled AND regexp_replace(lower(d.machine_model), '[^[:alnum:]]', '', 'g') LIKE '%' || @machine_model || '%'))
                   AND (CAST(@model_name AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.model_name), '[^[:alnum:]]', '', 'g') LIKE '%' || @model_name || '%'))
                   AND (CAST(@engine_brand AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.engine_brand), '[^[:alnum:]]', '', 'g') LIKE '%' || @engine_brand || '%'))
                   AND (CAST(@engine_type AS text) IS NULL OR EXISTS (SELECT 1 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled) AND regexp_replace(lower(a.engine_type), '[^[:alnum:]]', '', 'g') LIKE '%' || @engine_type || '%'))
@@ -273,8 +287,8 @@ public static class PublicOemCatalogEndpoints
                 "oem-brand" => OemTypeaheadSql("oem_brand"),
                 "oem-no2" => null, // 原始正式数据没有 OEM 2 列，不从旧测试产品表补值。
                 "oem-no3" => OemTypeaheadSql("oem_no_3"),
-                "machine-brand" => MachineTypeaheadSql("machine_brand"),
-                "machine-model" => MachineTypeaheadSql("machine_model"),
+                "machine-brand" => MachineDictionaryTypeaheadSql("machine_brand"),
+                "machine-model" => MachineDictionaryTypeaheadSql("machine_model"),
                 "model-name" => MachineTypeaheadSql("model_name"),
                 "engine-brand" => MachineTypeaheadSql("engine_brand"),
                 "engine-type" => MachineTypeaheadSql("engine_type"),
@@ -502,6 +516,21 @@ public static class PublicOemCatalogEndpoints
         WHERE a.{column} IS NOT NULL
           AND regexp_replace(lower(a.{column}), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
         ORDER BY a.{column}
+        LIMIT 20;
+        """;
+
+    // WHY 机型品牌/型号联想直接读字典表 (2026-12-07 实测):
+    //   字典就是 (brand, model) 的去重集合 (104,331 行)，apps 是逐条应用 (709,843 行)。
+    //   走 apps 需要扫 70 万行再 DISTINCT，machine-brand 联想 480ms / machine-model 356ms；
+    //   直接读字典 66ms，且候选集完全一致 (字典行来自 apps, 且同样要求 is_enabled)。
+    //   ⚠️ model_name / engine_brand / engine_type 字典里没有列，仍走 MachineTypeaheadSql。
+    private static string MachineDictionaryTypeaheadSql(string column) => $"""
+        SELECT DISTINCT d.{column}
+        FROM catalog.oem_machine_dictionary d
+        WHERE d.is_enabled
+          AND d.{column} IS NOT NULL
+          AND regexp_replace(lower(d.{column}), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
+        ORDER BY d.{column}
         LIMIT 20;
         """;
 
