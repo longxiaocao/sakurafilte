@@ -1,4 +1,4 @@
--- OEM 目录图片：以 catalog.oem_products 为唯一归属，不依赖旧 products/MR.1。
+-- OEM 目录图片：以 catalog.oem_products 为唯一归属，不依赖旧 products/MR.1。idempotent 可重跑: CREATE TABLE IF NOT EXISTS。
 BEGIN;
 
 CREATE TABLE IF NOT EXISTS catalog.oem_product_images (

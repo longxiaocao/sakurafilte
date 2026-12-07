@@ -1,4 +1,4 @@
--- 公开 OEM NO.1 目录的全局关键词采用 regexp_replace(... ) LIKE '%...%'
+-- 公开 OEM NO.1 目录的全局关键词采用 regexp_replace(... ) LIKE '%...%'。idempotent 可重跑: CREATE EXTENSION/INDEX IF NOT EXISTS。
 -- WHY: 与查询完全一致的表达式 GIN trigram 索引可避免对 50 万级交叉引用和机型应用全表扫描。
 --      索引按各源表分别匹配，再由 API 合并产品 ID；不修改业务数据。
 -- 可重跑；pg_trgm 在旧产品搜索迁移中已使用，这里仍显式兜底。

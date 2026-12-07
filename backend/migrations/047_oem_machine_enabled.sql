@@ -1,4 +1,4 @@
--- 047 OEM 正式机型字典启停 (阶段 4)
+-- 047 OEM 正式机型字典启停 (阶段 4) — idempotent 可重跑: 全部 DDL 使用 IF NOT EXISTS / CREATE OR REPLACE。
 -- 目标: 管理员可停用/恢复 catalog.oem_machine_dictionary 中的机型, 停用记录保留不删除。
 -- 兼容: 新增列均有默认值 (is_enabled=true), 存量数据与现有接口行为不变。
 -- 可逆: 见文件末尾回滚说明 (先恢复 042 的 refresh 函数定义, 再删除列/索引)。
