@@ -93,12 +93,15 @@ if [ -n "$UPLOAD" ]; then
     # V3(2026-08-25) codex v5: BACKUP_S3_* 必须从 .env.prod 兜底读取 —
     #   原实现只读 shell 环境变量, 用户按文档写入 .env.prod 后脚本读不到 (阻断发布误判).
     #   读取链: 环境变量优先 (计划任务/手动 export) → .env.prod grep 兜底
-    BACKUP_S3_ENDPOINT="${BACKUP_S3_ENDPOINT:-$(grep -oP '^BACKUP_S3_ENDPOINT=\K.*' "$ENV_FILE" 2>/dev/null | tr -d '"')}"
-    BACKUP_S3_USER="${BACKUP_S3_USER:-$(grep -oP '^BACKUP_S3_USER=\K.*' "$ENV_FILE" 2>/dev/null | tr -d '"')}"
-    BACKUP_S3_PASS="${BACKUP_S3_PASS:-$(grep -oP '^BACKUP_S3_PASS=\K.*' "$ENV_FILE" 2>/dev/null | tr -d '"')}"
+    # WHY: grep 在变量缺失时返回 1, 在 set -e + 命令替换下会直接终止脚本 (而非走 :- 默认值)。
+    #   用 "|| true" 包裹整个命令替换后再取默认值, 让缺省配置正确回退到本机 MinIO / .env.prod 凭据。
+    read_env_var() { { grep -oP "^$1=\\K.*" "$ENV_FILE" 2>/dev/null || true; } | tr -d '"'; }
+    BACKUP_S3_ENDPOINT="${BACKUP_S3_ENDPOINT:-$(read_env_var BACKUP_S3_ENDPOINT)}"
+    BACKUP_S3_USER="${BACKUP_S3_USER:-$(read_env_var BACKUP_S3_USER)}"
+    BACKUP_S3_PASS="${BACKUP_S3_PASS:-$(read_env_var BACKUP_S3_PASS)}"
     MINIO_ENDPOINT="${BACKUP_S3_ENDPOINT:-http://minio:9000}"
-    MINIO_USER="${BACKUP_S3_USER:-$(grep -oP '^MINIO_ROOT_USER=\K.*' "$ENV_FILE" | tr -d '"')}"
-    MINIO_PASS="${BACKUP_S3_PASS:-$(grep -oP '^MINIO_ROOT_PASSWORD=\K.*' "$ENV_FILE" | tr -d '"')}"
+    MINIO_USER="${BACKUP_S3_USER:-$(read_env_var MINIO_ROOT_USER)}"
+    MINIO_PASS="${BACKUP_S3_PASS:-$(read_env_var MINIO_ROOT_PASSWORD)}"
 
     # 异机强制: 判断 endpoint 是否本机 (未配 BACKUP_S3_ENDPOINT 或指向本机容器/回环)
     IS_LOCAL_ENDPOINT=0
@@ -115,19 +118,22 @@ if [ -n "$UPLOAD" ]; then
     if docker exec sakura-minio sh -c 'command -v mc >/dev/null' 2>/dev/null; then
         echo "==> 上传备份到 $MINIO_ENDPOINT / $MINIO_BUCKET ..."
         # mc cp 不支持 stdin 管道 → 先 docker cp 进 minio 容器, 再 mc cp, 最后清理
-        TMP_IN_MC="/tmp/$(basename "$OUT_FILE")"
-        if docker cp "$OUT_FILE" "sakura-minio:$TMP_IN_MC" \
+        # WHY: docker cp 的容器内目标路径不经过 MSYS 转换 (用 /tmp), 但 docker exec 的参数
+        #   会被 Git Bash 改写 "/tmp/x" → "C:/Users/.../Temp/x" (用 //tmp)。两者指向容器同一文件。
+        TMP_CP="/tmp/$(basename "$OUT_FILE")"
+        TMP_EXEC="//tmp/$(basename "$OUT_FILE")"
+        if docker cp "$OUT_FILE" "sakura-minio:$TMP_CP" \
             && docker exec sakura-minio mc alias set "$MINIO_ALIAS" "$MINIO_ENDPOINT" "$MINIO_USER" "$MINIO_PASS" >/dev/null 2>&1 \
             && docker exec sakura-minio mc mb --ignore-existing "$MINIO_ALIAS/$MINIO_BUCKET" >/dev/null 2>&1 \
-            && docker exec sakura-minio mc cp "$TMP_IN_MC" "$MINIO_ALIAS/$MINIO_BUCKET/" >/dev/null; then
-            docker exec sakura-minio rm -f "$TMP_IN_MC" 2>/dev/null || true
+            && docker exec sakura-minio mc cp "$TMP_EXEC" "$MINIO_ALIAS/$MINIO_BUCKET/" >/dev/null; then
+            docker exec sakura-minio rm -f "$TMP_EXEC" 2>/dev/null || true
             if [ "$IS_LOCAL_ENDPOINT" = "1" ]; then
                 echo "✅ 已上传本机 MinIO 副本 (REQUIRE_REMOTE_BACKUP=0 应急模式): $MINIO_BUCKET/$(basename "$OUT_FILE")"
             else
                 echo "✅ 已上传异地副本: $MINIO_BUCKET/$(basename "$OUT_FILE")"
             fi
         else
-            docker exec sakura-minio rm -f "$TMP_IN_MC" 2>/dev/null || true
+            docker exec sakura-minio rm -f "$TMP_EXEC" 2>/dev/null || true
             echo "❌ 对象存储上传失败 (endpoint=$MINIO_ENDPOINT bucket=$MINIO_BUCKET) — 本地备份仍有效, 但按失败处理" >&2
             exit 1
         fi
