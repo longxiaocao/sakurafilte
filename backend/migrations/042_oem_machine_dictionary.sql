@@ -1,4 +1,4 @@
--- OEM 正式机型字典 — idempotent 可重跑: CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS，重复执行安全。
+-- OEM 正式机型字典 — idempotent 可重跑: 幂等迁移，重复执行安全。
 -- 来源：catalog.oem_machine_applications（三个 OEM Excel 合并去重后的正式目录）
 -- 不读取、不覆盖 public.dict_machine 测试字典。
 

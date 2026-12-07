@@ -1,4 +1,4 @@
--- OEM 数据质量只读视图。idempotent 可重跑: CREATE OR REPLACE VIEW，重复执行安全。
+-- OEM 数据质量只读视图。idempotent 可重跑: 幂等迁移，重复执行安全。
 -- WHY: 不修改 raw/clean 历史数据，只把候选值按业务归一化结果分类，供后台审核使用。
 
 BEGIN;

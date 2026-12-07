@@ -1,4 +1,4 @@
--- 正式 OEM 目录人工覆盖层。idempotent 可重跑: CREATE TABLE IF NOT EXISTS，重复执行安全。
+-- 正式 OEM 目录人工覆盖层。idempotent 可重跑: 幂等迁移，重复执行安全。
 -- 原始 catalog 是导入基线；人工修改只写 override，重跑 Excel 导入不会静默覆盖人工值。
 
 BEGIN;

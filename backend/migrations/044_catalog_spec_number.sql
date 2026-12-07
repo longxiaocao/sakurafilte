@@ -1,4 +1,4 @@
--- 为正式 OEM 目录产品管理提供尺寸文本解析。idempotent 可重跑: CREATE OR REPLACE FUNCTION，重复执行安全。
+-- 为正式 OEM 目录产品管理提供尺寸文本解析。idempotent 可重跑: 幂等迁移，重复执行安全。
 -- WHY: 043 已在生产登记，追加到旧迁移的函数定义不会自动部署；此处幂等补齐。
 
 BEGIN;
