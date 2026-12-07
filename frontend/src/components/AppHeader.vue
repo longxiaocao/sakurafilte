@@ -50,16 +50,17 @@ const dictItems = [
 //   动态收纳: ResizeObserver 监听 nav 容器宽度, 贪心决定哪些进 "更多"
 const allNavItems = computed(() => {
   // V24-F103 i18n 残留修复: label 改为 i18n key, 模板内用 t() 渲染
-  const items: Array<{ key: string; labelKey: string; icon: string; path?: string; action?: string; dropdown?: string; priority: number }> = [
+  const items: Array<{ key: string; labelKey: string; icon: string; path?: string; query?: Record<string, string>; action?: string; dropdown?: string; priority: number }> = [
     // 公共区 (始终在池子里, 不论路径不论登录)
     { key: 'about', labelKey: 'nav.about', path: '/about', icon: 'OfficeBuilding', priority: 1 },
-    { key: 'product', labelKey: 'nav.product', path: '/search', icon: 'Search', priority: 2 },
+    // Product = 产品目录工作台 (条件面板收起); 高级搜索 = 同一工作台但直达展开面板。
+    { key: 'product', labelKey: 'nav.product', path: '/search', query: { advanced: '0' }, icon: 'Search', priority: 2 },
     { key: 'news', labelKey: 'nav.news', path: '/news', icon: 'Document', priority: 3 },
     { key: 'contact', labelKey: 'nav.contact', path: '/contact', icon: 'Message', priority: 4 },
     { key: 'oem', labelKey: 'nav.oemLookup', action: 'oemLookup', icon: 'Document', priority: 5 },
     // V3(2026-08-25) 用户反馈: 高级搜索是公共功能, 从 admin 菜单移出归公共区
     // W9 (2026-10-01): 8 字段搜索页已并入聚合搜索页的「高级搜索与筛选」面板 → 导航直指合并页
-    { key: 'adv-search', labelKey: 'nav.advSearch', path: '/search/aggregate', icon: 'Filter', priority: 4.5 },
+    { key: 'adv-search', labelKey: 'nav.advSearch', path: '/search/aggregate', query: { advanced: '1' }, icon: 'Filter', priority: 4.5 },
   ]
   // 管理员/操作员登录后在公开页也保留后台入口, 便于从高级搜索等页面继续管理数据。
   // 未登录用户仍只看到公共菜单; 用户管理由下方 isAdmin() 单独限制。
@@ -226,7 +227,7 @@ function goDict(path: string) {
   router.push(path)
 }
 
-async function go(item: { path?: string; action?: string }) {
+async function go(item: { path?: string; query?: Record<string, string>; action?: string }) {
   if (item.action === 'oemLookup') {
     // Day 9.2: 用 ElMessageBox.prompt 取代原生 prompt() (后者在嵌入式浏览器/受限环境不支持)
     // 修复: 友好提示 + 占位符示例, 避免用户输入不完整 OEM 后跳详情页 404
@@ -257,7 +258,26 @@ async function go(item: { path?: string; action?: string }) {
     return
   }
   if (item.path) {
-    router.push(item.path)
+    const query = item.query
+    // WHY: Product 与高级搜索共用 /search/aggregate。若已在该页, 同路由 push 不会产生任何
+    //   视觉变化 (用户实测 "点击没反应")。Product 改为滚动置顶 + 聚焦关键词框 + 收起面板,
+    //   高级搜索则直达展开面板并滚动到条件区, 两个入口行为明确区分。
+    if (route.path === '/search/aggregate' && query?.advanced === '0') {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      const input = document.querySelector<HTMLInputElement>('[data-testid="aggregate-search-input"] input')
+      input?.focus()
+      input?.select()
+      void router.replace({ path: '/search/aggregate', query: { ...route.query, advanced: '0' } })
+      return
+    }
+    void router.push({ path: item.path, query: query ?? {} }).then(() => {
+      if (query?.advanced === '1') {
+        void nextTick(() => {
+          document.querySelector<HTMLElement>('[data-testid="advanced-search-panel"]')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        })
+      }
+    })
     return
   }
   // 🔧 fix(审查): dropdown 类型项 (如"字典管理", 无 path) 被收纳到"更多"后点击无反应 (用户实测反馈)
@@ -516,6 +536,7 @@ function doGlobalSearch() {
         <button
           v-else
           :data-nav-key="item.key"
+          :data-testid="`nav-${item.key}`"
           @click="go(item as any)"
           :class="[
             'px-1.5 py-1 text-xs hover:bg-[var(--color-bg-hover)] whitespace-nowrap flex items-center',
@@ -656,6 +677,7 @@ function doGlobalSearch() {
           </div>
           <button
             v-else
+            :data-testid="`nav-mobile-${item.key}`"
             @click="go(item); closeMobileNav()"
             class="px-2 py-2 text-left text-sm flex items-center hover:bg-[var(--color-bg-hover)]"
             :class="item.path && route.path === item.path ? 'text-accent font-medium' : ''"

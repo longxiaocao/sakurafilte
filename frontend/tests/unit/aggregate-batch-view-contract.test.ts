@@ -74,4 +74,28 @@ describe('批量粘贴结果与快捷新建', () => {
     expect(aggregateRequest).toContain('d4?: number')
     expect(aggregateRequest).toContain('h4?: number')
   })
+
+  it('高级搜索条件区使用统一紧凑网格，不保留 OEM Brand 独占行和 6+2 尺寸分栏', () => {
+    // 覆盖: 本次前端调整 — 条件对齐与信息密度
+    const panel = view.slice(view.indexOf('data-testid="advanced-search-panel"'))
+    expect(panel).toContain('v-for="field in EIGHT_FIELDS"')
+    expect(panel).toContain('grid grid-cols-2 lg:grid-cols-4')
+    expect(panel).not.toContain('lg:grid-cols-6')
+    expect(panel).not.toContain('style="max-width: 320px"')
+    // OEM NO.2 的不可用提示压在标签行, 避免撑高单个网格单元造成错位。
+    expect(panel).toContain('data-testid="oem-no2-unavailable"')
+    expect(panel).toContain('(暂无数据)')
+  })
+
+  it('Product 与高级搜索两个顶栏入口在同一页有不同行为且可通过 URL 还原', () => {
+    // 覆盖: 本次前端调整 — Product 点击无响应
+    const header = read('src/components/AppHeader.vue')
+    expect(header).toContain("query: { advanced: '0' }")
+    expect(header).toContain("query: { advanced: '1' }")
+    expect(header).toContain('[data-testid="aggregate-search-input"] input')
+    expect(header).toContain("route.path === '/search/aggregate'")
+    expect(view).toContain("route.query.advanced === '1'")
+    expect(view).toContain("if (showAdvanced.value) query.advanced = '1'")
+    expect(view).toContain('data-testid="aggregate-search-input"')
+  })
 })

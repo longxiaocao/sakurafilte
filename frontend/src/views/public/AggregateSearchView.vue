@@ -33,8 +33,10 @@ const page = ref<number>(route.query.page ? Number(route.query.page) : 1)
 // 🔧 fix(2026-08-23 走查): pageSize 20 → 6 (首屏仅 6 张图并发 ≈ 100ms 完, 避免 20 张图冷启动 ~500ms 卡顿)
 //   配合页面底部"加载更多"按钮, 用户主动翻页, 每次 +6 条/图, 显著降低返回时感知卡顿
 const pageSize = ref<number>(6)
-// 高级筛选 (折叠展开, 默认收起)
-const showAdvanced = ref(false)
+// 高级筛选 (默认收起; ?advanced=1 时直达展开面板, 供顶栏"高级搜索"入口使用)
+// WHY: Product 与高级搜索合并到同一工作台后, 两个入口必须在行为上可区分,
+//   否则用户在同一页点击顶栏按钮只会看到无反应。
+const showAdvanced = ref(route.query.advanced === '1')
 const routeTolerance = Number(route.query.tolerance)
 
 // W5 (2026-10-01 走查): 高级搜索与筛选合并 — 8 字段集中定义 (模板循环渲染 + URL 同步 + 请求组装共用)
@@ -60,8 +62,8 @@ const DIMENSIONS: ReadonlyArray<{ key: DimensionKey; label: string }> = [
   { key: 'h4', label: 'H4 (mm)' }
 ]
 
-// W5: OEM Brand 在面板中单独一行展示 (独立语义), 其余 7 字段走网格
-const OTHER_EIGHT_FIELDS = EIGHT_FIELDS.slice(1)
+// WHY: 8 字段统一走同一网格 (OEM Brand 不再独占整行), 保持视觉对齐与信息密度。
+//   OEM NO.2 因正式数据缺失仍保留字段位, 但禁用并给出单行提示。
 
 // W5: 显式声明表单模型类型 — WHY: reactive 推断类型下 advancedForm[f.key] 会被扩宽为
 //   string | number | undefined 的联合, 循环里调用 .trim() / 赋 undefined 均无法通过 vue-tsc;
@@ -338,6 +340,18 @@ const hasMachineCatalog = computed(() => machineCatalog.value.categories.some((c
 // 🔧 fix(审查): 程序性批量更新标志 (selectMachine 合并触发, 防重复请求)
 let programmaticUpdate = false
 
+// 顶栏入口切换面板: 同步 URL, 保证刷新/分享后状态一致。
+function toggleAdvanced() {
+  showAdvanced.value = !showAdvanced.value
+  syncUrl()
+}
+
+// 顶栏 Product (advanced=0) 与高级搜索 (advanced=1) 共用本页, query 变化需驱动面板状态。
+watch(() => route.query.advanced, (value) => {
+  const next = value === '1'
+  if (showAdvanced.value !== next) showAdvanced.value = next
+})
+
 // ===== 防抖 + AbortController (Task 1.3.5) =====
 let debounceTimer: number | null = null
 let abortCtrl: AbortController | null = null
@@ -481,6 +495,8 @@ function syncUrl() {
   if (advancedForm.type) query.type = advancedForm.type
   if (advancedForm.machineCategory) query.machineCategory = advancedForm.machineCategory
   if (advancedForm.tolerance !== 5) query.tolerance = String(advancedForm.tolerance)
+  // 面板展开状态进入 URL: 分享链接可直接打开条件区, Product 入口则用 advanced=0 收起。
+  if (showAdvanced.value) query.advanced = '1'
   // W5 (2026-10-01 走查): 合并面板新增的 8 字段 + 6 尺寸同样需要同步,
   //   否则刷新/分享链接后 OEM Brand、尺寸等条件全部丢失 (与 advancedForm 初始 queryStr/queryNum 读取对称)。
   for (const f of EIGHT_FIELDS) {
@@ -697,6 +713,7 @@ onBeforeUnmount(() => {
       <div class="flex gap-2 items-center">
         <el-input
           v-model="q"
+          data-testid="aggregate-search-input"
           placeholder="输入关键词 (产品名 / OEM / 机型 / 品牌)"
           clearable
           size="large"
@@ -723,86 +740,87 @@ onBeforeUnmount(() => {
       </div>
       <!-- W5 (2026-10-01 走查): 原「高级筛选」与 8 字段搜索合并为统一入口「高级搜索与筛选」 — 见用户需求 6/8 -->
       <div class="mt-2">
-        <el-button text size="small" @click="showAdvanced = !showAdvanced">
-          {{ showAdvanced ? '收起高级搜索与筛选' : '展开高级搜索与筛选' }}
-        </el-button>
+        <div class="flex items-center justify-between gap-2">
+          <el-button text size="small" data-testid="advanced-search-toggle" @click="toggleAdvanced">
+            {{ showAdvanced ? '收起高级搜索与筛选' : '展开高级搜索与筛选' }}
+          </el-button>
+          <span v-if="showAdvanced" class="text-xs text-muted">多条件同时填写时按 AND 收窄，留空不参与</span>
+        </div>
         <div
           v-if="showAdvanced"
-          class="mt-2 p-3 border border-gray-200 rounded dark:border-[var(--color-border)]"
+          class="mt-1 p-3 border border-gray-200 rounded dark:border-[var(--color-border)]"
+          data-testid="advanced-search-panel"
         >
-          <!-- OEM Brand: 独立一行, 与其他 7 字段互不替代 (用户需求 4) -->
-          <el-form-item label="OEM Brand" class="!mb-3">
-            <el-input
-              v-model="advancedForm.oemBrand"
-              placeholder="e.g. MANN, Bosch, CAT"
-              clearable
-              size="small"
-              style="max-width: 320px"
-            />
-          </el-form-item>
-
-          <!-- 其他 7 字段: 各自独立输入, 多字段 AND 收窄, 空字段不参与 -->
-          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            <el-form-item
-              v-for="field in OTHER_EIGHT_FIELDS"
-              :key="field.key"
-              :label="field.label"
-              class="!mb-0"
-            >
-              <template v-if="field.key === 'oemNo2'">
-                <el-input
-                  disabled
-                  placeholder="当前正式数据未提供"
-                  size="small"
-                  data-testid="oem-no2-disabled-input"
-                />
-                <div class="mt-1 text-xs text-gray-500 dark:text-[var(--color-text-muted)]" data-testid="oem-no2-unavailable">
-                  本次正式数据未提供 OEM NO.2，暂不能按此字段筛选
-                </div>
-              </template>
+          <!-- 8 字段统一 4 列网格: 原 OEM Brand 独占整行 + OEM NO.2 三行提示会撑高网格单元导致错位。 -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-x-3 gap-y-2">
+            <div v-for="field in EIGHT_FIELDS" :key="field.key" class="min-w-0">
+              <label class="block text-xs leading-4 mb-1 text-muted" :for="`adv-${field.key}`">
+                {{ field.label }}
+                <!-- WHY: 提示压进标签行, 不再占用独立行高, 保证同排输入框基线一致。 -->
+                <span
+                  v-if="field.key === 'oemNo2'"
+                  data-testid="oem-no2-unavailable"
+                  class="ml-1"
+                  title="本次正式数据未提供 OEM NO.2，暂不能按此字段筛选"
+                >(暂无数据)</span>
+              </label>
+              <el-input
+                v-if="field.key === 'oemNo2'"
+                :id="`adv-${field.key}`"
+                disabled
+                placeholder="—"
+                size="small"
+                class="!w-full"
+                data-testid="oem-no2-disabled-input"
+              />
               <el-input
                 v-else
+                :id="`adv-${field.key}`"
                 v-model="advancedForm[field.key]"
                 :placeholder="field.placeholder"
                 clearable
                 size="small"
+                class="!w-full"
               />
-            </el-form-item>
+            </div>
           </div>
 
-          <!-- 分类 / 机型分类 / 容差 -->
-          <div class="flex flex-wrap gap-3 mt-3 pt-3 border-t border-gray-100 dark:border-[var(--color-border-subtle)]">
-            <el-form-item label="分类" class="!mb-0">
-              <el-select v-model="advancedForm.type" placeholder="全部" clearable size="small" style="width: 120px">
+          <!-- 分类 / 机型分类 / 容差: 与字段网格同列宽, 紧凑一行。 -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-x-3 gap-y-2 mt-2 pt-2 border-t border-gray-100 dark:border-[var(--color-border-subtle)]">
+            <div class="min-w-0">
+              <label class="block text-xs leading-4 mb-1 text-muted" for="adv-type">分类</label>
+              <el-select id="adv-type" v-model="advancedForm.type" placeholder="全部" clearable size="small" class="!w-full">
                 <el-option v-for="type in quickProductTypes" :key="type.value" :label="type.label" :value="type.value" />
               </el-select>
-            </el-form-item>
-            <el-form-item label="机型分类" class="!mb-0">
-              <el-select v-model="advancedForm.machineCategory" placeholder="全部" clearable size="small" style="width: 140px">
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs leading-4 mb-1 text-muted" for="adv-machine-category">机型分类</label>
+              <el-select id="adv-machine-category" v-model="advancedForm.machineCategory" placeholder="全部" clearable size="small" class="!w-full">
                 <el-option label="农业" value="agriculture" />
                 <el-option label="商用" value="commercial" />
                 <el-option label="工程机械" value="construction" />
                 <el-option label="工业" value="industrial" />
                 <el-option label="其他" value="others" />
               </el-select>
-            </el-form-item>
-            <el-form-item label="尺寸容差" class="!mb-0">
-              <el-select v-model="advancedForm.tolerance" size="small" style="width: 100px">
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs leading-4 mb-1 text-muted" for="adv-tolerance">尺寸容差</label>
+              <el-select id="adv-tolerance" v-model="advancedForm.tolerance" size="small" class="!w-full">
                 <el-option label="±1mm" :value="1" />
                 <el-option label="±5mm" :value="5" />
                 <el-option label="±10mm" :value="10" />
               </el-select>
-            </el-form-item>
+            </div>
           </div>
 
-          <!-- D1-D4/H1-H4 八个尺寸条件独立筛选，共用上方容差。 -->
-          <div class="mt-3 pt-3 border-t border-gray-100 dark:border-[var(--color-border-subtle)]">
-            <div class="text-xs text-gray-500 mb-2 dark:text-[var(--color-text-muted)]">
-              尺寸 (mm) — 填写则按容差匹配, 留空不参与
-            </div>
-            <div class="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
-              <el-form-item v-for="dim in DIMENSIONS" :key="dim.key" :label="dim.label" class="!mb-0">
+          <!-- D1-D4/H1-H4 八个尺寸条件独立筛选，共用上方容差。统一 4 列两行, 消除原 6+2 分栏留白。 -->
+          <div class="mt-2 pt-2 border-t border-gray-100 dark:border-[var(--color-border-subtle)]">
+            <div class="text-xs text-muted mb-1">尺寸 (mm) — 填写则按容差匹配，留空不参与</div>
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-x-3 gap-y-2">
+              <div v-for="dim in DIMENSIONS" :key="dim.key" class="min-w-0">
+                <label class="block text-xs leading-4 mb-1 text-muted" :for="`adv-${dim.key}`">{{ dim.label }}</label>
                 <el-input-number
+                  :id="`adv-${dim.key}`"
                   v-model="advancedForm[dim.key]"
                   :controls="false"
                   :precision="1"
@@ -811,7 +829,7 @@ onBeforeUnmount(() => {
                   size="small"
                   class="!w-full"
                 />
-              </el-form-item>
+              </div>
             </div>
           </div>
         </div>
