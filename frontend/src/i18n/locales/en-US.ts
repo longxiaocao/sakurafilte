@@ -1019,7 +1019,7 @@ export default {
       page_subtitle: 'Drag to adjust OEM 3 display order within the whitelist (smaller = higher priority, bidding-like ranking) · Auto-save · Refresh & retry on conflict · Whitelisted products only',
       brand_label: 'Brands ({count})',
       add_brand: '+ Add',
-      brand_whitelist_count: 'Whitelist {count} items · brand sort: {sortOrder}',
+      brand_whitelist_count: 'Whitelist {count} / {total} items · brand sort: {sortOrder}',
       brand_drag_hint: 'Drag ⋮⋮ to reorder brands (disabled while searching)',
       pin_brand: 'Pin brand {brand} to top',
       show_more_brands: 'Show more ({shown}/{total})',

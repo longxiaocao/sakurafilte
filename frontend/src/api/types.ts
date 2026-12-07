@@ -1022,6 +1022,8 @@ export interface XrefBrandItem {
   brand: string
   sortOrder: number
   oem3Count: number
+  // 🔧 fix(2026-12-07 走查): 该品牌全部 OEM 3 条数 (白名单为空时区分"没数据"和"未加白名单")
+  totalCount?: number
 }
 
 export interface XrefOem3Item {

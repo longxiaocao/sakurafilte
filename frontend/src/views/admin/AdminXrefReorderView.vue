@@ -703,7 +703,7 @@ onBeforeUnmount(() => {
                   >⋮⋮</span>
                   <div class="flex-1 min-w-0">
                     <div class="text-sm truncate">{{ b.brand }}</div>
-                    <div class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">{{ t('admin.xrefreorder.brand_whitelist_count', { count: b.oem3Count, sortOrder: b.sortOrder }) }}</div>
+                    <div class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">{{ t('admin.xrefreorder.brand_whitelist_count', { count: b.oem3Count, total: b.totalCount ?? b.oem3Count, sortOrder: b.sortOrder }) }}</div>
                   </div>
                   <!-- 一键置顶: 4,736 条里拖到第一位不现实 -->
                   <el-button

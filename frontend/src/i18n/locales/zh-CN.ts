@@ -1025,7 +1025,7 @@ export default {
       page_subtitle: '拖拽调整白名单内 OEM 3 优先展示顺序 (数值越小越靠前, 类竞价排名) · 自动保存 · 冲突时刷新重试 · 仅显示已加入白名单的产品',
       brand_label: '品牌 ({count})',
       add_brand: '+ 新增',
-      brand_whitelist_count: '白名单 {count} 条 · brand sort: {sortOrder}',
+      brand_whitelist_count: '白名单 {count} / 共 {total} 条 · brand sort: {sortOrder}',
       brand_drag_hint: '拖动 ⋮⋮ 调整品牌展示顺序 (搜索时暂停拖动)',
       pin_brand: '置顶品牌 {brand}',
       show_more_brands: '显示更多 ({shown}/{total})',

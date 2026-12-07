@@ -62,7 +62,11 @@ public static class AdminXrefReorderEndpoints
                     id = g.Key.Id,
                     brand = g.Key.Brand,
                     sortOrder = g.Key.SortOrder,
-                    oem3Count = g.Count(x => x != null && !x.IsDiscontinued && x.IsWhitelisted)
+                    oem3Count = g.Count(x => x != null && !x.IsDiscontinued && x.IsWhitelisted),
+                    // 🔧 fix(2026-12-07 走查): 同时给出该品牌全部 OEM 3 条数。
+                    //   白名单默认为空时整列都是 0, 看起来像"这个品牌没数据",
+                    //   而实际上 SF 有 22,018 条候选 — 两个数一起展示才能区分"没数据"和"还没加白名单"。
+                    totalCount = g.Count(x => x != null && !x.IsDiscontinued)
                 }).ToListAsync(ct);
 
             var result = brands.Cast<object>().ToList();
