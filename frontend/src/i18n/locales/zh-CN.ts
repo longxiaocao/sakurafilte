@@ -1094,6 +1094,7 @@ export default {
       brand_search_placeholder: '搜索品牌...',
       no_brand_match: '无匹配品牌',
       remove_brand_title: '移除品牌',
+      remove_brand: '移除品牌',
       confirm_remove_brand: '确认移除品牌 "{brand}"? (软删除, 不影响产品数据; 之后用同名"新增品牌"可恢复)',
       success_brand_removed: "品牌 '{brand}' 已移除",
       err_remove_brand_failed: '移除品牌失败',

@@ -1088,6 +1088,7 @@ export default {
       brand_search_placeholder: 'Search brands...',
       no_brand_match: 'No matching brands',
       remove_brand_title: 'Remove brand',
+      remove_brand: 'Remove brand',
       confirm_remove_brand: 'Remove brand "{brand}"? (soft delete, product data untouched; re-add same name to restore)',
       success_brand_removed: "Brand '{brand}' removed",
       err_remove_brand_failed: 'Failed to remove brand',
