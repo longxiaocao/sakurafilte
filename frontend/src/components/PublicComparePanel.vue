@@ -174,7 +174,7 @@ function cellClass(values: string[]) {
       class="compare-grid"
       :style="gridStyle"
     >
-      <div class="compare-header-cell field-name-cell sticky-left">字段</div>
+      <div class="compare-header-cell field-name-cell sticky-left">{{ t('pub.field') }}</div>
       <div v-for="(p, idx) in products" :key="p.id" class="compare-header-cell product-cell">
         <div class="flex items-start justify-between gap-1">
           <div class="flex-1 min-w-0">
@@ -202,7 +202,7 @@ function cellClass(values: string[]) {
               :width="320"
               popper-class="compare-zoom-popper"
               :show-after="180"
-              :aria-label="`放大预览 ${p.oemNoDisplay}`"
+              :aria-label="t('pub.zoomPreview', { oem: p.oemNoDisplay })"
             >
               <template #reference>
                 <img
@@ -214,12 +214,12 @@ function cellClass(values: string[]) {
                 />
               </template>
               <div class="compare-zoom">
-                <img :src="getPrimaryImage(p)!" :alt="`放大预览 ${p.oemNoDisplay}`" class="compare-zoom-img" />
+                <img :src="getPrimaryImage(p)!" :alt="t('pub.zoomPreview', { oem: p.oemNoDisplay })" class="compare-zoom-img" />
               </div>
             </el-popover>
           </div>
           <!-- V3(2026-08-26): 移除按钮 (用户反馈之前看到 2 个红叉是模板多写 1 个) -->
-          <el-button size="small" text class="no-print shrink-0" @click="emit('remove', idx)" title="移除该列" aria-label="移除该列" style="padding: 0 4px; height: 18px; color: #d00">×</el-button>
+          <el-button size="small" text class="no-print shrink-0" @click="emit('remove', idx)" :title="t('pub.removeColumn')" :aria-label="t('pub.removeColumn')" style="padding: 0 4px; height: 18px; color: #d00">×</el-button>
         </div>
       </div>
 

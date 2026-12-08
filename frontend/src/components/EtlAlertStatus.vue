@@ -122,9 +122,9 @@ function goToAlerts() {
 
       <!-- 操作 (右) -->
       <div class="status-actions">
-        <!-- V24-F101 (P2-2, 规则 8): stale 状态提示用户数据可能过期, 不再静默显示旧数据 -->
-        <div v-if="stale" class="stale-tip" :title="`最后成功刷新: ${fmtLastUpdate(lastUpdate)}`">
-          <span class="stale-dot" /> 数据可能过期
+        <!-- V24-F101 (P2-2, 规则 8): stale 状态提示用户{{ t('pub.dataStale') }}, 不再静默显示旧数据 -->
+        <div v-if="stale" class="stale-tip" :title="t('pub.lastRefresh', { time: fmtLastUpdate(lastUpdate) })">
+          <span class="stale-dot" /> {{ t('pub.dataStale') }}
         </div>
         <el-button type="primary" plain size="small" @click="goToAlerts">
           {{ t('admin.etlview.alert.view_all_btn') }}

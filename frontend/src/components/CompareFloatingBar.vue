@@ -52,20 +52,20 @@ function onRemoveCatalog(idx: number) {
       v-if="catalogCount > 0"
       class="flex items-center gap-2 px-4 py-2.5 rounded-full shadow-lg border border-[var(--color-border)] bg-[var(--color-bg-elevated)] hover:shadow-xl transition-shadow"
       @click="store.catalogState.open ? store.closeCatalog() : store.openCatalogCompare()"
-      aria-label="打开 OEM 目录对比"
+      :aria-label="t('pub.openCatalogCompare')"
     >
       <el-icon class="text-[var(--color-accent)]"><Collection /></el-icon>
-      <span class="text-sm font-medium">目录对比 {{ catalogCount }}/{{ MAX_COMPARE }}</span>
+      <span class="text-sm font-medium">{{ t('pub.catalogCompare', { count: catalogCount, max: MAX_COMPARE }) }}</span>
       <span v-if="store.catalogState.loading" class="text-xs text-[var(--color-text-muted)]">…</span>
     </button>
     <button
       v-if="catalogCount > 0"
       class="flex items-center gap-1 px-3 py-1 rounded-full text-xs text-[var(--color-text-muted)] hover:text-[var(--color-danger)] transition-colors"
       @click="store.clearCatalog()"
-      aria-label="清空 OEM 目录对比"
+      :aria-label="t('pub.clearCatalogCompareAria')"
     >
       <el-icon><Delete /></el-icon>
-      清空目录对比
+      {{ t('pub.clearCatalogCompare') }}
     </button>
   </div>
 
@@ -88,7 +88,7 @@ function onRemoveCatalog(idx: number) {
 
   <el-drawer
     :model-value="store.catalogState.open"
-    :title="`OEM 目录对比 ${catalogCount}/${MAX_COMPARE}`"
+    :title="t('pub.catalogCompareTitle', { count: catalogCount, max: MAX_COMPARE })"
     size="min(96vw, 1280px)"
     destroy-on-close
     @update:model-value="store.closeCatalog()"
@@ -98,7 +98,7 @@ function onRemoveCatalog(idx: number) {
       @remove="onRemoveCatalog"
     />
     <div v-if="store.catalogState.oemNo1.length === 0" class="py-12 text-center text-sm text-[var(--color-text-muted)]">
-      目录对比列表已清空
+      {{ t('pub.catalogCompareCleared') }}
     </div>
   </el-drawer>
 </template>

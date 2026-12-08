@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 // V2 Task 4.5.1: 产品详情页图片画廊子组件 (Vue client mount)
 //   - 接收 images 数组, 主图 + 缩略图列表
 //   - 点击缩略图切换主图
@@ -68,8 +71,8 @@ function onImageError(): void {
         <img :src="img.imageUrl || placeholderUrl" :alt="`Slot ${img.slot ?? idx + 1}`" loading="lazy" @error="onImageError" />
       </button>
     </div>
-    <p v-else-if="props.images.length === 1" class="gallery-hint">仅 1 张图片</p>
-    <p v-else class="gallery-hint gallery-empty">暂无图片</p>
+    <p v-else-if="props.images.length === 1" class="gallery-hint">{{ t('pub.onlyOneImage') }}</p>
+    <p v-else class="gallery-hint gallery-empty">{{ t('pub.noImage') }}</p>
   </div>
 </template>
 

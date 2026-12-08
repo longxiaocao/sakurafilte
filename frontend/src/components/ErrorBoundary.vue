@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 // 错误边界组件 (P2.8)
 //   - 使用 onErrorCaptured 钩子捕获子组件树渲染错误
 //   - 提供友好降级 UI (重试 / 复制错误 / 联系管理员)
@@ -85,8 +88,8 @@ onUnmounted(() => {
         <div class="inline-flex items-center justify-center w-12 h-12 hairline mb-3">
           <el-icon class="text-2xl text-red-600" aria-hidden="true"><WarningFilled /></el-icon>
         </div>
-        <h1 class="text-xl font-medium tracking-tight mb-1">页面加载失败</h1>
-        <p class="text-sm text-muted">系统遇到了意外错误, 可尝试以下操作</p>
+        <h1 class="text-xl font-medium tracking-tight mb-1">{{ t('error.title') }}</h1>
+        <p class="text-sm text-muted">{{ t('error.desc') }}</p>
       </div>
 
       <el-alert
@@ -97,20 +100,20 @@ onUnmounted(() => {
       />
 
       <details class="mb-4 text-xs">
-        <summary class="cursor-pointer text-muted hover:text-[var(--color-text)]">查看技术详情</summary>
+        <summary class="cursor-pointer text-muted hover:text-[var(--color-text)]">{{ t('error.technicalDetails') }}</summary>
         <pre class="mt-2 p-2 hairline bg-[var(--color-bg-hover)] overflow-auto max-h-40 whitespace-pre-wrap">{{ error.stack }}</pre>
       </details>
 
       <div class="flex gap-2">
-        <el-button type="primary" class="flex-1" @click="retry">重试</el-button>
+        <el-button type="primary" class="flex-1" @click="retry">{{ t('pub.retry') }}</el-button>
         <el-button class="flex-1" @click="copyError">
-          {{ copied ? '已复制' : '复制错误' }}
+          {{ copied ? t('error.copied') : t('error.copyError') }}
         </el-button>
-        <el-button class="flex-1" @click="fullReload">刷新页面</el-button>
+        <el-button class="flex-1" @click="fullReload">{{ t('error.refreshPage') }}</el-button>
       </div>
 
       <div class="mt-4 text-center text-xs text-muted">
-        时间: {{ error.timestamp }} · 如持续出现请联系管理员
+        {{ t('error.footer', { time: error.timestamp }) }}
       </div>
     </div>
   </div>

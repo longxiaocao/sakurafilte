@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 // 404 路由兜底页 (catch-all)
 //   - 用户访问不存在的路径时显示
 //   - 提供返回首页/搜索的引导按钮
@@ -29,13 +32,13 @@ function goBack() {
       aria-live="assertive"
     >
       <div class="text-6xl font-bold tracking-tight mb-2 text-[var(--color-text)]">404</div>
-      <h1 class="text-lg font-medium mb-2 text-[var(--color-text)]">页面不存在</h1>
+      <h1 class="text-lg font-medium mb-2 text-[var(--color-text)]">{{ t('pub.notFoundTitle') }}</h1>
       <p class="text-sm text-muted mb-6">
-        您访问的页面可能已被删除、重命名, 或从未存在。
+        {{ t('pub.notFoundDesc') }}
       </p>
       <div class="flex gap-2 justify-center">
-        <el-button type="primary" @click="goHome">返回搜索</el-button>
-        <el-button @click="goBack">返回上一页</el-button>
+        <el-button type="primary" @click="goHome">{{ t('pub.backToSearch') }}</el-button>
+        <el-button @click="goBack">{{ t('pub.backPrev') }}</el-button>
       </div>
     </div>
   </div>

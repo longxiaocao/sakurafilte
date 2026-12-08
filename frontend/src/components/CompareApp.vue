@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 // V2 Task 4.5.2: 产品详情页"加入对比"子组件 (Vue client mount)
 //   - 点击按钮跳转到 /compare?ids=<productId> (整页跳转触发 SSR)
 //   - 同时存 localStorage 最近的对比 ID 列表 (跨页面记忆, 最多 6 个)
@@ -61,7 +64,7 @@ function viewCompare(): void {
       :disabled="props.productId == null"
       @click="addToCompare"
     >
-      加入对比
+      {{ t('pub.addCompare') }}
     </button>
     <button
       v-if="recentIds.length > 0"
@@ -69,7 +72,7 @@ function viewCompare(): void {
       class="compare-btn ghost"
       @click="viewCompare"
     >
-      查看最近对比 ({{ recentIds.length }})
+      {{ t('pub.recentCompare', { count: recentIds.length }) }}
     </button>
   </div>
 </template>

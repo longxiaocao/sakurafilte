@@ -57,19 +57,19 @@ async function handleSubmit() {
 <template>
   <div class="p-3 max-w-screen-sm mx-auto">
     <div class="flex items-center gap-2 mb-3">
-      <h1 class="text-lg font-medium">修改密码</h1>
-      <span class="text-xs text-muted">JWT 鉴权 · 修改后下次登录生效</span>
+      <h1 class="text-lg font-medium">{{ t('pub.changePassword') }}</h1>
+      <span class="text-xs text-muted">{{ t('pub.changePasswordDesc') }}</span>
     </div>
 
     <div class="hairline p-6 bg-[var(--color-bg-elevated)]">
       <form class="space-y-4" @submit.prevent="handleSubmit">
         <div>
-          <label class="block text-sm mb-1" for="old-password">旧密码</label>
+          <label class="block text-sm mb-1" for="old-password">{{ t('pub.oldPassword') }}</label>
           <el-input
             id="old-password"
             v-model="form.oldPassword"
             type="password"
-            placeholder="请输入当前密码"
+            :placeholder="t('pub.currentPasswordPlaceholder')"
             size="large"
             show-password
             :prefix-icon="Lock"
@@ -77,12 +77,12 @@ async function handleSubmit() {
           />
         </div>
         <div>
-          <label class="block text-sm mb-1" for="new-password">新密码</label>
+          <label class="block text-sm mb-1" for="new-password">{{ t('pub.newPassword') }}</label>
           <el-input
             id="new-password"
             v-model="form.newPassword"
             type="password"
-            placeholder="至少 8 个字符"
+            :placeholder="t('pub.passwordMinPlaceholder')"
             size="large"
             show-password
             :prefix-icon="Lock"
@@ -90,12 +90,12 @@ async function handleSubmit() {
           />
         </div>
         <div>
-          <label class="block text-sm mb-1" for="confirm-password">确认新密码</label>
+          <label class="block text-sm mb-1" for="confirm-password">{{ t('pub.confirmNewPassword') }}</label>
           <el-input
             id="confirm-password"
             v-model="form.confirmPassword"
             type="password"
-            placeholder="再次输入新密码"
+            :placeholder="t('pub.confirmPasswordPlaceholder')"
             size="large"
             show-password
             :prefix-icon="Lock"
@@ -109,7 +109,7 @@ async function handleSubmit() {
           :loading="loading"
           @click="handleSubmit"
         >
-          确认修改
+          {{ t('pub.confirmChange') }}
         </el-button>
       </form>
     </div>

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 // Day 10+ P5.2 字段说明 popover
 //   - ? 图标按钮, 鼠标悬停显示字段说明
 //   - 内容从 data/field-help.ts 静态文案取 (单源真相, 后台表单和帮助页共用)
@@ -37,7 +40,7 @@ const help = computed(() => getFieldHelp(props.fieldKey))
       </div>
       <div class="text-muted">{{ help.description }}</div>
       <div v-if="help.example" class="mt-1 text-xs text-muted">
-        示例: <code class="bg-[var(--color-bg-hover)] px-1">{{ help.example }}</code>
+        {{ t('pub.example') }} <code class="bg-[var(--color-bg-hover)] px-1">{{ help.example }}</code>
       </div>
     </div>
   </el-popover>

@@ -8,6 +8,10 @@
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import SkeletonCard from '@/components/SkeletonCard.vue'
+import { config } from '@vue/test-utils'
+import { createTestI18n } from './helpers/test-i18n'
+
+config.global.plugins = [createTestI18n()]
 
 describe('SkeletonCard', () => {
   it('variant=card (默认) 渲染单卡片骨架', () => {

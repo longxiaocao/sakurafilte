@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 // DragDropOverlay — 全屏拖拽反馈遮罩
 //   仅在 useGlobalDragDrop 的 isDragging 状态为 true 时显示
 //   居中提示: "松开导入文件" + 文件类型
@@ -21,7 +24,7 @@ const visible = computed(() => isDragging.value && DEFAULT_ADMIN_ACCEPT(route.pa
       class="fixed inset-0 z-[9998] flex items-center justify-center pointer-events-none"
       role="status"
       aria-live="polite"
-      aria-label="拖拽文件中"
+      :aria-label="t('pub.dropActive')"
     >
       <div
         class="absolute inset-0 bg-[var(--color-bg)] opacity-70"
@@ -34,7 +37,7 @@ const visible = computed(() => isDragging.value && DEFAULT_ADMIN_ACCEPT(route.pa
         </el-icon>
         <div class="text-lg font-medium mb-1">{{ hint }}</div>
         <div class="text-xs text-muted">
-          支持 .xlsx / .xls / .jsonl / .json / .csv
+          {{ t('pub.dropFormats') }}
         </div>
       </div>
     </div>

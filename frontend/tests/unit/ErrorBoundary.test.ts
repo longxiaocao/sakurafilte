@@ -6,6 +6,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ErrorBoundary from '@/components/ErrorBoundary.vue'
+import { config } from '@vue/test-utils'
+import { createTestI18n } from './helpers/test-i18n'
+
+config.global.plugins = [createTestI18n()]
 
 // Mock localStorage
 const localStorageMock = (() => {

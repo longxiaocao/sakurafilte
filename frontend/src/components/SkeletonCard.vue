@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 // 骨架屏组件 (P1.2)
 //   - 用途: 数据加载期间替代简单 spinner, 提升感知性能
 //   - 设计: 1px hairline + 脉冲动画 (Vercel/Linear 风格)
@@ -26,7 +29,7 @@ const items = computed(() => Array.from({ length: props.count }, (_, i) => i))
 
 <template>
   <!-- 详情页骨架: 左图 5/12 + 右关键信息 7/12 -->
-  <div v-if="variant === 'detail'" class="skeleton-detail" role="status" aria-label="详情加载中" aria-live="polite">
+  <div v-if="variant === 'detail'" class="skeleton-detail" role="status" :aria-label="t('pub.loadingDetailAria')" aria-live="polite">
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 mb-12">
       <!-- 左侧图片区 -->
       <div class="lg:col-span-5">
@@ -47,14 +50,14 @@ const items = computed(() => Array.from({ length: props.count }, (_, i) => i))
         <div class="skeleton-box h-4 w-2/3" />
       </div>
     </div>
-    <span class="sr-only">正在加载产品详情...</span>
+    <span class="sr-only">{{ t('pub.loadingProduct') }}</span>
   </div>
 
   <!-- 表格行骨架 -->
   <div
     v-else-if="variant === 'table-row'"
     role="status"
-    aria-label="表格加载中"
+    :aria-label="t('pub.loadingTableAria')"
     aria-live="polite"
   >
     <div v-for="i in items" :key="i" class="skeleton-row flex items-center gap-3 px-3 py-2">
@@ -64,7 +67,7 @@ const items = computed(() => Array.from({ length: props.count }, (_, i) => i))
       <div class="skeleton-box h-4 w-20" />
       <div class="skeleton-box h-4 w-16" />
     </div>
-    <span class="sr-only">正在加载列表...</span>
+    <span class="sr-only">{{ t('pub.loadingList') }}</span>
   </div>
 
   <!-- 列表骨架 -->
@@ -72,11 +75,11 @@ const items = computed(() => Array.from({ length: props.count }, (_, i) => i))
     v-else-if="variant === 'list'"
     class="space-y-3"
     role="status"
-    aria-label="列表加载中"
+    :aria-label="t('pub.loadingListAria')"
     aria-live="polite"
   >
     <div v-for="i in items" :key="i" class="skeleton-box" :style="{ height }" />
-    <span class="sr-only">正在加载列表...</span>
+    <span class="sr-only">{{ t('pub.loadingList') }}</span>
   </div>
 
   <!-- 单卡片骨架 (默认) -->
@@ -84,13 +87,13 @@ const items = computed(() => Array.from({ length: props.count }, (_, i) => i))
     v-else
     class="skeleton-card p-4 hairline"
     role="status"
-    aria-label="内容加载中"
+    :aria-label="t('pub.loadingContentAria')"
     aria-live="polite"
   >
     <div class="skeleton-box mb-3" :style="{ height }" />
     <div class="skeleton-box h-4 w-2/3 mb-2" />
     <div class="skeleton-box h-3 w-1/2" />
-    <span class="sr-only">正在加载内容...</span>
+    <span class="sr-only">{{ t('pub.loadingContent') }}</span>
   </div>
 </template>
 

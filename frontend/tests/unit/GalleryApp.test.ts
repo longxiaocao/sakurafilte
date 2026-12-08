@@ -16,6 +16,10 @@
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import GalleryApp from '@/components/GalleryApp.vue'
+import { config } from '@vue/test-utils'
+import { createTestI18n } from './helpers/test-i18n'
+
+config.global.plugins = [createTestI18n()]
 
 interface GalleryImage {
   imageKey: string

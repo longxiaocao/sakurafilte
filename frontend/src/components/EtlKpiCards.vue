@@ -105,7 +105,7 @@ function fmtDuration(sec: number): string {
   <div v-if="error" class="kpi-error hairline" role="alert" aria-live="assertive">
     <div class="kpi-error-text">{{ error }}</div>
     <button class="kpi-error-retry" @click="retry" :disabled="loading">
-      {{ loading ? '重试中…' : '重试' }}
+      {{ loading ? t('pub.retrying') : t('pub.retry') }}
     </button>
   </div>
   <div v-else v-loading="loading" class="kpi-grid" :aria-busy="loading">
