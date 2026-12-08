@@ -129,8 +129,9 @@ describe('产品管理路由契约', () => {
     expect(editBlock).not.toContain('adminProductApi')
 
     // 并发冲突有独立提示，且不关闭抽屉（可重新打开恢复）；保存按钮有 loading
+    //   注: 文案已 i18n 化, 断言 key 而非中文 (字典完整性由 i18n-keys-contract.test.ts 兜底)
     expect(view).toContain('CATALOG_OVERRIDE_CONFLICT')
-    expect(view).toContain('目录已被其他用户修改，请关闭后重新打开再保存')
+    expect(view).toContain("t('admin.productsview.string.cat_override_conflict')")
     expect(view).toContain(':loading="catalogEditSaving"')
     expect(view).toContain(':loading="catalogEditImageSaving"')
     expect(view).toContain(':disabled="catalogEditImageSaving"')

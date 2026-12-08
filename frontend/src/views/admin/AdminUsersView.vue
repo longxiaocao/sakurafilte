@@ -264,10 +264,10 @@ onMounted(() => {
   <div class="p-3 w-full">
     <!-- 顶部工具条 -->
     <div class="flex items-center gap-2 mb-3 flex-wrap">
-      <h1 class="text-lg font-medium">用户管理</h1>
-      <span class="text-xs text-muted">JWT 鉴权 · 仅 admin 角色可管理</span>
+      <h1 class="text-lg font-medium">{{ t('nav.userManage') }}</h1>
+      <span class="text-xs text-muted">{{ t('admin.usersview.string.jwt_admin_only') }}</span>
       <div class="flex-1" />
-      <el-button v-if="canManage" type="primary" size="small" @click="openCreate">新增用户</el-button>
+      <el-button v-if="canManage" type="primary" size="small" @click="openCreate">{{ t('admin.usersview.title.add_user') }}</el-button>
     </div>
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
@@ -277,13 +277,13 @@ onMounted(() => {
           <!-- 表头 -->
           <div class="user-head">
             <div class="cell-id">ID</div>
-            <div class="cell-username">用户名</div>
-            <div class="cell-role">角色</div>
-            <div class="cell-email">邮箱</div>
-            <div class="cell-status">状态</div>
-            <div class="cell-last-login">最后登录</div>
-            <div class="cell-created">创建时间</div>
-            <div class="cell-action">操作</div>
+            <div class="cell-username">{{ t('admin.usersview.string.col_username') }}</div>
+            <div class="cell-role">{{ t('admin.usersview.string.col_role') }}</div>
+            <div class="cell-email">{{ t('admin.usersview.string.col_email') }}</div>
+            <div class="cell-status">{{ t('admin.usersview.string.col_status') }}</div>
+            <div class="cell-last-login">{{ t('admin.usersview.string.col_last_login') }}</div>
+            <div class="cell-created">{{ t('admin.usersview.string.col_created') }}</div>
+            <div class="cell-action">{{ t('dict.colAction') }}</div>
           </div>
           <!-- 表体 -->
           <div v-for="row in users" :key="row.id" class="user-row">
@@ -294,26 +294,26 @@ onMounted(() => {
             </div>
             <div class="cell-email" :title="row.email || ''">{{ row.email || '—' }}</div>
             <div class="cell-status">
-              <el-tag v-if="row.isActive" type="success" size="small">启用</el-tag>
-              <el-tag v-else type="danger" size="small">禁用</el-tag>
+              <el-tag v-if="row.isActive" type="success" size="small">{{ t('admin.usersview.string.active') }}</el-tag>
+              <el-tag v-else type="danger" size="small">{{ t('admin.usersview.string.inactive') }}</el-tag>
             </div>
             <div class="cell-last-login">{{ fmtDate(row.lastLoginAt) || '—' }}</div>
             <div class="cell-created">{{ fmtDate(row.createdAt) }}</div>
             <div class="cell-action">
-              <el-button size="small" text @click="openEdit(row)">编辑</el-button>
-              <el-button size="small" text type="warning" @click="openReset(row)">重置密码</el-button>
+              <el-button size="small" text @click="openEdit(row)">{{ t('common.edit') }}</el-button>
+              <el-button size="small" text type="warning" @click="openReset(row)">{{ t('admin.usersview.string.reset_password') }}</el-button>
               <el-button
                 size="small"
                 text
                 type="danger"
                 :disabled="row.username === auth.user?.username"
                 @click="softDelete(row)"
-              >删除</el-button>
+              >{{ t('common.delete') }}</el-button>
             </div>
           </div>
           <!-- 空状态 -->
           <div v-if="!usersLoading && users.length === 0" class="user-empty">
-            暂无用户数据
+            {{ t('admin.usersview.string.no_users') }}
           </div>
         </div>
 
@@ -334,12 +334,12 @@ onMounted(() => {
         <div class="hairline" v-loading="auditLoading">
           <div class="audit-head">
             <div class="cell-id">ID</div>
-            <div class="cell-username">用户名</div>
-            <div class="cell-login-at">登录时间</div>
+            <div class="cell-username">{{ t('admin.usersview.string.col_username') }}</div>
+            <div class="cell-login-at">{{ t('admin.usersview.string.col_login_time') }}</div>
             <div class="cell-ip">IP</div>
             <div class="cell-ua">User-Agent</div>
-            <div class="cell-status">结果</div>
-            <div class="cell-reason">失败原因</div>
+            <div class="cell-status">{{ t('admin.usersview.string.col_result') }}</div>
+            <div class="cell-reason">{{ t('admin.usersview.string.col_fail_reason') }}</div>
           </div>
           <div v-for="row in audit" :key="row.id" class="audit-row">
             <div class="cell-id">{{ row.id }}</div>
@@ -348,13 +348,13 @@ onMounted(() => {
             <div class="cell-ip" :title="row.ip || ''">{{ row.ip || '—' }}</div>
             <div class="cell-ua" :title="row.userAgent || ''">{{ row.userAgent || '—' }}</div>
             <div class="cell-status">
-              <el-tag v-if="row.success" type="success" size="small">成功</el-tag>
-              <el-tag v-else type="danger" size="small">失败</el-tag>
+              <el-tag v-if="row.success" type="success" size="small">{{ t('admin.usersview.string.result_success') }}</el-tag>
+              <el-tag v-else type="danger" size="small">{{ t('admin.usersview.string.result_fail') }}</el-tag>
             </div>
             <div class="cell-reason" :title="row.failureReason || ''">{{ row.failureReason || '—' }}</div>
           </div>
           <div v-if="!auditLoading && audit.length === 0" class="user-empty">
-            暂无审计数据
+            {{ t('admin.usersview.string.no_audit') }}
           </div>
         </div>
 
@@ -404,8 +404,8 @@ onMounted(() => {
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="createOpen = false">取消</el-button>
-        <el-button type="primary" @click="saveCreate">创建</el-button>
+        <el-button @click="createOpen = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" @click="saveCreate">{{ t('admin.usersview.string.create') }}</el-button>
       </template>
     </el-dialog>
 
@@ -436,7 +436,7 @@ onMounted(() => {
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="editOpen = false">取消</el-button>
+        <el-button @click="editOpen = false">{{ t('common.cancel') }}</el-button>
         <el-button type="primary" @click="saveEdit">保存</el-button>
       </template>
     </el-dialog>
@@ -455,7 +455,7 @@ onMounted(() => {
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="resetOpen = false">取消</el-button>
+        <el-button @click="resetOpen = false">{{ t('common.cancel') }}</el-button>
         <el-button type="primary" @click="saveReset">确认重置</el-button>
       </template>
     </el-dialog>

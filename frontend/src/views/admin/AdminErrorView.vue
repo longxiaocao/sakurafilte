@@ -92,11 +92,15 @@ function exportJson() {
 
 async function clearAll() {
   try {
-    await ElMessageBox.confirm('确认清空所有错误日志? 此操作不可恢复。', '清空确认', {
-      type: 'warning',
-      confirmButtonText: '确认清空',
-      cancelButtonText: '取消',
-    })
+    await ElMessageBox.confirm(
+      t('admin.errorview.string.clear_confirm_body'),
+      t('admin.errorview.string.clear_confirm_title'),
+      {
+        type: 'warning',
+        confirmButtonText: t('admin.errorview.string.clear_confirm_ok'),
+        cancelButtonText: t('common.cancel'),
+      }
+    )
   } catch { return }
   clearEvents()
   refresh()
@@ -158,7 +162,7 @@ onBeforeUnmount(() => {
       <div>
         <h1 class="text-lg font-medium">{{ t('dict.pageTitles.errors') }}</h1>
         <p class="text-xs text-muted">
-          批次 6c — 前端错误监控 (离线优先, localStorage 持久化, 最多 200 条)
+          {{ t('admin.errorview.string.subtitle') }}
         </p>
       </div>
       <div class="flex items-center gap-2 flex-wrap">
@@ -166,36 +170,36 @@ onBeforeUnmount(() => {
           @click="triggerTestError"
           class="px-2 py-1 text-xs hairline hover:bg-[var(--color-bg-hover)]"
           :aria-label="t('admin.errorview.aria.trigger_test_error', '触发测试错误')"
-        >触发测试错误</button>
+        >{{ t('admin.errorview.string.trigger_test_error') }}</button>
         <button
           @click="triggerTestPromise"
           class="px-2 py-1 text-xs hairline hover:bg-[var(--color-bg-hover)]"
-        >触发 Promise 拒绝</button>
+        >{{ t('admin.errorview.string.trigger_promise') }}</button>
         <button
           @click="triggerTestMessage"
           class="px-2 py-1 text-xs hairline hover:bg-[var(--color-bg-hover)]"
-        >触发消息</button>
+        >{{ t('admin.errorview.string.trigger_message') }}</button>
         <button
           @click="refresh"
           class="px-2 py-1 text-xs hairline hover:bg-[var(--color-bg-hover)]"
-        >↻ 刷新</button>
+        >{{ t('admin.errorview.string.refresh') }}</button>
         <button
           @click="exportJson"
           class="px-2 py-1 text-xs hairline hover:bg-[var(--color-bg-hover)]"
           :disabled="events.length === 0"
-        >导出 JSON</button>
+        >{{ t('admin.errorview.string.export_json') }}</button>
         <button
           @click="clearAll"
           class="px-2 py-1 text-xs hairline text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20"
           :disabled="events.length === 0"
-        >清空</button>
+        >{{ t('admin.errorview.string.clear') }}</button>
         <select
           :value="autoRefreshSec"
           @change="changeAutoRefresh(($event.target as HTMLSelectElement).value as unknown as number)"
           class="px-2 py-1 text-xs hairline bg-[var(--color-bg-elevated)]"
-          aria-label="自动刷新间隔"
+          :aria-label="t('admin.errorview.string.auto_refresh_interval')"
         >
-          <option :value="0">手动</option>
+          <option :value="0">{{ t('admin.errorview.string.manual') }}</option>
           <option :value="3">3s</option>
           <option :value="10">10s</option>
           <option :value="30">30s</option>
@@ -206,7 +210,7 @@ onBeforeUnmount(() => {
     <!-- 统计卡片 -->
     <div class="grid grid-cols-2 md:grid-cols-5 gap-2 mb-3">
       <div class="hairline p-2">
-        <div class="text-xs text-muted">总计</div>
+        <div class="text-xs text-muted">{{ t('admin.errorview.string.total') }}</div>
         <div class="text-lg font-medium">{{ stats.total }}</div>
       </div>
       <div class="hairline p-2">
@@ -230,13 +234,13 @@ onBeforeUnmount(() => {
     <!-- 过滤 -->
     <div class="flex items-center gap-2 mb-3 flex-wrap">
       <div class="flex items-center gap-1">
-        <label class="text-xs text-muted">级别:</label>
+        <label class="text-xs text-muted">{{ t('admin.errorview.string.level') }}</label>
         <select
           v-model="filter"
           class="px-2 py-1 text-xs hairline bg-[var(--color-bg-elevated)]"
-          aria-label="按级别筛选"
+          :aria-label="t('admin.errorview.string.filter_by_level')"
         >
-          <option value="all">全部</option>
+          <option value="all">{{ t('admin.errorview.string.all') }}</option>
           <option value="fatal">Fatal</option>
           <option value="error">Error</option>
           <option value="warning">Warning</option>
@@ -247,11 +251,11 @@ onBeforeUnmount(() => {
       <input
         v-model="search"
         type="text"
-        placeholder="搜索 message / type / tags…"
+        :placeholder="t('admin.errorview.string.search_placeholder')"
         class="px-2 py-1 text-xs hairline bg-[var(--color-bg-elevated)] flex-1 min-w-[200px]"
-        aria-label="搜索错误"
+        :aria-label="t('admin.errorview.string.search_aria')"
       />
-      <span class="text-xs text-muted">显示 {{ filtered.length }} / {{ events.length }}</span>
+      <span class="text-xs text-muted">{{ t('admin.errorview.string.showing', { shown: filtered.length, total: events.length }) }}</span>
     </div>
 
     <!-- 列表 -->
@@ -259,7 +263,7 @@ onBeforeUnmount(() => {
       <!-- 左: 列表 -->
       <div class="hairline">
         <div v-if="filtered.length === 0" class="p-4 text-center text-sm text-muted">
-          暂无错误日志
+          {{ t('admin.errorview.string.no_events') }}
         </div>
         <ul v-else class="divide-y divide-[var(--color-border)]">
           <li
@@ -287,7 +291,7 @@ onBeforeUnmount(() => {
       <!-- 右: 详情 -->
       <div class="hairline p-3 sticky top-3 self-start max-h-[80vh] overflow-auto">
         <div v-if="!selected" class="text-center text-sm text-muted py-8">
-          ← 选择左侧事件查看详情
+          {{ t('admin.errorview.string.select_hint') }}
         </div>
         <div v-else>
           <div class="flex items-center justify-between mb-2">
@@ -297,11 +301,11 @@ onBeforeUnmount(() => {
             <button
               @click="copyEvent(selected)"
               class="px-2 py-1 text-xs hairline hover:bg-[var(--color-bg-hover)]"
-            >复制 JSON</button>
+            >{{ t('admin.errorview.string.copy_json') }}</button>
           </div>
           <dl class="text-xs space-y-1 mb-3">
-            <div><dt class="inline text-muted">时间: </dt><dd class="inline">{{ formatTime(selected.timestamp) }}</dd></div>
-            <div><dt class="inline text-muted">类型: </dt><dd class="inline">{{ selected.exception?.type || '—' }}</dd></div>
+            <div><dt class="inline text-muted">{{ t('admin.errorview.string.time') }}</dt><dd class="inline">{{ formatTime(selected.timestamp) }}</dd></div>
+            <div><dt class="inline text-muted">{{ t('admin.errorview.string.type') }}</dt><dd class="inline">{{ selected.exception?.type || '—' }}</dd></div>
             <div><dt class="inline text-muted">URL: </dt><dd class="inline break-all">{{ selected.url }}</dd></div>
             <div v-if="Object.keys(selected.tags).length">
               <dt class="inline text-muted">Tags: </dt>

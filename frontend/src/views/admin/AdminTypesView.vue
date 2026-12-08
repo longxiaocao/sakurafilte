@@ -4,7 +4,7 @@
 //   - 6 个固定值不允许硬删 (兜底 others)
 // P1-1 DictManagerLayout 提取: 用 useDictManager + DictManagerLayout 替代手写 state + CRUD + 拖拽 + 模板
 //   行数: 222 → ~55 (减少 75%)
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { useDictManager } from '@/composables/useDictManager'
@@ -63,23 +63,24 @@ const unclassified = ref<UnclassifiedProductRow[]>([])
 const reasons = ref<UnclassifiedSummaryRow[]>([])
 const collapse = ref<string[]>([])
 
-const SOURCE_LABEL: Record<string, string> = {
-  name_table: '名称表精确命中',
-  regex: '正则兜底',
-  prefix: 'OEM 前缀家族共识',
-  unclassified: '待裁决',
-  unknown: '未知',
-}
+// 标签走 i18n: computed 保证语言切换后即时更新
+const SOURCE_LABEL = computed<Record<string, string>>(() => ({
+  name_table: t('admin.typesview.string.source_name_table'),
+  regex: t('admin.typesview.string.source_regex'),
+  prefix: t('admin.typesview.string.source_prefix'),
+  unclassified: t('admin.typesview.string.source_unclassified'),
+  unknown: t('admin.typesview.string.source_unknown'),
+}))
 
 // 缺失原因 → 说明 (与后端 catalog.unclassified_reason_of 的取值一一对应)
-const REASON_LABEL: Record<string, string> = {
-  name_missing: '三源皆无名称',
-  name_generic: '名称不含品类词',
-}
-const REASON_HINT: Record<string, string> = {
-  name_missing: '需补产品名(含品类)',
-  name_generic: '需把名称改成具体品类',
-}
+const REASON_LABEL = computed<Record<string, string>>(() => ({
+  name_missing: t('admin.typesview.string.reason_name_missing'),
+  name_generic: t('admin.typesview.string.reason_name_generic'),
+}))
+const REASON_HINT = computed<Record<string, string>>(() => ({
+  name_missing: t('admin.typesview.string.hint_name_missing'),
+  name_generic: t('admin.typesview.string.hint_name_generic'),
+}))
 
 async function loadFamilyObservability() {
   summaryLoading.value = true
@@ -111,7 +112,7 @@ async function onExportUnclassified() {
     a.click()
     URL.revokeObjectURL(a.href)
   } catch {
-    ElMessage.error('导出失败, 请稍后重试')
+    ElMessage.error(t('admin.typesview.string.export_failed'))
   }
 }
 
@@ -122,9 +123,9 @@ async function onRefreshFamilies() {
   try {
     const res = await dictApi.types.refreshFamilies()
     await loadFamilyObservability()
-    ElMessage.success(`分类派生已重跑，本次变更 ${res.changed} 个产品`)
+    ElMessage.success(t('admin.typesview.string.families_refreshed', { count: res.changed }))
   } catch {
-    ElMessage.error('重跑分类派生失败, 请稍后重试')
+    ElMessage.error(t('admin.typesview.string.families_refresh_failed'))
   } finally {
     refreshing.value = false
   }
@@ -139,13 +140,17 @@ onMounted(loadFamilyObservability)
     <el-collapse v-model="collapse" class="mb-3">
       <el-collapse-item name="family" data-testid="family-observability">
         <template #title>
-          <span class="text-sm font-medium">产品分类依据</span>
+          <span class="text-sm font-medium">{{ t('admin.typesview.string.basis_title') }}</span>
           <span v-if="summary" class="ml-3 text-xs text-gray-500" data-testid="family-summary-line">
-            共 {{ summary.total.toLocaleString() }} 个产品 · 名称表 {{ (bySource.name_table ?? 0).toLocaleString() }}
-            · 正则 {{ bySource.regex ?? 0 }} · 前缀推断 {{ bySource.prefix ?? 0 }}
-            · 待裁决 {{ summary.unclassified }}
+            {{ t('admin.typesview.string.basis_summary', {
+              total: summary.total.toLocaleString(),
+              nameTable: (bySource.name_table ?? 0).toLocaleString(),
+              regex: bySource.regex ?? 0,
+              prefix: bySource.prefix ?? 0,
+              unclassified: summary.unclassified
+            }) }}
           </span>
-          <span v-else class="ml-3 text-xs text-gray-400">{{ summaryLoading ? '统计中…' : '未取到分类统计' }}</span>
+          <span v-else class="ml-3 text-xs text-gray-400">{{ summaryLoading ? t('admin.typesview.string.counting') : t('admin.typesview.string.no_summary') }}</span>
         </template>
 
         <div class="flex flex-wrap gap-x-4 gap-y-1 mb-2 text-xs" data-testid="family-source-breakdown">
@@ -165,7 +170,7 @@ onMounted(loadFamilyObservability)
           <span v-for="r in reasons" :key="r.reason" class="text-gray-600 dark:text-[var(--color-text-secondary)]">
             <span class="font-medium">{{ REASON_LABEL[r.reason] ?? r.reason }}</span>
             <span class="ml-1 tabular-nums">{{ r.products }}</span>
-            <span class="ml-1 text-gray-400">({{ REASON_HINT[r.reason] ?? '需人工裁决' }})</span>
+            <span class="ml-1 text-gray-400">({{ REASON_HINT[r.reason] ?? t('admin.typesview.string.need_manual') }})</span>
           </span>
         </div>
 

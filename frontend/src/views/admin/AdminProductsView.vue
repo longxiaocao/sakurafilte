@@ -184,7 +184,7 @@ async function load() {
     if (e?.code === 'ERR_CANCELED' || e?.name === 'CanceledError') return
     if (requestId !== requestSequence) return
     // V24-F101 (P2-2, 规则 8): 显式记录 loadError, 让表格上方显示重试 UI
-    loadError.value = e?.response?.data?.detail || e?.response?.data?.message || e?.message || '产品列表加载失败'
+    loadError.value = e?.response?.data?.detail || e?.response?.data?.message || e?.message || t('admin.productsview.string.load_failed')
   } finally {
     // P2-8.1: 仅当前请求未被新请求取代时才重置 loading, 避免旧请求 finally 覆盖新请求的 loading 状态
     if (loadAbort === myAbort) loading.value = false
@@ -204,7 +204,7 @@ function notifySuggestError() {
   const now = Date.now()
   if (now - lastSuggestErrorAt < 10_000) return
   lastSuggestErrorAt = now
-  ElMessage.warning('联想加载失败，可继续手动输入并筛选')
+  ElMessage.warning(t('admin.productsview.string.typeahead_failed'))
 }
 
 const suggestCatalogField = createCatalogSuggester(
@@ -278,7 +278,7 @@ function clearFilters() {
 }
 
 function newProduct() {
-  ElMessage.info('当前产品管理读取正式 OEM 目录；新建产品流程需以 OEM NO 1 为锚点接入后开放。')
+  ElMessage.info(t('admin.productsview.string.oem_dir_notice'))
 }
 
 function resetCatalogEditForm() {
@@ -293,7 +293,7 @@ async function loadCatalogImages() {
   if (!catalogEditOemNo1.value) return
   catalogEditImageLoading.value = true
   try { catalogEditImages.value = await oemCatalogApi.listImages(catalogEditOemNo1.value) }
-  catch (error: any) { ElMessage.error(error?.response?.data?.detail || error?.message || '加载目录图片失败') }
+  catch (error: any) { ElMessage.error(error?.response?.data?.detail || error?.message || t('admin.productsview.string.cat_img_load_failed')) }
   finally { catalogEditImageLoading.value = false }
 }
 
@@ -304,16 +304,16 @@ async function uploadCatalogImage(slot: number, event: Event) {
   try {
     await oemCatalogApi.uploadImage(catalogEditOemNo1.value, slot, file)
     await loadCatalogImages()
-    ElMessage.success('目录图片已保存')
-  } catch (error: any) { ElMessage.error(error?.response?.data?.detail || error?.message || '目录图片保存失败') }
+    ElMessage.success(t('admin.productsview.string.cat_img_saved'))
+  } catch (error: any) { ElMessage.error(error?.response?.data?.detail || error?.message || t('admin.productsview.string.cat_img_save_failed')) }
   finally { catalogEditImageSaving.value = false; (event.target as HTMLInputElement).value = '' }
 }
 
 async function removeCatalogImage(slot: number) {
   if (!catalogEditOemNo1.value) return
   catalogEditImageSaving.value = true
-  try { await oemCatalogApi.removeImage(catalogEditOemNo1.value, slot); await loadCatalogImages(); ElMessage.success('目录图片已删除') }
-  catch (error: any) { ElMessage.error(error?.response?.data?.detail || error?.message || '目录图片删除失败') }
+  try { await oemCatalogApi.removeImage(catalogEditOemNo1.value, slot); await loadCatalogImages(); ElMessage.success(t('admin.productsview.string.cat_img_deleted')) }
+  catch (error: any) { ElMessage.error(error?.response?.data?.detail || error?.message || t('admin.productsview.string.cat_img_delete_failed')) }
   finally { catalogEditImageSaving.value = false }
 }
 
@@ -347,7 +347,7 @@ async function editProduct(row: ProductListItem) {
     await loadCatalogImages()
   } catch (error: any) {
     catalogEditOpen.value = false
-    ElMessage.error(error?.response?.data?.detail || error?.message || '加载目录编辑数据失败')
+    ElMessage.error(error?.response?.data?.detail || error?.message || t('admin.productsview.string.cat_edit_load_failed'))
   } finally {
     catalogEditLoading.value = false
   }
@@ -364,13 +364,13 @@ async function saveCatalogEdit() {
       changeReason: catalogEditReason.value.trim() || null
     })
     catalogEditOpen.value = false
-    ElMessage.success('目录覆盖值已保存')
+    ElMessage.success(t('admin.productsview.string.cat_override_saved'))
     await load()
   } catch (error: any) {
     if (error?.response?.status === 409 || error?.response?.data?.code === 'CATALOG_OVERRIDE_CONFLICT') {
-      ElMessage.error('目录已被其他用户修改，请关闭后重新打开再保存')
+      ElMessage.error(t('admin.productsview.string.cat_override_conflict'))
     } else {
-      ElMessage.error(error?.response?.data?.detail || error?.message || '目录覆盖值保存失败')
+      ElMessage.error(error?.response?.data?.detail || error?.message || t('admin.productsview.string.cat_override_save_failed'))
     }
   } finally {
     catalogEditSaving.value = false
@@ -430,7 +430,7 @@ async function loadHistory(productId: number, append = false) {
     historyHasMore.value = !!result.nextCursor
   } catch (e: any) {
     // V24-F101 (P2-2, 规则 8): 历史加载失败时显式提示, 不再静默吞
-    ElMessage.error(e?.response?.data?.message || e?.message || '历史加载失败')
+    ElMessage.error(e?.response?.data?.message || e?.message || t('admin.productsview.string.history_load_failed'))
   } finally {
     historyLoading.value = false
   }
@@ -445,11 +445,11 @@ async function loadMoreHistory() {
 function batchCompare() {
   const oemNo1 = selected.value.filter((row) => row.isCatalog).map((row) => row.oemNoDisplay).filter(Boolean)
   if (oemNo1.length < 2) {
-    ElMessage.warning('请至少选择 2 个 OEM 目录记录进行对比')
+    ElMessage.warning(t('admin.productsview.string.compare_min'))
     return
   }
   if (oemNo1.length > 6) {
-    ElMessage.warning('最多只能对比 6 个 OEM 目录记录')
+    ElMessage.warning(t('admin.productsview.string.compare_max'))
     return
   }
   void router.push({ path: '/admin/oem-compare', query: { oemNo1 } })
@@ -522,7 +522,7 @@ onBeforeUnmount(() => {
     <!-- P1-4 修复: 工具条移动端折叠 - 次要控件 (countMode 标签, t('common.field.all')列 switch) 在 sm 以下隐藏 -->
     <div class="flex items-center gap-2 mb-3 flex-wrap">
       <el-autocomplete v-model="filter.oem2" :fetch-suggestions="suggestOemNo1" :debounce="300" placeholder="OEM NO 1 / OEM NO 3" clearable size="small" style="width: 180px" :aria-label="t('admin.productsview.aria.oem_search')" data-testid="admin-search-oem2" @keyup.enter="quickSearch" />
-      <el-input model-value="" placeholder="MR.1（待客户定义）" disabled size="small" style="width: 150px" :aria-label="t('admin.productsview.aria.mr_search')" />
+      <el-input model-value="" :placeholder="t('admin.productsview.string.placeholder_mr1')" disabled size="small" style="width: 150px" :aria-label="t('admin.productsview.aria.mr_search')" />
       <el-input v-model="filter.productName1" :placeholder="t('common.field.product_name')" clearable size="small" style="width: 160px" :aria-label="t('admin.productsview.aria.product_name_search')" @keyup.enter="quickSearch" />
       <el-select v-model="filter.type" :placeholder="t('common.action.type')" clearable size="small" style="width: 100px" :aria-label="t('admin.productsview.aria.filter_by_type')">
         <el-option label="hydraulic" value="hydraulic" />
@@ -551,11 +551,11 @@ onBeforeUnmount(() => {
     <div v-show="drawerOpen" class="hairline p-2 mb-2 admin-products-advanced-filter-compact" data-testid="admin-products-advanced-filter-compact">
       <div class="text-sm font-medium mb-1">{{ t('admin.productsview.title.filter') }}</div>
       <div class="space-y-2">
-        <div class="text-sm font-medium">文本字段</div>
+        <div class="text-sm font-medium">{{ t('admin.productsview.string.text_fields') }}</div>
         <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-1">
           <el-autocomplete v-model="advFilter.productName1" :fetch-suggestions="catalogSuggest('productName1')" :debounce="300" :placeholder="t('common.action.product_name_1')" size="small" clearable data-testid="admin-filter-productName1" />
           <el-autocomplete v-model="advFilter.productName2" :fetch-suggestions="catalogSuggest('productName2')" :debounce="300" :placeholder="t('common.action.product_name_2')" size="small" clearable />
-          <el-input model-value="" placeholder="MR.1（待客户定义）" size="small" disabled />
+          <el-input model-value="" :placeholder="t('admin.productsview.string.placeholder_mr1')" size="small" disabled />
           <el-autocomplete v-model="catalogOemNo3" :fetch-suggestions="catalogSuggest('oemNo3')" :debounce="300" placeholder="OEM NO 3" size="small" clearable />
           <el-autocomplete v-model="advFilter.oemBrand" :fetch-suggestions="catalogSuggest('oemBrand')" :debounce="300" :placeholder="t('common.field.oem_brand')" size="small" clearable />
           <el-autocomplete v-model="advFilter.mediaName" :fetch-suggestions="catalogSuggest('media')" :debounce="300" placeholder="Media" size="small" clearable />
@@ -566,7 +566,7 @@ onBeforeUnmount(() => {
           <el-autocomplete v-model="advFilter.d8Thread" :fetch-suggestions="catalogSuggest('d8Thread')" :debounce="300" placeholder="D8" size="small" clearable />
         </div>
 
-        <div class="text-sm font-medium">尺寸范围 (mm)</div>
+        <div class="text-sm font-medium">{{ t('admin.productsview.string.size_range') }}</div>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-1">
           <el-input-number v-model="advFilter.d1Min" placeholder="D1 Min" size="small" :min="0" />
           <el-input-number v-model="advFilter.d1Max" placeholder="D1 Max" size="small" :min="0" />
@@ -586,7 +586,7 @@ onBeforeUnmount(() => {
           <el-input-number v-model="advFilter.h4Max" placeholder="H4 Max" size="small" :min="0" />
         </div>
         <div class="flex items-center gap-1">
-          <span class="text-xs text-muted">容差 (mm):</span>
+          <span class="text-xs text-muted">{{ t('admin.productsview.string.tolerance_mm') }}</span>
           <el-radio-group v-model="advFilter.sizeTolerance" size="small">
             <el-radio :value="1">±1</el-radio>
             <el-radio :value="5">±5</el-radio>
@@ -594,7 +594,7 @@ onBeforeUnmount(() => {
           </el-radio-group>
         </div>
 
-        <div class="text-sm font-medium">车型适配</div>
+        <div class="text-sm font-medium">{{ t('admin.productsview.string.machine_app') }}</div>
         <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-1">
           <el-autocomplete v-model="advFilter.machineBrand" :fetch-suggestions="catalogSuggest('machineBrand')" :debounce="300" :placeholder="t('common.action.brand')" size="small" clearable />
           <el-autocomplete v-model="advFilter.machineModel" :fetch-suggestions="catalogSuggest('machineModel')" :debounce="300" :placeholder="t('common.action.model')" size="small" clearable />
@@ -604,9 +604,9 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="flex justify-end gap-1 pt-2">
-          <el-button size="small" data-testid="admin-filter-clear" @click="clearFilters">清空</el-button>
-          <el-button size="small" @click="drawerOpen = false">取消</el-button>
-          <el-button type="primary" size="small" data-testid="admin-filter-apply" @click="applyAdv">应用</el-button>
+          <el-button size="small" data-testid="admin-filter-clear" @click="clearFilters">{{ t('admin.productsview.string.clear') }}</el-button>
+          <el-button size="small" @click="drawerOpen = false">{{ t('common.cancel') }}</el-button>
+          <el-button type="primary" size="small" data-testid="admin-filter-apply" @click="applyAdv">{{ t('admin.productsview.string.apply') }}</el-button>
         </div>
       </div>
     </div>
@@ -624,7 +624,7 @@ onBeforeUnmount(() => {
         <div class="flex items-center justify-between">
           <span>{{ loadError }}</span>
           <el-button size="small" @click="load" :disabled="loading">
-            {{ loading ? '重试中…' : '重试' }}
+            {{ loading ? t('pub.retrying') : t('common.retry') }}
           </el-button>
         </div>
       </template>
