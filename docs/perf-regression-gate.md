@@ -212,10 +212,21 @@ SizeLimit = 50_000 条, TTL = 3 分钟, 键 = enrich:{mr_1}
 1. **cron 触发时间会漂移**：`cron: '17 22 * * *'`（北京 06:17），但 12-05/06/07 三次
    `created_at` 都落在 UTC 03:16~03:39（北京 **11:16~11:39**），即 GitHub 调度延迟约 5h。
    判断「今天 cron 有没有跑」不能按 06:17 看，要看到 11:30 左右。
-2. **runner 必须单实例**：`Runner.Listener` 若同时存在「手工 `run.cmd`」与「计划任务」两份，
+2. **runner 必须单实例**：若同时存在「手工 `run.cmd`」与「计划任务」两份，
    会互相抢占同一个 runner 注册（表现为 job 分给已死实例、长期 queued）。
    计划任务 `GitHubActionsRunner` 的 `LastTaskResult=267014`（0x41306 被终止）就是这个痕迹。
    清理方式：`Get-Process Runner.Listener` 保留一个，其余结束；确认后计划任务应为 `Ready`。
+
+3. **runner 必须常驻（2026-12-08 已修）**：上面那条 `267014` 的真正后果是
+   **runner 进程整个消失**——手工 `run.cmd` 随会话结束而退出，计划任务那次又是「被终止」状态。
+   表现是：`workflow_dispatch` 一直 `queued` 无人认领；`schedule` 事件排队到 GitHub
+   队列上限（24h）后被取消 —— 这就是 12-03/04/05 那三条 `24h0m2s` 的真正来源。
+   **修法**：不再手工起 `run.cmd`，改由 Windows 计划任务托管：
+   `schtasks /run /tn "GitHubActionsRunner"`（动作 = `cmd.exe /c C:\actions-runner\run.cmd`，
+   AtLogOn 触发，失败重启 3 次）。任务状态 `Running` 即代表 runner 在线，
+   可用 `gh api repos/<repo>/actions/runners` 确认 `status=online busy=false`。
+   本机已切到该方式托管，验证：Perf Regression 的 workflow_dispatch 由排队转为 51s 内完成。
+
 
 ---
 
@@ -321,6 +332,10 @@ SizeLimit = 50_000 条, TTL = 3 分钟, 键 = enrich:{mr_1}
 
 - perf 库仍**没有 `__sakura_migrations` 登记表**（它是 spike-test 脚本直接建的库，不是迁移链产物）。
   本次已手工补齐 026/039 两个对象；后续若要系统对齐，应给 perf 库补一次完整迁移链登记。
-- c50 相对 c10 仍有一次台阶（38.2ms vs 6.3ms），推测是 100 线程 Python 客户端的 GIL 竞争；
+- **schema 修复已验证**：修复后触发一次全量索引重建（`POST /api/admin/etl/reindex-all`），
+  后端 `BuildMr1DocumentAsync 失败` 计数 = **0**（修复前同一操作 22,230 次失败），
+  Meili `products` / `products_v3` 索引各 22,229 文档，与 `products` 表行数一致。
+  重建后再跑门禁：c100 P95 = 87.3ms，服务端 P95 = 5.1ms，仍全绿。
+- c50 相对 c10 仍有一次台阶（25.9ms vs 4.6ms），推测是 100 线程 Python 客户端的 GIL 竞争；
   服务端直方图未见对应拐点，暂不作为服务端问题跟踪。
 - 百万行仍受限于本机 23.4GB 内存（见第六章），需独立性能机，见第五章。

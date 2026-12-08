@@ -9,7 +9,6 @@ WHY 需要它 (2026-12-08):
 
   取不到 /metrics 时静默降级 (只少打印一行, 不影响门禁判定)。
 """
-import json
 import re
 import urllib.request
 

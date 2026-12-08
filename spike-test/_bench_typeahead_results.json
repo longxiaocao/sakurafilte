@@ -2,57 +2,57 @@
  "fields": {
   "oem-brand": {
    "p50_ms": 1.1,
-   "p95_ms": 1.8,
-   "max_ms": 2.0,
+   "p95_ms": 1.1,
+   "max_ms": 1.3,
    "last_items": 20,
    "ok": true
   },
   "oem-no2": {
-   "p50_ms": 1.0,
-   "p95_ms": 1.1,
-   "max_ms": 1.1,
+   "p50_ms": 0.9,
+   "p95_ms": 0.9,
+   "max_ms": 0.9,
    "last_items": 20,
    "ok": true
   },
   "oem-no3": {
-   "p50_ms": 1.0,
-   "p95_ms": 1.4,
-   "max_ms": 2.0,
+   "p50_ms": 0.9,
+   "p95_ms": 0.9,
+   "max_ms": 1.0,
    "last_items": 20,
    "ok": true
   },
   "machine-brand": {
    "p50_ms": 1.2,
-   "p95_ms": 1.9,
-   "max_ms": 1.9,
+   "p95_ms": 1.2,
+   "max_ms": 1.5,
    "last_items": 9,
    "ok": true
   },
   "machine-model": {
-   "p50_ms": 1.0,
-   "p95_ms": 1.3,
-   "max_ms": 1.8,
+   "p50_ms": 0.9,
+   "p95_ms": 0.9,
+   "max_ms": 0.9,
    "last_items": 20,
    "ok": true
   },
   "model-name": {
-   "p50_ms": 1.0,
-   "p95_ms": 1.1,
-   "max_ms": 1.2,
+   "p50_ms": 0.8,
+   "p95_ms": 0.8,
+   "max_ms": 0.9,
    "last_items": 0,
    "ok": true
   },
   "engine-brand": {
-   "p50_ms": 1.0,
-   "p95_ms": 1.5,
-   "max_ms": 2.1,
+   "p50_ms": 0.8,
+   "p95_ms": 0.8,
+   "max_ms": 0.8,
    "last_items": 0,
    "ok": true
   },
   "engine-type": {
-   "p50_ms": 0.9,
-   "p95_ms": 1.4,
-   "max_ms": 1.5,
+   "p50_ms": 0.8,
+   "p95_ms": 0.8,
+   "max_ms": 0.8,
    "last_items": 20,
    "ok": true
   }
