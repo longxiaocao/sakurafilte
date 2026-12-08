@@ -414,3 +414,24 @@ perf 造数里有 **4,067 组重复 `oem_no_normalized`**（生产无重复）�
 GitHub 对 scheduled workflow 不保证准时（历史上已观测到约 5 小时漂移），
 因此判断"今天有没有跑"必须查 API，不能按北京时间 06:17 推断；
 需要即时结果时用 `workflow_dispatch` 手动触发。
+
+### 8.11 runner 托管方式切换引发的连锁故障（2026-12-08）
+
+把 runner 从"手工启动"改成"Windows 计划任务托管"后，门禁连续红了 6 次，
+根因与修复如下（都不是性能回归）：
+
+| # | 症状 | 根因 | 修复 |
+|---|---|---|---|
+| ① | `execvpe(/bin/bash) failed: No such file or directory` | 计划任务继承系统 PATH，其中 `System32\bash.exe`（WSL relay）排在 Git Bash 之前，`shell: bash` 解析到 WSL | workflow 的 5 个 shell 步骤全部改用系统自带的 `shell: powershell` 语法 |
+| ② | `Second path fragment must not be a drive or UNC name` | 试图用 `defaults.run.shell` 指定带空格的 Windows 路径，GitHub 无法解析 | 放弃该方案（且步骤级 `shell: bash` 会覆盖 defaults） |
+| ③ | `Unable to locate executable file: powershell` / `bash: command not found` | 包装脚本里 `set PATH=Git...;%PATH%` 在计划任务环境下截断 PATH | 恢复原计划任务动作；不再在 runner 侧改 PATH（计划任务不刷新用户 PATH 变更） |
+| ④ | `TaskAgentSessionConflictException: session already exists` | 强杀 `Runner.Listener` 后 GitHub 侧 session 未释放 | 保留单实例，等待约 2 分钟自动重试恢复；不要同时存在手工与计划任务两份实例 |
+| ⑤ | 压测输出全 OK 但 job FAIL，`UnicodeEncodeError: 'gbk' codec can't encode '\u2705'` | 从 Git Bash 切到系统外壳后 Python locale 变 GBK，写报告里的 emoji 崩溃 | `perf_regression.py` 写文件显式 `encoding="utf-8"` + stdin/stdout `reconfigure`；workflow 设 `PYTHONUTF8=1` |
+| ⑥ | `git push` 报 `Failed to connect to github.com:443`，代理返回的 `ls-remote` 与 push 期望值不一致 | 本机到 github.com 直连中断，代理缓存陈旧 | 用 GitHub Contents API 直接提交文件（`PUT /repos/.../contents/<path>`），本地随后 `fetch + reset` 对齐 |
+| ⑦ | CI 单测 `UploadAsync_OverwriteDeleteOldFileAlwaysFails_Retries3TimesAndLogsError` 期望 4 实际 3 | 并行测试竞争导致的 flaky，本地单跑该测试通过 | 重跑 CI 即绿；不要为此改业务逻辑 |
+
+**最终验证**（远端 HEAD `e558791`）：Perf Regression / CI / E2E Tests / docker 四套全绿，
+门禁内 schema 闸门 `[PASS]`（51/51 登记、27 表、8 列），c100 P95 = **44.2ms**。
+
+**运维约定**：本机 runner 保持单实例、由计划任务 `GitHubActionsRunner` 托管；
+不要再手工启动；不要在 runner 侧改 PATH；workflow 内一律使用 `shell: powershell`。
