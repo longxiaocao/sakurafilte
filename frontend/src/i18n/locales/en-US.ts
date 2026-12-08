@@ -1591,6 +1591,7 @@ export default {
     notInDb: 'Not found in database',
     oem2FilterDisabled: 'OEM NO.2 is not available in current official data; this filter is disabled',
     oem2Unavailable: 'OEM NO.2: not available in current official data',
+    oemBrand: 'OEM Brand',
     oemNo: 'OEM number',
     other: 'Others',
     packaging: 'Packaging',

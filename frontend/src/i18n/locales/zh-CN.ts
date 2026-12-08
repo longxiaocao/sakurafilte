@@ -1598,6 +1598,7 @@ export default {
     notInDb: '在数据库中不存在',
     oem2FilterDisabled: '本次正式数据未提供 OEM NO.2，暂不能按此字段筛选',
     oem2Unavailable: 'OEM NO.2：当前正式数据未提供',
+    oemBrand: 'OEM 品牌',
     oemNo: 'OEM 编号',
     other: '其他',
     packaging: '包装',

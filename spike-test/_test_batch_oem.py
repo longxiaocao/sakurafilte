@@ -268,6 +268,32 @@ def test_duplicate_input():
 
 
 # ========== Case 9: 前端 SearchView.vue 含 el-tabs 批量粘贴 UI ==========
+def _i18n_locale_text(filename):
+    """读取前端语言包源码 (i18n 化后文案在字典里, 不在 .vue 里)"""
+    p = os.path.join(PROJECT_ROOT, "frontend", "src", "i18n", "locales", filename)
+    if not os.path.exists(p):
+        return ""
+    return open(p, encoding="utf-8").read()
+
+
+def _assert_text(content, literal, key, hint):
+    """文案断言: 兼容「硬编码字面量」与「t('key') 引用」两种形态
+
+    i18n 化后 .vue 里只剩 t('pub.xxx'), 文案搬进语言包。
+    因此只要 (a) 字面量还在, 或 (b) t('key') 存在且语言包里有该 key, 即视为通过。
+    """
+    if literal and literal in content:
+        return
+    if key and (f"t('{key}')" in content or f't("{key}")' in content):
+        # 进一步确认语言包真的给了值, 防止 key 拼错后 t() 回落成 key 字符串
+        leaf = key.split(".")[-1]
+        for loc in ("zh-CN.ts", "en-US.ts"):
+            if f"{leaf}:" in _i18n_locale_text(loc):
+                return
+        raise AssertionError(f"{hint}: t('{key}') 已引用但语言包缺 {leaf}")
+    raise AssertionError(f"{hint}: 既无字面量 {literal!r} 也无 t('{key}')")
+
+
 def test_frontend_ui_present():
     """前端: SearchView.vue 含批量粘贴 Tab + 解析逻辑 + 表格"""
     vue_path = os.path.join(PROJECT_ROOT, "frontend", "src", "views", "SearchView.vue")
@@ -275,22 +301,30 @@ def test_frontend_ui_present():
     content = open(vue_path, encoding="utf-8").read()
     # 1. Tab 切换
     assert "el-tabs" in content, "SearchView.vue 缺 el-tabs 组件"
-    assert "批量粘贴" in content, "SearchView.vue 缺 '批量粘贴' Tab label"
+    _assert_text(content, "批量粘贴", "pub.batchPasteExcel", "SearchView.vue 缺 '批量粘贴' Tab label")
     # 2. 解析逻辑 (split /[\t\n,;]+/)
     assert "/[\\t\\n,;]+/" in content or "split" in content, "缺 split 解析逻辑"
     # 3. 去重
     assert "new Set(" in content, "缺 Set 去重"
-    # 4. 表格列
-    assert "OEM 编号" in content and "命中" in content and "OEM Brand" in content, "缺表格列定义"
+    # 4. 表格列 (i18n 化后为 :label="t('pub.xxx')")
+    _assert_text(content, "OEM 编号", "pub.oemNo", "缺表格列 OEM 编号")
+    _assert_text(content, "命中", "pub.hit", "缺表格列 命中")
+    _assert_text(content, "OEM Brand", "pub.oemBrand", "缺表格列 OEM Brand")
     # 5. 进度条
     assert "el-progress" in content, "缺 el-progress 进度条"
     # 6. API 调用
     assert "batchOem" in content, "缺 searchApi.batchOem 调用"
     # 7. 中文/斜杠/引号在 placeholder 出现, 证明边界覆盖
-    assert "滤清器" in content or "AB/CD" in content or "OEN-123" in content, (
-        "缺边界案例 (中文/斜杠/引号) 示例"
+    #    i18n 化后这些示例搬进了 pub.batchPastePlaceholder
+    boundary_in_vue = ("滤清器" in content or "AB/CD" in content or "OEN-123" in content)
+    boundary_in_dict = all(
+        s in _i18n_locale_text("zh-CN.ts") for s in ("滤清器", "AB/CD", "OEN-123")
+    )
+    assert boundary_in_vue or boundary_in_dict, (
+        "缺边界案例 (中文/斜杠/引号) 示例: .vue 与 zh-CN 语言包都没有"
     )
     print(f"  ✓ SearchView.vue 含 7 项必要 UI 元素")
+
 
 
 # ========== Case 10: 前端 API 类型 + 客户端方法注册 ==========

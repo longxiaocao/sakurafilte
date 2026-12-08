@@ -468,7 +468,7 @@ onBeforeUnmount(() => {
               <span v-else class="text-muted">-</span>
             </template>
           </el-table-column>
-          <el-table-column prop="oemBrand" label="OEM Brand" min-width="160" show-overflow-tooltip>
+          <el-table-column prop="oemBrand" :label="t('pub.oemBrand')" min-width="160" show-overflow-tooltip>
             <template #default="{ row }">
               <span v-if="row.oemBrand">{{ row.oemBrand }}</span>
               <span v-else class="text-muted">-</span>
