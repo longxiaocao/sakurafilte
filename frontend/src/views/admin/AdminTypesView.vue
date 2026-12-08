@@ -166,7 +166,7 @@ onMounted(loadFamilyObservability)
           class="flex flex-wrap items-center gap-x-4 gap-y-1 mb-2 text-xs"
           data-testid="unclassified-reason-summary"
         >
-          <span class="text-gray-500">待裁决原因:</span>
+          <span class="text-gray-500">{{ t('admin.typesview.string.unclassified_reason_label') }}</span>
           <span v-for="r in reasons" :key="r.reason" class="text-gray-600 dark:text-[var(--color-text-secondary)]">
             <span class="font-medium">{{ REASON_LABEL[r.reason] ?? r.reason }}</span>
             <span class="ml-1 tabular-nums">{{ r.products }}</span>
@@ -175,12 +175,10 @@ onMounted(loadFamilyObservability)
         </div>
 
         <div class="text-xs text-gray-500 mb-2 leading-relaxed">
-          产品族按「名称表（717 条人工裁决）→ 正则兜底 → OEM 前缀家族共识（前缀 ≥90% 一致且样本 ≥30）」三级派生。
-          下面这些产品三级链路都没给出结论，因此保持「其他」，不做强行归类。
+          {{ t('admin.typesview.string.basis_paragraph1') }}
           <br />
-          已核对源文件：它们的共同特征是<strong>类型证据为零</strong>——名称只有 Filter / Complete Filter，
-          无规格、无机型适配；这不是"源表混入竞品编号"（自引用、无 HIFI 品牌在正常数据里同样普遍）。
-          要归类只需按「源表行号」在 <code>OEM NUMBER0827.xlsx</code> 补齐名称或手工指定分类，重跑派生即可自动归位。
+          {{ t('admin.typesview.string.basis_paragraph2a') }}<strong>{{ t('admin.typesview.string.basis_paragraph2b') }}</strong>{{ t('admin.typesview.string.basis_paragraph2c') }}
+          {{ t('admin.typesview.string.basis_paragraph3') }}
         </div>
 
         <div class="mb-2 flex items-center gap-2">
@@ -192,7 +190,7 @@ onMounted(loadFamilyObservability)
             data-testid="unclassified-export"
             @click="onExportUnclassified"
           >
-            导出待裁决清单 (CSV)
+            {{ t('admin.typesview.string.export_csv') }}
           </el-button>
           <el-button
             size="small"
@@ -200,21 +198,21 @@ onMounted(loadFamilyObservability)
             data-testid="refresh-families"
             @click="onRefreshFamilies"
           >
-            重跑分类派生
+            {{ t('admin.typesview.string.refresh_families') }}
           </el-button>
           <span class="text-xs text-gray-400">
-            补录名称或在产品管理里改过名字后点这里，未归类会自动归位
+            {{ t('admin.typesview.string.refresh_families_hint') }}
           </span>
         </div>
 
         <el-table :data="unclassified" size="small" border max-height="300" data-testid="unclassified-table">
-          <el-table-column prop="oemNo" label="OEM 号" width="170" />
-          <el-table-column label="产品名" min-width="130">
+          <el-table-column prop="oemNo" :label="t('admin.typesview.string.col_oem')" width="170" />
+          <el-table-column :label="t('admin.typesview.string.col_product_name')" min-width="130">
             <template #default="{ row }">
-              <span :class="{ 'text-gray-400': !row.productName }">{{ row.productName || '(无名称)' }}</span>
+              <span :class="{ 'text-gray-400': !row.productName }">{{ row.productName || t('admin.typesview.string.no_name') }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="缺失原因" width="140" data-testid="unclassified-reason">
+          <el-table-column :label="t('admin.typesview.string.col_reason')" width="140" data-testid="unclassified-reason">
             <template #default="{ row }">
               <el-tag
                 v-if="row.unclassifiedReason"
@@ -227,26 +225,25 @@ onMounted(loadFamilyObservability)
               <span v-else class="text-gray-400">-</span>
             </template>
           </el-table-column>
-          <el-table-column label="源表行号" width="100" align="right">
+          <el-table-column :label="t('admin.typesview.string.col_source_row')" width="100" align="right">
             <template #default="{ row }">
               <span class="tabular-nums text-gray-600 dark:text-[var(--color-text-secondary)]">
                 {{ row.sourceRow ?? '-' }}
               </span>
             </template>
           </el-table-column>
-          <el-table-column prop="brands" label="涉及品牌" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="brandCount" label="品牌数" width="80" align="center" />
-          <el-table-column prop="xrefRows" label="交叉引用" width="90" align="center" />
-          <el-table-column prop="appRows" label="机型适配" width="90" align="center" />
-          <el-table-column label="规格" width="70" align="center">
+          <el-table-column prop="brands" :label="t('admin.typesview.string.col_brands')" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="brandCount" :label="t('admin.typesview.string.col_brand_count')" width="80" align="center" />
+          <el-table-column prop="xrefRows" :label="t('admin.typesview.string.col_xref_rows')" width="90" align="center" />
+          <el-table-column prop="appRows" :label="t('admin.typesview.string.col_app_rows')" width="90" align="center" />
+          <el-table-column :label="t('admin.typesview.string.col_spec')" width="70" align="center">
             <template #default="{ row }">
-              <span :class="row.specMissing ? 'text-gray-400' : 'text-green-600'">{{ row.specMissing ? '缺失' : '有' }}</span>
+              <span :class="row.specMissing ? 'text-gray-400' : 'text-green-600'">{{ row.specMissing ? t('admin.typesview.string.spec_missing') : t('admin.typesview.string.spec_present') }}</span>
             </template>
           </el-table-column>
         </el-table>
         <div class="text-xs text-gray-400 mt-1">
-          仅展示前 200 条（共 {{ summary?.unclassified ?? 0 }} 条）。来源视图 catalog.unclassified_products；
-          源表行号已核对 OEM NUMBER0827.xlsx 可精确定位。
+          {{ t('admin.typesview.string.footer_hint', { total: summary?.unclassified ?? 0 }) }}
         </div>
       </el-collapse-item>
     </el-collapse>

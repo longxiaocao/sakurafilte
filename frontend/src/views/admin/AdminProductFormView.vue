@@ -712,7 +712,7 @@ onBeforeUnmount(() => {
                 maxlength="10"
                 pattern="[A-Za-z0-9]{1,10}"
                 :disabled="embedded && !isEdit"
-                :placeholder="embedded && !isEdit ? '待客户定义，当前流程不填写' : '可选，1-10 位字母+数字'"
+                ::placeholder="embedded && !isEdit ? t('admin.productformview.mr1_pending') : t('admin.productformview.mr1_optional')"
                 show-word-limit
               />
             </el-form-item>
@@ -767,8 +767,8 @@ onBeforeUnmount(() => {
             <el-form-item label="H4"><el-input-number v-model="form.h4Mm" :min="0" :precision="2" /></el-form-item>
             <el-form-item :label="t('common.field.d7_thread')"><el-input v-model="form.d7Thread" /></el-form-item>
             <el-form-item :label="t('common.field.d8_thread')"><el-input v-model="form.d8Thread" /></el-form-item>
-            <el-form-item :label="t('common.field.check_valve_count')"><el-input v-model="form.noCheckValvesRaw" placeholder="原始值，如 1/2" /></el-form-item>
-            <el-form-item :label="t('common.field.bypass_valve_count')"><el-input v-model="form.noBypassValvesRaw" placeholder="原始值，如 N/A" /></el-form-item>
+            <el-form-item :label="t('common.field.check_valve_count')"><el-input v-model="form.noCheckValvesRaw" :placeholder="t('admin.productformview.raw_hint_ratio')" /></el-form-item>
+            <el-form-item :label="t('common.field.bypass_valve_count')"><el-input v-model="form.noBypassValvesRaw" :placeholder="t('admin.productformview.raw_hint_na')" /></el-form-item>
           </div>
         </el-tab-pane>
 
@@ -784,10 +784,10 @@ onBeforeUnmount(() => {
             <el-form-item label="MediaModel"><el-input v-model="form.mediaModel" /></el-form-item>
             <el-form-item :label="t('common.field.efficiency_1')"><el-input v-model="form.efficiency1" /></el-form-item>
             <el-form-item :label="t('common.field.efficiency_2')"><el-input v-model="form.efficiency2" /></el-form-item>
-            <el-form-item :label="t('admin.productformview.label.bypass_valve_lr')"><el-input v-model="form.bypassValveLrRaw" placeholder="原始值，如 1.2 bar" /></el-form-item>
-            <el-form-item :label="t('admin.productformview.label.bypass_valve_hr')"><el-input v-model="form.bypassValveHrRaw" placeholder="原始值，如 1.2 bar" /></el-form-item>
-            <el-form-item :label="t('common.field.bypass_pressure')"><el-input v-model="form.bypassPressureRaw" placeholder="原始值，如 1.2 bar" /></el-form-item>
-            <el-form-item :label="t('admin.productformview.label.collapse_pressure_bar')"><el-input v-model="form.collapsePressureBarRaw" placeholder="原始值，如 1.2 bar" /></el-form-item>
+            <el-form-item :label="t('admin.productformview.label.bypass_valve_lr')"><el-input v-model="form.bypassValveLrRaw" :placeholder="t('admin.productformview.raw_hint_bar')" /></el-form-item>
+            <el-form-item :label="t('admin.productformview.label.bypass_valve_hr')"><el-input v-model="form.bypassValveHrRaw" :placeholder="t('admin.productformview.raw_hint_bar')" /></el-form-item>
+            <el-form-item :label="t('common.field.bypass_pressure')"><el-input v-model="form.bypassPressureRaw" :placeholder="t('admin.productformview.raw_hint_bar')" /></el-form-item>
+            <el-form-item :label="t('admin.productformview.label.collapse_pressure_bar')"><el-input v-model="form.collapsePressureBarRaw" :placeholder="t('admin.productformview.raw_hint_bar')" /></el-form-item>
             <el-form-item :label="t('common.action.seal_material')"><el-input v-model="form.sealingMaterial" /></el-form-item>
             <el-form-item :label="t('common.field.temperature_range')"><el-input v-model="form.tempRange" /></el-form-item>
           </div>
@@ -890,12 +890,12 @@ onBeforeUnmount(() => {
         <el-tab-pane :label="t('admin.productformview.title.image')" name="8">
           <!-- 主图区: 按 OEM 3 命名, slot=1, 同 OEM 3 仅 1 张 -->
           <div class="mb-4 hairline p-3">
-            <div class="text-sm font-medium mb-2">主图 (按 OEM 3 命名, slot=1)</div>
+            <div class="text-sm font-medium mb-2">{{ t('admin.productformview.main_image_title') }}</div>
             <div class="flex items-center gap-2 mb-2">
-              <span class="text-xs text-muted">关联 OEM 3:</span>
+              <span class="text-xs text-muted">{{ t('admin.productformview.linked_oem3') }}</span>
               <el-select
                 v-model="selectedOemNo3ForPrimary"
-                placeholder="选择 OEM 3"
+                :placeholder="t('admin.productformview.select_oem3')"
                 size="small"
                 style="width: 240px"
                 filterable
@@ -913,14 +913,14 @@ onBeforeUnmount(() => {
               <div class="text-xs text-muted mt-1">OEM 3: {{ images[1]?.oemNo3 || selectedOemNo3ForPrimary || '-' }}</div>
               <!-- V2(2026-08-24): 主图尺寸标注开关 — 开启后详情页在该图上叠加 D1 x H1 标注线 -->
               <div class="flex items-center justify-between mt-1">
-                <span class="text-xs text-muted">叠加尺寸标注线 (D1 × H1)</span>
+                <span class="text-xs text-muted">{{ t('admin.productformview.overlay_dimension') }}</span>
                 <el-switch
                   :model-value="!!images[1].showDimension"
                   size="small"
                   @change="(v: any) => toggleDimension(1, 'primary', v)"
                 />
               </div>
-              <el-button text type="danger" size="small" @click="removePrimaryImage" class="mt-1 w-full">删除主图</el-button>
+              <el-button text type="danger" size="small" @click="removePrimaryImage" class="mt-1 w-full">{{ t('admin.productformview.delete_main_image') }}</el-button>
             </div>
             <div v-else>
               <input type="file" accept="image/*" @change="uploadPrimaryImage" class="text-xs" />
@@ -937,7 +937,7 @@ onBeforeUnmount(() => {
 
           <!-- 详情图区: 按 MR.1 共享, slot 2-6 -->
           <div class="hairline p-3">
-          <div class="text-sm font-medium mb-2">详情图 (按产品锚点共享, slot 2-6)</div>
+          <div class="text-sm font-medium mb-2">{{ t('admin.productformview.detail_image_title') }}</div>
             <div class="grid grid-cols-3 gap-3">
               <!-- 🔧 fix(审查): 动态槽位 (detailSlots = 已占用 + 1 个可添加) -->
               <div v-for="slot in detailSlots" :key="slot" class="hairline p-2">
@@ -946,14 +946,14 @@ onBeforeUnmount(() => {
                   <img :src="images[slot]?.imageUrl || pendingDetailPreviews[slot]" class="w-full h-24 object-contain bg-[var(--color-bg-hover)]" />
                   <!-- V2(2026-08-24): 详情图尺寸标注开关 (预留, 主图生效) -->
                   <div class="flex items-center justify-between mt-1">
-                    <span class="text-xs text-muted">标注线</span>
+                    <span class="text-xs text-muted">{{ t('admin.productformview.dimension_line') }}</span>
                     <el-switch
                       :model-value="!!images[slot].showDimension"
                       size="small"
                       @change="(v: any) => toggleDimension(slot, 'detail', v)"
                     />
                   </div>
-                  <el-button text type="danger" size="small" @click="removeDetailImage(slot)" class="mt-1 w-full">删除</el-button>
+                  <el-button text type="danger" size="small" @click="removeDetailImage(slot)" class="mt-1 w-full">{{ t('common.delete') }}</el-button>
                 </div>
             <div v-else>
                   <input type="file" accept="image/*" @change="uploadDetailImage(slot, $event)" class="text-xs" />

@@ -484,38 +484,38 @@ function statusTagType(s: string): 'success' | 'warning' | 'info' | 'danger' | '
       />
       <!-- 🔧 fix: 实时 skipped 细分 (SSE 推送, 用户反馈 "各种数据似乎并没有数值") -->
       <div v-if="pipelineRows.skipped || pipelineRows.errors" class="mt-3 pt-3 border-t border-[var(--color-border)]">
-        <div class="text-xs text-[var(--color-text-muted)] mb-2">跳过/错误细分 (实时)</div>
+        <div class="text-xs text-[var(--color-text-muted)] mb-2">{{ t('admin.etlview.skip_breakdown') }}</div>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
           <div class="flex flex-col">
-            <span class="text-xs text-[var(--color-text-muted)]">跳过总数</span>
+            <span class="text-xs text-[var(--color-text-muted)]">{{ t('admin.etlview.skip_total') }}</span>
             <span class="font-mono">{{ fmt(pipelineRows.skipped) }}</span>
           </div>
           <div class="flex flex-col">
-            <span class="text-xs text-[var(--color-text-muted)]">OEM 缺失</span>
+            <span class="text-xs text-[var(--color-text-muted)]">{{ t('admin.etlview.skip_oem_missing') }}</span>
             <span class="font-mono">{{ fmt(pipelineRows.skippedMissingOem) }}</span>
           </div>
           <div class="flex flex-col">
-            <span class="text-xs text-[var(--color-text-muted)]">MR.1 缺失</span>
+            <span class="text-xs text-[var(--color-text-muted)]">{{ t('admin.etlview.skip_mr1_missing') }}</span>
             <span class="font-mono">{{ fmt(pipelineRows.skippedMissingMr1) }}</span>
           </div>
           <div class="flex flex-col">
-            <span class="text-xs text-[var(--color-text-muted)]">字段为空</span>
+            <span class="text-xs text-[var(--color-text-muted)]">{{ t('admin.etlview.skip_empty_field') }}</span>
             <span class="font-mono">{{ fmt(pipelineRows.skippedNullField) }}</span>
           </div>
           <div class="flex flex-col">
-            <span class="text-xs text-[var(--color-text-muted)]">重复去重</span>
+            <span class="text-xs text-[var(--color-text-muted)]">{{ t('admin.etlview.skip_duplicate') }}</span>
             <span class="font-mono">{{ fmt(pipelineRows.skippedDuplicate) }}</span>
           </div>
           <div class="flex flex-col">
-            <span class="text-xs text-[var(--color-text-muted)]">类型不匹配</span>
+            <span class="text-xs text-[var(--color-text-muted)]">{{ t('admin.etlview.skip_type_mismatch') }}</span>
             <span class="font-mono">{{ fmt(pipelineRows.typeMismatches) }}</span>
           </div>
           <div class="flex flex-col">
-            <span class="text-xs text-[var(--color-text-muted)]">错误数</span>
+            <span class="text-xs text-[var(--color-text-muted)]">{{ t('admin.etlview.skip_errors') }}</span>
             <span class="font-mono text-red-600">{{ fmt(pipelineRows.errors) }}</span>
           </div>
           <div class="flex flex-col">
-            <span class="text-xs text-[var(--color-text-muted)]">索引待同步</span>
+            <span class="text-xs text-[var(--color-text-muted)]">{{ t('admin.etlview.skip_index_pending') }}</span>
             <span class="font-mono">{{ fmt(pipelineRows.indexPending) }}</span>
           </div>
         </div>
@@ -598,7 +598,7 @@ function statusTagType(s: string): 'success' | 'warning' | 'info' | 'danger' | '
               :content="t('admin.etlview.string.on_truncate_clear_xrefs')"
               placement="top"
             >
-              <el-checkbox v-model="form.cascade">cascade (清空关联表)</el-checkbox>
+              <el-checkbox v-model="form.cascade">{{ t('admin.etlview.cascade_mode') }}</el-checkbox>
             </el-tooltip>
             <el-button
               data-testid="etl-trigger-btn"
@@ -672,7 +672,7 @@ function statusTagType(s: string): 'success' | 'warning' | 'info' | 'danger' | '
           {{ t('admin.etlview.reindex_confirm') }}
         </el-button>
         <span v-if="status === 'running'" class="text-xs text-[var(--color-text-muted)]">
-          ETL 任务进行中, 全量重建不可用
+          {{ t('admin.etlview.reindex_disabled_busy') }}
         </span>
       </div>
       <el-descriptions

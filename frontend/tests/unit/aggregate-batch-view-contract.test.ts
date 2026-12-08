@@ -45,7 +45,7 @@ describe('批量粘贴结果与快捷新建', () => {
     expect(dialog).toContain('embedded')
     expect(dialog).toContain(':initial-oem="quickAddSourceOem"')
     expect(form).toContain(':disabled="embedded && !isEdit"')
-    expect(form).toContain("待客户定义，当前流程不填写")
+    expect(form).toContain("t('admin.productformview.mr1_pending')")
     // 图片槽位随完整表单一起提供，不允许另开页面
     expect(form).toContain('imageApi')
     expect(form).toContain('images.value[1]')
