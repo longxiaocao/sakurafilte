@@ -17,6 +17,13 @@
 """
 import json, subprocess, sys, os, argparse, urllib.request, time
 
+# Windows 控制台默认 GBK 时, 报告里的 ✅/❌ 会让 print 抛 UnicodeEncodeError,
+# 把"性能越线"变成"脚本崩溃"的假故障。强制 UTF-8 输出 (Workflow 里也设了 PYTHONUTF8=1)。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 from _server_latency_probe import ServerLatencyProbe
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -125,7 +132,10 @@ def main():
               "search_p95_max": SEARCH_P95_MAX, "typeahead_p95_max": TYPEAHEAD_P95_MAX,
               "violations": violations, "warnings": warnings,
               "passed": len(violations) == 0}
-    json.dump(report, open(os.path.join(HERE, "perf_regression_results.json"), "w"), indent=1)
+    # Windows 下 locale 可能是 GBK (尤其不走 Git Bash 时), 必须显式 UTF-8,
+    # 否则报告里的 emoji/中文会让 open() 抛 UnicodeEncodeError 导致门禁假红。
+    with open(os.path.join(HERE, "perf_regression_results.json"), "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=1)
 
     md = ["# 性能回归检测", "",
           f"- BASE: `{args.base}`  轮数/档: {args.rounds}",
@@ -145,7 +155,8 @@ def main():
     md.append("```")
     md.append(server_line)
     md.append("```")
-    open(os.path.join(HERE, "perf_regression_report.md"), "w").write("\n".join(md) + "\n")
+    with open(os.path.join(HERE, "perf_regression_report.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(md) + "\n")
 
     if violations:
         print("\n❌ 性能回归:", len(violations), "项")
