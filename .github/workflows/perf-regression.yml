@@ -58,7 +58,7 @@ jobs:
       # 2026-12-08: 计划任务托管的 runner 里 bash 会解析到 System32 的 WSL relay
       # (execvpe(/bin/bash) failed), 且计划任务不刷新用户 PATH。改用 runner 原生 shell。
       - name: 确保依赖栈运行
-        shell: pwsh
+        shell: powershell
         run: |
           Set-Location "${{ github.event.inputs.perf_dir || 'F:/sakurafilter-perf' }}"
           # overlay 优先取仓库内版本 (随代码演进, 避免本机副本长期漂移导致端口/配置失配)
@@ -80,7 +80,7 @@ jobs:
       # 2026-12-08: perf 库是 spike-test 直建库, 曾静默漂移 (缺 026/039 与 050-055 的 8 个索引),
       # 导致门禁测的不是最新索引结构。每次门禁先跑 schema 闸门, 漂移即失败, 不再假绿。
       - name: perf 库 schema 闸门 (防漂移)
-        shell: pwsh
+        shell: powershell
         run: |
           ./scripts/preflight-schema-check.ps1 `
             -Container sakurafilter-perf-postgres-1 `
@@ -88,7 +88,7 @@ jobs:
 
       - name: (可选) 重建并部署最新 backend
         if: ${{ github.event.inputs.rebuild_backend == 'true' }}
-        shell: pwsh
+        shell: powershell
         run: |
           Set-Location "${{ github.event.inputs.code_dir || 'F:/sakurafilter-real' }}"
           docker build -t sakurafilter-backend:latest -f backend/Dockerfile backend
@@ -96,13 +96,13 @@ jobs:
           docker compose -p sakurafilter-perf -f docker-compose.yml -f docker-compose.perf.yml --env-file .env.perf up -d --force-recreate backend
 
       - name: 预热 (触发基数缓存/连接池)
-        shell: pwsh
+        shell: powershell
         run: |
           curl.exe -s -X POST "${{ github.event.inputs.base_url || 'http://localhost:25148' }}/api/public/search/aggregate" -H "Content-Type: application/json" -d '{"page":1,"pageSize":20,"q":"oil","tolerance":5}' | Out-Null
           Start-Sleep -Seconds 2
 
       - name: 运行回归检测
-        shell: pwsh
+        shell: powershell
         env:
           BASE_URL: ${{ github.event.inputs.base_url || 'http://localhost:25148' }}
         run: python spike-test/perf_regression.py --rounds 10
@@ -119,5 +119,5 @@ jobs:
 
       - name: 结果摘要
         if: always()
-        shell: pwsh
+        shell: powershell
         run: Get-Content spike-test/perf_regression_report.md
