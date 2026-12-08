@@ -31,9 +31,9 @@ const gridStyle = computed(() => `120px repeat(${props.products.length}, ${colWi
 // V3(2026-08-26): "只看不同项" — 过滤出至少一个值与其他产品不同的字段
 const diffOnly = ref(false)
 const visibleGroups = computed(() => {
-  if (!diffOnly.value || props.products.length < 2) return fieldGroups
+  if (!diffOnly.value || props.products.length < 2) return fieldGroups.value
   // 对每个 group 内的字段: 收集各产品值, 若全等 (忽略 '—'/空) 则视为相同, 隐藏该字段
-  return fieldGroups
+  return fieldGroups.value
     .map((g) => ({
       name: g.name,
       fields: g.fields.filter((f) => {
@@ -80,19 +80,20 @@ interface FieldGroup {
   fields: FieldDef[]
 }
 
-const fieldGroups: FieldGroup[] = [
+// 标签走 i18n: 必须用 computed 而非模块级常量, 否则语言切换后标签不更新
+const fieldGroups = computed<FieldGroup[]>(() => [
   {
-    name: '基础',
+    name: t('pub.fields.basic'),
     fields: [
-      { key: 'oemNoDisplay', label: 'OEM 编号', get: (p) => p.oemNoDisplay ?? '' },
-      { key: 'oem2', label: 'OEM 2', get: (p) => p.oem2 ?? '' },
-      { key: 'productName1', label: '产品名 1', get: (p) => p.productName1 ?? '' },
-      { key: 'productName2', label: '产品名 2', get: (p) => p.productName2 ?? '' },
-      { key: 'type', label: '类型', get: (p) => p.type ?? '' }
+      { key: 'oemNoDisplay', label: t('pub.fields.oemNo'), get: (p) => p.oemNoDisplay ?? '' },
+      { key: 'oem2', label: t('pub.fields.oem2'), get: (p) => p.oem2 ?? '' },
+      { key: 'productName1', label: t('pub.fields.productName1'), get: (p) => p.productName1 ?? '' },
+      { key: 'productName2', label: t('pub.fields.productName2'), get: (p) => p.productName2 ?? '' },
+      { key: 'type', label: t('pub.fields.type'), get: (p) => p.type ?? '' }
     ]
   },
   {
-    name: '尺寸 (mm)',
+    name: t('pub.fields.sizeMm'),
     fields: [
       { key: 'd1Mm', label: 'D1', get: (p) => (p.d1Mm !== undefined && p.d1Mm !== null ? String(p.d1Mm) : '') },
       { key: 'd2Mm', label: 'D2', get: (p) => (p.d2Mm !== undefined && p.d2Mm !== null ? String(p.d2Mm) : '') },
@@ -105,43 +106,43 @@ const fieldGroups: FieldGroup[] = [
     ]
   },
   {
-    name: '性能',
+    name: t('pub.fields.performance'),
     fields: [
-      { key: 'd7Thread', label: 'D7 螺纹', get: (p) => p.d7Thread ?? '' },
-      { key: 'd8Thread', label: 'D8 螺纹', get: (p) => p.d8Thread ?? '' },
-      { key: 'noCheckValves', label: '单向阀数', get: (p) => (p.noCheckValves !== undefined && p.noCheckValves !== null ? String(p.noCheckValves) : '') },
-      { key: 'noBypassValves', label: '旁通阀数', get: (p) => (p.noBypassValves !== undefined && p.noBypassValves !== null ? String(p.noBypassValves) : '') },
-      { key: 'bypassValveLr', label: '旁通 LR', get: (p) => (p.bypassValveLr !== undefined && p.bypassValveLr !== null ? String(p.bypassValveLr) : '') },
-      { key: 'bypassValveHr', label: '旁通 HR', get: (p) => (p.bypassValveHr !== undefined && p.bypassValveHr !== null ? String(p.bypassValveHr) : '') },
-      { key: 'efficiency1', label: '效率 1', get: (p) => p.efficiency1 ?? '' },
-      { key: 'efficiency2', label: '效率 2', get: (p) => p.efficiency2 ?? '' },
-      { key: 'bypassPressure', label: '旁通压力', get: (p) => (p.bypassPressure !== undefined && p.bypassPressure !== null ? String(p.bypassPressure) : '') },
-      { key: 'collapsePressureBar', label: '耐压 (bar)', get: (p) => (p.collapsePressureBar !== undefined && p.collapsePressureBar !== null ? String(p.collapsePressureBar) : '') },
-      { key: 'sealingMaterial', label: '密封材料', get: (p) => p.sealingMaterial ?? '' },
-      { key: 'tempRange', label: '温度范围', get: (p) => p.tempRange ?? '' }
+      { key: 'd7Thread', label: t('pub.fields.d7Thread'), get: (p) => p.d7Thread ?? '' },
+      { key: 'd8Thread', label: t('pub.fields.d8Thread'), get: (p) => p.d8Thread ?? '' },
+      { key: 'noCheckValves', label: t('pub.fields.noCheckValves'), get: (p) => (p.noCheckValves !== undefined && p.noCheckValves !== null ? String(p.noCheckValves) : '') },
+      { key: 'noBypassValves', label: t('pub.fields.noBypassValves'), get: (p) => (p.noBypassValves !== undefined && p.noBypassValves !== null ? String(p.noBypassValves) : '') },
+      { key: 'bypassValveLr', label: t('pub.fields.bypassLr'), get: (p) => (p.bypassValveLr !== undefined && p.bypassValveLr !== null ? String(p.bypassValveLr) : '') },
+      { key: 'bypassValveHr', label: t('pub.fields.bypassHr'), get: (p) => (p.bypassValveHr !== undefined && p.bypassValveHr !== null ? String(p.bypassValveHr) : '') },
+      { key: 'efficiency1', label: t('pub.fields.efficiency1'), get: (p) => p.efficiency1 ?? '' },
+      { key: 'efficiency2', label: t('pub.fields.efficiency2'), get: (p) => p.efficiency2 ?? '' },
+      { key: 'bypassPressure', label: t('pub.fields.bypassPressure'), get: (p) => (p.bypassPressure !== undefined && p.bypassPressure !== null ? String(p.bypassPressure) : '') },
+      { key: 'collapsePressureBar', label: t('pub.fields.collapsePressureBar'), get: (p) => (p.collapsePressureBar !== undefined && p.collapsePressureBar !== null ? String(p.collapsePressureBar) : '') },
+      { key: 'sealingMaterial', label: t('pub.fields.sealingMaterial'), get: (p) => p.sealingMaterial ?? '' },
+      { key: 'tempRange', label: t('pub.fields.tempRange'), get: (p) => p.tempRange ?? '' }
     ]
   },
   {
-    name: '包装',
+    name: t('pub.fields.packaging'),
     fields: [
-      { key: 'media', label: '介质', get: (p) => p.media ?? '' },
-      { key: 'mediaModel', label: '介质型号', get: (p) => p.mediaModel ?? '' },
-      { key: 'qtyPerCarton', label: '箱/件', get: (p) => (p.qtyPerCarton !== undefined && p.qtyPerCarton !== null ? String(p.qtyPerCarton) : '') },
-      { key: 'weightKgs', label: '重量 (kg)', get: (p) => (p.weightKgs !== undefined && p.weightKgs !== null ? String(p.weightKgs) : '') },
-      { key: 'cartonLengthMm', label: '箱长 (mm)', get: (p) => (p.cartonLengthMm !== undefined && p.cartonLengthMm !== null ? String(p.cartonLengthMm) : '') },
-      { key: 'cartonWidthMm', label: '箱宽 (mm)', get: (p) => (p.cartonWidthMm !== undefined && p.cartonWidthMm !== null ? String(p.cartonWidthMm) : '') },
-      { key: 'cartonHeightMm', label: '箱高 (mm)', get: (p) => (p.cartonHeightMm !== undefined && p.cartonHeightMm !== null ? String(p.cartonHeightMm) : '') },
-      { key: 'volumePerCartonM3', label: '箱体积 (m³)', get: (p) => (p.volumePerCartonM3 !== undefined && p.volumePerCartonM3 !== null ? String(p.volumePerCartonM3) : '') }
+      { key: 'media', label: t('pub.fields.media'), get: (p) => p.media ?? '' },
+      { key: 'mediaModel', label: t('pub.fields.mediaModel'), get: (p) => p.mediaModel ?? '' },
+      { key: 'qtyPerCarton', label: t('pub.fields.qtyPerCarton'), get: (p) => (p.qtyPerCarton !== undefined && p.qtyPerCarton !== null ? String(p.qtyPerCarton) : '') },
+      { key: 'weightKgs', label: t('pub.fields.weightKgs'), get: (p) => (p.weightKgs !== undefined && p.weightKgs !== null ? String(p.weightKgs) : '') },
+      { key: 'cartonLengthMm', label: t('pub.fields.cartonLengthMm'), get: (p) => (p.cartonLengthMm !== undefined && p.cartonLengthMm !== null ? String(p.cartonLengthMm) : '') },
+      { key: 'cartonWidthMm', label: t('pub.fields.cartonWidthMm'), get: (p) => (p.cartonWidthMm !== undefined && p.cartonWidthMm !== null ? String(p.cartonWidthMm) : '') },
+      { key: 'cartonHeightMm', label: t('pub.fields.cartonHeightMm'), get: (p) => (p.cartonHeightMm !== undefined && p.cartonHeightMm !== null ? String(p.cartonHeightMm) : '') },
+      { key: 'volumePerCartonM3', label: t('pub.fields.volumePerCartonM3'), get: (p) => (p.volumePerCartonM3 !== undefined && p.volumePerCartonM3 !== null ? String(p.volumePerCartonM3) : '') }
     ]
   },
   {
-    name: 'CrossRef / 车型',
+    name: t('pub.fields.crossRef'),
     fields: [
-      { key: 'crossReferences', label: 'OEM 交叉引用', get: (p) => xrefSummary(p.crossReferences) },
-      { key: 'machineApplications', label: '适配车型', get: (p) => machineSummary(p.machineApplications) }
+      { key: 'crossReferences', label: t('pub.fields.xref'), get: (p) => xrefSummary(p.crossReferences) },
+      { key: 'machineApplications', label: t('pub.fields.machineApps'), get: (p) => machineSummary(p.machineApplications) }
     ]
   }
-]
+])
 
 function valueOf(p: PublicProductDetail, field: FieldDef): string {
   return field.get(p)

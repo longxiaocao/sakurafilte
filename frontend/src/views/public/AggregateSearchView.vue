@@ -52,16 +52,17 @@ const routeTolerance = Number(route.query.tolerance)
 //   WHY: 原"高级筛选"(分类/机型分类/容差) 与 8 字段搜索分处两页 (/search/aggregate 与 /public/search),
 //     用户需在两个面板间切换; 合并为单一"高级搜索与筛选"入口, 一次提交。
 //   语义保持各自独立: OEM Brand 与其他 7 字段互不替代, 空字段不参与, 多字段 AND 收窄。
-const EIGHT_FIELDS: ReadonlyArray<{ key: EightFieldKey; label: string; placeholder: string }> = [
+// placeholder 走 i18n: 用 computed 保证语言切换后即时更新 (模块级常量会冻结)
+const EIGHT_FIELDS = computed<ReadonlyArray<{ key: EightFieldKey; label: string; placeholder: string }>>(() => [
   { key: 'oemBrand',     label: 'OEM Brand',     placeholder: 'e.g. MANN, Bosch, CAT' },
-  { key: 'oemNo2',       label: 'OEM 2 NO.',     placeholder: '产品自身 OEM 2 编号' },
-  { key: 'oemNo3',       label: 'OEM 3 NO.',     placeholder: 'e.g. 207-60... (交叉引用)' },
+  { key: 'oemNo2',       label: 'OEM 2 NO.',     placeholder: t('pub.phOemNo2') },
+  { key: 'oemNo3',       label: 'OEM 3 NO.',     placeholder: t('pub.phOemNo3') },
   { key: 'machineBrand', label: 'Machine Brand', placeholder: 'e.g. Caterpillar, JCB' },
-  { key: 'machineModel', label: 'Machine Model', placeholder: '机型' },
-  { key: 'modelName',    label: 'Model Name',    placeholder: '型号名' },
-  { key: 'engineBrand',  label: 'Engine Brand',  placeholder: '发动机品牌' },
-  { key: 'engineType',   label: 'Engine Type',   placeholder: '发动机型号' }
-]
+  { key: 'machineModel', label: 'Machine Model', placeholder: t('pub.phMachineModel') },
+  { key: 'modelName',    label: 'Model Name',    placeholder: t('pub.phModelName') },
+  { key: 'engineBrand',  label: 'Engine Brand',  placeholder: t('pub.phEngineBrand') },
+  { key: 'engineType',   label: 'Engine Type',   placeholder: t('pub.phEngineType') }
+])
 
 // 尺寸子条件独立筛选；共用上方容差设置。
 const DIMENSIONS: ReadonlyArray<{ key: DimensionKey; label: string }> = [
@@ -174,7 +175,7 @@ function toggleQuickProductType(type: string) {
 // W5: 是否存在任一搜索条件 — 8 字段/尺寸任一有值即视为有条件
 //   WHY: doSearch 原守卫只看 q/type/machineCategory, 合并面板新增 8 字段与尺寸后必须同步,
 //     否则"只填 OEM Brand 点搜索"会被当作空条件直接清空结果。
-const hasEightField = computed(() => EIGHT_FIELDS.some((f) => !!advancedForm[f.key].trim()))
+const hasEightField = computed(() => EIGHT_FIELDS.value.some((f) => !!advancedForm[f.key].trim()))
 const hasDimension = computed(() => DIMENSIONS.some((d) => advancedForm[d.key] !== undefined))
 const hasCondition = computed(() =>
   !!q.value.trim() || !!advancedForm.type || !!advancedForm.machineCategory || !!advancedForm.machineName
@@ -329,8 +330,8 @@ async function doBatchSearch() {
   const oems = [...new Set(
     batchInput.value.split(/[\t\n,;]+/).map((s) => s.trim()).filter(Boolean)
   )]
-  if (oems.length === 0) { ElMessage.warning('请粘贴 OEM 编号'); return }
-  if (oems.length > 500) { ElMessage.error(`最多 500 个 OEM, 当前 ${oems.length}`); return }
+  if (oems.length === 0) { ElMessage.warning(t('pub.batchPasteRequired')); return }
+  if (oems.length > 500) { ElMessage.error(t('pub.batchTooMany', { count: oems.length })); return }
   batchLoading.value = true
   const t0 = performance.now()
   try {
@@ -351,7 +352,7 @@ async function doBatchSearch() {
       block: 'start'
     })
   } catch (e: any) {
-    batchError.value = e?.message || '批量查询失败'
+    batchError.value = e?.message || t('pub.batchQueryFailed')
     batchResults.value = []
     batchTotal.value = 0; batchHits.value = 0; batchMiss.value = 0
   } finally { batchLoading.value = false }
@@ -427,7 +428,7 @@ const quickAddSourceOem = ref('')
 function openQuickAdd(row: BatchOemResult) {
   // 复用后台写接口 → 未登录先引导登录 (回跳当前页), 不新增公开写接口
   if (!isAuthenticated()) {
-    ElMessage.warning('快捷添加需要管理员登录, 正在跳转登录页')
+    ElMessage.warning(t('pub.quickAddNeedLogin'))
     router.push({ path: '/login', query: { redirect: route.fullPath } })
     return
   }
@@ -534,7 +535,7 @@ async function doSearch() {
       //   WHY: 用户输入关键词时 500ms 防抖触发搜索, 连续输入会多次降级
       //        5 秒窗口内只提示一次, 类似后端 ETL 告警抑制窗口
       if (shouldShowLegacyFallbackWarn()) {
-        ElMessage.warning('聚合搜索 API 暂不可用,已降级到基础搜索 (不展示 OEM 交叉引用详情)')
+        ElMessage.warning(t('pub.aggDegraded'))
       }
     }
     // 🔧 fix(2026-08-23 走查): 加载更多累积结果, 新搜索/筛选仍重置
@@ -548,7 +549,7 @@ async function doSearch() {
   } catch (e: any) {
     // AbortError 静默 (用户快速输入时正常取消)
     if (e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED') return
-    lastError.value = e?.problem?.detail || e?.response?.data?.detail || e?.response?.data?.error || e?.message || '搜索失败'
+    lastError.value = e?.problem?.detail || e?.response?.data?.detail || e?.response?.data?.error || e?.message || t('pub.searchFailed')
     results.value = []
     total.value = 0
     totalPages.value = 0
@@ -623,7 +624,7 @@ function syncUrl() {
   if (showAdvanced.value) query.advanced = '1'
   // W5 (2026-10-01 走查): 合并面板新增的 8 字段 + 6 尺寸同样需要同步,
   //   否则刷新/分享链接后 OEM Brand、尺寸等条件全部丢失 (与 advancedForm 初始 queryStr/queryNum 读取对称)。
-  for (const f of EIGHT_FIELDS) {
+  for (const f of EIGHT_FIELDS.value) {
     const value = advancedForm[f.key].trim()
     if (value) query[f.key] = value
   }
@@ -740,7 +741,7 @@ function clearSearch() {
   advancedForm.machineName = ''
   advancedForm.tolerance = 5
   // W5: 合并面板新增条件必须一并清空, 否则"清空"后仍被 8 字段/尺寸过滤 (用户会以为清空无效)
-  for (const f of EIGHT_FIELDS) advancedForm[f.key] = ''
+  for (const f of EIGHT_FIELDS.value) advancedForm[f.key] = ''
   for (const d of DIMENSIONS) advancedForm[d.key] = undefined
   page.value = 1
   results.value = []

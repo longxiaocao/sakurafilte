@@ -128,7 +128,7 @@ const draft = useFormDraft('product_form', () => ({ ...form, crossReferences: fo
 //   - pattern: 后端正则 ^[A-Za-z0-9]{1,10}$, 前端同口径
 //   - max 10: maxlength 属性已限制, rules 兜底防止粘贴超长
 const mr1Rules = [
-  { pattern: /^[A-Za-z0-9]{1,10}$/, message: 'MR.1 必须为 1-10 位字母+数字', trigger: 'blur' }
+  { pattern: /^[A-Za-z0-9]{1,10}$/, message: t('admin.productformview.error.mr1_format'), trigger: 'blur' }
 ]
 // 图片使用 OEM NO 1；MR.1 仅为兼容尚未补齐 OEM NO 1 的历史记录。
 const productAnchor = computed(() => form.oemNo1?.trim() || imageAnchor.value.trim() || form.mr1?.trim() || '')
@@ -192,14 +192,16 @@ watch(selectedOemNo3ForPrimary, async (newVal, oldVal) => {
   if (existingPrimary && existingPrimary.oemNo3 && existingPrimary.oemNo3 !== newVal) {
     try {
       await ElMessageBox.confirm(
-        `切换 OEM 3 将导致现有主图 (关联 OEM 3: ${existingPrimary.oemNo3}) 不再匹配。\n` +
-        `旧主图不会自动删除, 重新上传会以新 OEM 3 命名写入新文件。\n` +
-        `是否继续切换?`,
-        '切换主图 OEM 3',
-        { confirmButtonText: '继续切换', cancelButtonText: '取消', type: 'warning' }
+        t('admin.productformview.confirm.oem3_switch_body', { oem3: existingPrimary.oemNo3 }),
+        t('admin.productformview.confirm.oem3_switch_title'),
+        {
+          confirmButtonText: t('admin.productformview.confirm.continue_switch'),
+          cancelButtonText: t('common.cancel'),
+          type: 'warning'
+        }
       )
       // 用户确认: 保留新选择, 提示需重新上传
-      ElMessage.info('已切换 OEM 3, 请重新上传主图以匹配新关联')
+      ElMessage.info(t('admin.productformview.success.oem3_switched'))
     } catch {
       // 用户取消: 回退到旧值 (用 flag 跳过递归 watch)
       primaryOemNo3Changing = true
@@ -320,7 +322,7 @@ async function load() {
   } catch (e: any) {
     // V24-F101 (P2-2, 规则 8): 加载失败时记录 error, 让模板显示 el-result + 重试按钮
     //   WHY 不静默吞: 之前 catch 块为空, 加载失败用户看到空表单, 提交时才发现, 体验差
-    loadError.value = e?.response?.data?.message || e?.message || '产品加载失败'
+    loadError.value = e?.response?.data?.message || e?.message || t('admin.productformview.error.load_failed')
   } finally {
     loading.value = false
   }
@@ -336,7 +338,7 @@ async function save() {
     try {
       await formRef.value.validate()
     } catch {
-      ElMessage.error('表单校验未通过，请检查 OEM NO 1 和 MR.1 格式')
+      ElMessage.error(t('admin.productformview.error.validation_failed'))
       return
     }
   }
@@ -385,20 +387,24 @@ async function save() {
         if (draft.hasDraft()) {
           try {
             await ElMessageBox.confirm(
-              '检测到本地草稿 (您之前填写的数据), 是否恢复?\n点击"恢复"将用草稿覆盖当前表单, 点击"放弃"将加载服务器最新数据',
-              '数据冲突恢复',
-              { confirmButtonText: '恢复草稿', cancelButtonText: '放弃草稿', type: 'warning' }
+              t('admin.productformview.string.draft_confirm_body'),
+              t('admin.productformview.string.conflict_recover_title'),
+              {
+                confirmButtonText: t('admin.productformview.string.restore_draft'),
+                cancelButtonText: t('admin.productformview.string.discard_draft'),
+                type: 'warning'
+              }
             )
             // 用户点击"恢复草稿": 加载草稿到表单
             const draftData = draft.load()
             if (draftData) {
               Object.assign(form, draftData)
-              ElMessage.success('已恢复本地草稿, 请检查后重新保存')
+              ElMessage.success(t('admin.productformview.success.draft_restored'))
             }
           } catch {
             // 用户点击"放弃草稿": 清理草稿, 加载服务器最新数据
             draft.clear()
-            ElMessage.info('已放弃本地草稿, 加载服务器最新数据')
+            ElMessage.info(t('admin.productformview.success.draft_discarded'))
             // 自动重新加载最新数据, 避免用户手动刷新
             // P2-7 修复 v2: 保存 timer 引用, 卸载时清理, 避免用户导航离开后意外 reload
             if (reloadTimer !== null) clearTimeout(reloadTimer)
@@ -519,15 +525,15 @@ async function uploadPrimaryImage(e: Event) {
   if (!isEdit.value) {
     pendingPrimaryFile.value = file
     pendingPrimaryPreview.value = URL.createObjectURL(file)
-    ElMessage.success('主图已暂存，将随产品一起保存')
+    ElMessage.success(t('admin.productformview.success.main_image_staged'))
     return
   }
   if (!productAnchor.value) {
-    ElMessage.error('OEM NO 1 缺失，无法上传图片')
+    ElMessage.error(t('admin.productformview.error.oem_no1_missing'))
     return
   }
   if (!selectedOemNo3ForPrimary.value) {
-    ElMessage.error('请先选择主图关联的 OEM 3')
+    ElMessage.error(t('admin.productformview.warning.select_oem3_first'))
     return
   }
   if (uploading.value) return
@@ -539,7 +545,7 @@ async function uploadPrimaryImage(e: Event) {
     const r = await imageApi.uploadPrimary(productAnchor.value, selectedOemNo3ForPrimary.value, file, (p) => {
       uploadProgress.value = p
     })
-    ElMessage.success('主图上传成功')
+    ElMessage.success(t('admin.productformview.success.main_image_uploaded'))
     images.value[1] = { slot: 1, imageKey: r.imageKey, imageUrl: r.imageUrl, oemNo3: r.oemNo3, imageRole: 'primary' }
   } catch {
     // 已被拦截器
@@ -555,7 +561,7 @@ async function uploadPrimaryImage(e: Event) {
 async function uploadDetailImage(slot: number, e: Event) {
   // V2 Task 3.3.2: 前端校验 slot 必须 2-6
   if (slot < 2 || slot > 6 || !Number.isInteger(slot)) {
-    ElMessage.error(`详情图 slot 必须在 2-6 之间 (当前 ${slot})`)
+    ElMessage.error(t('admin.productformview.error.slot_out_of_range', { slot }))
     return
   }
   const input = e.target as HTMLInputElement
@@ -564,11 +570,11 @@ async function uploadDetailImage(slot: number, e: Event) {
   if (!isEdit.value) {
     pendingDetailFiles.value[slot] = file
     pendingDetailPreviews.value[slot] = URL.createObjectURL(file)
-    ElMessage.success(`详情图 slot ${slot} 已暂存，将随产品一起保存`)
+    ElMessage.success(t('admin.productformview.success.detail_image_staged', { slot }))
     return
   }
   if (!productAnchor.value) {
-    ElMessage.error('OEM NO 1 缺失，无法上传图片')
+    ElMessage.error(t('admin.productformview.error.oem_no1_missing'))
     return
   }
   if (uploading.value) return
@@ -580,7 +586,7 @@ async function uploadDetailImage(slot: number, e: Event) {
     const r = await imageApi.uploadDetail(productAnchor.value, slot, file, (p) => {
       uploadProgress.value = p
     })
-    ElMessage.success(`详情图 slot ${slot} 上传成功`)
+    ElMessage.success(t('admin.productformview.string.slot_slot_uploaded', { slot }))
     images.value[slot] = { slot, imageKey: r.imageKey, imageUrl: r.imageUrl, oemNo3: null, imageRole: 'detail' }
   } catch {
     // 已被拦截器
@@ -600,7 +606,7 @@ async function removePrimaryImage() {
   try {
     await imageApi.remove(productAnchor.value, 'primary', 1)
     delete images.value[1]
-    ElMessage.success('主图已删除')
+    ElMessage.success(t('admin.productformview.success.main_image_deleted'))
   } catch {
     // 已被拦截器
   } finally {
@@ -617,7 +623,7 @@ async function removeDetailImage(slot: number) {
   try {
     await imageApi.remove(productAnchor.value, 'detail', slot)
     delete images.value[slot]
-    ElMessage.success(`详情图 slot ${slot} 已删除`)
+    ElMessage.success(t('admin.productformview.string.slot_slot_deleted', { slot }))
   } catch {
     // 已被拦截器
   } finally {
@@ -631,7 +637,7 @@ async function toggleDimension(slot: number, imageRole: 'primary' | 'detail', sh
   try {
     const r = await imageApi.setDimension(productAnchor.value, imageRole, slot, !!show)
     if (images.value[slot]) images.value[slot].showDimension = !!r.showDimension
-    ElMessage.success(show ? '已开启尺寸标注线' : '已关闭尺寸标注线')
+    ElMessage.success(show ? t('admin.productformview.success.dim_line_on') : t('admin.productformview.success.dim_line_off'))
   } catch {
     // 已被拦截器
   }
@@ -659,8 +665,8 @@ onBeforeUnmount(() => {
   <div class="p-3 w-full" v-loading="loading" data-testid="full-product-form">
     <div class="flex items-center gap-2 mb-3">
       <el-button v-if="!props.embedded" @click="router.back()" size="small">{{ t('common.back') }}</el-button>
-      <el-button v-else @click="emit('cancel')" size="small">取消</el-button>
-      <h1 class="text-lg font-medium">{{ props.embedded ? '完整产品信息' : (isEdit ? (productId == null ? t('admin.productformview.string.product_not_found') : t('admin.productformview.string.edit_product_id', { id: productId })) : t('admin.productformview.templatetext.add_product')) }}</h1>
+      <el-button v-else @click="emit('cancel')" size="small">{{ t('common.cancel') }}</el-button>
+      <h1 class="text-lg font-medium">{{ props.embedded ? t('admin.productformview.string.full_product_info') : (isEdit ? (productId == null ? t('admin.productformview.string.product_not_found') : t('admin.productformview.string.edit_product_id', { id: productId })) : t('admin.productformview.templatetext.add_product')) }}</h1>
       <div class="flex-1" />
       <el-button type="primary" @click="save" :loading="saving">{{ t('common.save') }}</el-button>
     </div>

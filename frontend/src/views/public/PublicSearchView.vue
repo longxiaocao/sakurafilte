@@ -54,15 +54,16 @@ const pageSize = ref(20)
 
 // 字段定义 — 集中维护 label / placeholder / key / typeaheadField, 模板循环用
 //   typeaheadField: 后端 /api/public/typeahead/{field} 的 field 名 (kebab-case)
-const fields = [
+// placeholder 走 i18n: 用 computed 保证语言切换后即时更新 (模块级常量会冻结)
+const fields = computed(() => [
   { key: 'oemBrand',     label: 'OEM Brand',      placeholder: 'e.g. MANN, Bosch, CAT',  typeaheadField: 'oem-brand' },
-  { key: 'oemNo3',       label: 'OEM 3 NO.',      placeholder: 'e.g. 207-60... (交叉引用)', typeaheadField: 'oem-no3' },
+  { key: 'oemNo3',       label: 'OEM 3 NO.',      placeholder: t('pub.phOemNo3'),        typeaheadField: 'oem-no3' },
   { key: 'machineBrand', label: 'Machine Brand',  placeholder: 'e.g. Caterpillar, JCB',  typeaheadField: 'machine-brand' },
-  { key: 'machineModel', label: 'Machine Model',  placeholder: '机型',                   typeaheadField: 'machine-model' },
-  { key: 'modelName',    label: 'Model Name',     placeholder: '型号名',                 typeaheadField: 'model-name' },
-  { key: 'engineBrand',  label: 'Engine Brand',   placeholder: '发动机品牌',             typeaheadField: 'engine-brand' },
-  { key: 'engineType',   label: 'Engine Type',    placeholder: '发动机型号',             typeaheadField: 'engine-type' }
-] as const
+  { key: 'machineModel', label: 'Machine Model',  placeholder: t('pub.phMachineModel'),  typeaheadField: 'machine-model' },
+  { key: 'modelName',    label: 'Model Name',     placeholder: t('pub.phModelName'),     typeaheadField: 'model-name' },
+  { key: 'engineBrand',  label: 'Engine Brand',   placeholder: t('pub.phEngineBrand'),   typeaheadField: 'engine-brand' },
+  { key: 'engineType',   label: 'Engine Type',    placeholder: t('pub.phEngineType'),    typeaheadField: 'engine-type' }
+] as const)
 
 // ===== typeahead 候选项 (快速输入优化: 取消 300ms debounce, 改为立即查) =====
 //   WHY: 用户体验优先 — 输入即下拉, 不再等 300ms
@@ -120,7 +121,7 @@ function highlight(text: string | null | undefined, keyword: string): string {
 // 高亮词: 优先 fuzzy 框; 否则任一字段的表单值
 const highlightKeyword = computed(() => {
   if (fuzzy.value.trim()) return fuzzy.value.trim()
-  const filled = fields.find(f => form[f.key])
+  const filled = fields.value.find(f => form[f.key])
   return filled ? String(form[filled.key] ?? '') : ''
 })
 
@@ -158,7 +159,7 @@ const hasCondition = computed(() => !allEmpty.value || !!fuzzy.value.trim())
 
 // 当前填了几个字段 — 显示在结果区顶部
 const filledCount = computed(() =>
-  fields.reduce((acc, f) => acc + (form[f.key] ? 1 : 0), 0)
+  fields.value.reduce((acc, f) => acc + (form[f.key] ? 1 : 0), 0)
 )
 
 // ===== URL 双向同步 =====
@@ -179,7 +180,7 @@ function syncFormFromUrl() {
 
 function syncUrlFromForm() {
   const q: Record<string, string> = {}
-  for (const f of fields) {
+  for (const f of fields.value) {
     if (form[f.key]) q[f.key] = form[f.key]
   }
   if (page.value > 1) q.page = String(page.value)
@@ -281,7 +282,7 @@ async function doSearch() {
   } catch (e: any) {
     // 被新请求取消 (AbortError): 静默, 不覆盖 loading/结果
     if (e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED') return
-    lastError.value = e?.problem?.detail || e?.response?.data?.detail || e?.response?.data?.error || e?.message || '搜索失败'
+    lastError.value = e?.problem?.detail || e?.response?.data?.detail || e?.response?.data?.error || e?.message || t('pub.searchFailed')
     results.value = []
     total.value = 0
     totalPages.value = 0
@@ -317,7 +318,7 @@ watch(page, () => {
 })
 
 function clearAll() {
-  for (const f of fields) form[f.key] = ''
+  for (const f of fields.value) form[f.key] = ''
   fuzzy.value = ''
   results.value = []
   total.value = 0
@@ -371,14 +372,14 @@ function addCatalogToCompare(row: PublicSearchHit, event?: Event) {
 // ===== SEO meta =====
 let ogTags: HTMLMetaElement[] = []
 function applySeo() {
-  const filled = fields.filter(f => form[f.key]).map(f => `${f.label}=${form[f.key]}`).join(', ')
+  const filled = fields.value.filter(f => form[f.key]).map(f => `${f.label}=${form[f.key]}`).join(', ')
   const title = filled
-    ? `搜索: ${filled.slice(0, 60)} - SakuraFilter`
-    : '产品搜索 - SakuraFilter'
+    ? t('pub.seoTitleWithKeyword', { keyword: filled.slice(0, 60) })
+    : t('pub.seoTitleDefault')
   document.title = title
   ensureMeta('description', filled
-    ? `共 ${total.value} 条结果 (${elapsedMs.value}ms). ${filled}`
-    : '多字段模糊搜索滤芯产品')
+    ? t('pub.seoDescWithTotal', { total: total.value, ms: elapsedMs.value, filled })
+    : t('pub.seoDescDefault'))
 }
 function ensureMeta(name: string, content: string) {
   let el = document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)

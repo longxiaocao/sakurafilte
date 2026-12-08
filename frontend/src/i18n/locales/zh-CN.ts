@@ -747,9 +747,21 @@ export default {
       },
     },
     productformview: {
+      confirm: {
+        oem3_switch_title: '切换主图 OEM 3',
+        oem3_switch_body: '切换 OEM 3 将导致现有主图 (关联 OEM 3: {oem3}) 不再匹配。\n'
+          + '旧主图不会自动删除, 重新上传会以新 OEM 3 命名写入新文件。\n'
+          + '是否继续切换?',
+        continue_switch: '继续切换',
+      },
       error: {
         data_has_been_modified_by: '数据已被其他管理员修改, 请刷新后重试',
         product_already_exists_please: '产品已存在, 请检查 OEM 号',
+        mr1_format: 'MR.1 必须为 1-10 位字母+数字',
+        load_failed: '产品加载失败',
+        validation_failed: '表单校验未通过，请检查 OEM NO 1 和 MR.1 格式',
+        oem_no1_missing: 'OEM NO 1 缺失，无法上传图片',
+        slot_out_of_range: '详情图 slot 必须在 2-6 之间 (当前 {slot})',
 
 
 
@@ -797,8 +809,8 @@ export default {
       string: {
         by_modify: '已被修改',
         by_user_modify: '已被其他用户修改',
-        slot_slot_uploaded: 'Slot {slot} 上传成功',
-        slot_slot_deleted: 'Slot {slot} 已删除',
+        slot_slot_uploaded: '详情图 slot {slot} 上传成功',
+        slot_slot_deleted: '详情图 slot {slot} 已删除',
         edit_product_id: '编辑产品 #{id}',
         product_not_found: '产品不存在',
         cross_reference_count: '② 交叉引用 ({count})',
@@ -807,10 +819,27 @@ export default {
         add_machine_app: '+ 添加车型',
         back_to_list: '返回列表',
         load_failed_subtitle: '无法加载产品数据, 请重试或返回列表',
+        restore: '恢复',
+        discard: '放弃',
+        conflict_recover_title: '数据冲突恢复',
+        restore_draft: '恢复草稿',
+        discard_draft: '放弃草稿',
+        draft_confirm_body: '检测到本地草稿 (您之前填写的数据), 是否恢复?'
+          + '点击"恢复"将用草稿覆盖当前表单, 点击"放弃"将加载服务器最新数据',
+        full_product_info: '完整产品信息',
       },
       success: {
         saved: '已保存',
         created: '已创建',
+        oem3_switched: '已切换 OEM 3, 请重新上传主图以匹配新关联',
+        draft_restored: '已恢复本地草稿, 请检查后重新保存',
+        draft_discarded: '已放弃本地草稿, 加载服务器最新数据',
+        main_image_staged: '主图已暂存，将随产品一起保存',
+        main_image_uploaded: '主图上传成功',
+        main_image_deleted: '主图已删除',
+        detail_image_staged: '详情图 slot {slot} 已暂存，将随产品一起保存',
+        dim_line_on: '已开启尺寸标注线',
+        dim_line_off: '已关闭尺寸标注线',
       },
       templatetext: {
         add_product: '新增产品',
@@ -823,6 +852,7 @@ export default {
       },
       warning: {
         please_first_save_product_then: '请先保存产品再上传图片',
+        select_oem3_first: '请先选择主图关联的 OEM 3',
       },
     },
     productname1sview: {
@@ -1509,6 +1539,42 @@ export default {
   },
   // V24-F103 i18n 残留修复: DictManagerLayout 表头/状态/按钮/aria-label
   pub: {
+    // 产品字段标签单源真相: 对比面板 / 产品详情 / 聚合搜索 / 后台表单共用
+    //   避免同一字段在各页各写一份中文 (历史上已漂移过)
+    fields: {
+      basic: '基础',
+      bypassHr: '旁通 HR',
+      bypassLr: '旁通 LR',
+      bypassPressure: '旁通压力',
+      cartonHeightMm: '箱高 (mm)',
+      cartonLengthMm: '箱长 (mm)',
+      cartonWidthMm: '箱宽 (mm)',
+      collapsePressureBar: '耐压 (bar)',
+      crossRef: 'CrossRef / 车型',
+      d7Thread: 'D7 螺纹',
+      d8Thread: 'D8 螺纹',
+      efficiency1: '效率 1',
+      efficiency2: '效率 2',
+      machineApps: '适配车型',
+      media: '介质',
+      mediaModel: '介质型号',
+      noBypassValves: '旁通阀数',
+      noCheckValves: '单向阀数',
+      oem2: 'OEM 2',
+      oemNo: 'OEM 编号',
+      packaging: '包装',
+      performance: '性能',
+      productName1: '产品名 1',
+      productName2: '产品名 2',
+      qtyPerCarton: '箱/件',
+      sealingMaterial: '密封材料',
+      sizeMm: '尺寸 (mm)',
+      tempRange: '温度范围',
+      type: '类型',
+      volumePerCartonM3: '箱体积 (m³)',
+      weightKgs: '重量 (kg)',
+      xref: 'OEM 交叉引用'
+    },
     action: '操作',
     addBelow: '请在下方“未匹配”区域添加产品',
     addCompare: '加入对比',
@@ -1531,6 +1597,23 @@ export default {
     batchPasteExcel: '批量粘贴 (Excel)',
     batchPasteHint: '支持每行一个 / tab 分列 / 逗号 / 分号, 自动 trim + 去重',
     batchPasteTitle: '批量粘贴 OEM 查询 (Excel 多行)',
+
+    phOemNo2: '产品自身 OEM 2 编号',
+    phOemNo3: 'e.g. 207-60... (交叉引用)',
+    phMachineModel: '机型',
+    phModelName: '型号名',
+    phEngineBrand: '发动机品牌',
+    phEngineType: '发动机型号',
+    batchPasteRequired: '请粘贴 OEM 编号',
+    batchTooMany: '最多 500 个 OEM, 当前 {count}',
+    batchQueryFailed: '批量查询失败',
+    quickAddNeedLogin: '快捷添加需要管理员登录, 正在跳转登录页',
+    aggDegraded: '聚合搜索 API 暂不可用, 已降级到基础搜索 (不展示 OEM 交叉引用详情)',
+    searchFailed: '搜索失败',
+    seoTitleWithKeyword: '搜索: {keyword} - SakuraFilter',
+    seoTitleDefault: '产品搜索 - SakuraFilter',
+    seoDescWithTotal: '共 {total} 条结果 ({ms}ms). {filled}',
+    seoDescDefault: '多字段模糊搜索滤芯产品',
     batchRetry: '重新批量查询',
     batchTitle: '批量查询结果',
     brand: '品牌',
