@@ -55,26 +55,27 @@ jobs:
         with:
           python-version: '3.12'
 
+      # 2026-12-08: 计划任务托管的 runner 里 bash 会解析到 System32 的 WSL relay
+      # (execvpe(/bin/bash) failed), 且计划任务不刷新用户 PATH。改用 runner 原生 shell。
       - name: 确保依赖栈运行
-        shell: bash
+        shell: pwsh
         run: |
-          cd "${{ github.event.inputs.perf_dir || 'F:/sakurafilter-perf' }}"
-          # overlay 优先取仓库内版本 (随代码演进, 避免本机副本长期漂移导致端口/配置失配);
-          # 本机目录没有时回退到本机副本。
-          if [ -f "$GITHUB_WORKSPACE/docker-compose.perf.yml" ]; then
-            cp "$GITHUB_WORKSPACE/docker-compose.perf.yml" ./docker-compose.perf.yml
-            cp "$GITHUB_WORKSPACE/prometheus.perf.yml" ./prometheus.perf.yml
-            echo "使用仓库内 perf overlay"
-          else
-            echo "使用本机 perf overlay"
-          fi
+          Set-Location "${{ github.event.inputs.perf_dir || 'F:/sakurafilter-perf' }}"
+          # overlay 优先取仓库内版本 (随代码演进, 避免本机副本长期漂移导致端口/配置失配)
+          if (Test-Path "$env:GITHUB_WORKSPACE/docker-compose.perf.yml") {
+            Copy-Item "$env:GITHUB_WORKSPACE/docker-compose.perf.yml" ./docker-compose.perf.yml -Force
+            Copy-Item "$env:GITHUB_WORKSPACE/prometheus.perf.yml" ./prometheus.perf.yml -Force
+            Write-Host "使用仓库内 perf overlay"
+          } else {
+            Write-Host "使用本机 perf overlay"
+          }
           docker compose -p sakurafilter-perf -f docker-compose.yml -f docker-compose.perf.yml --env-file .env.perf up -d postgres minio meilisearch backend prometheus
-          echo "等待 backend healthy ..."
-          for i in $(seq 1 30); do
-            st=$(docker inspect -f '{{.State.Health.Status}}' sakurafilter-perf-backend-1 2>/dev/null)
-            [ "$st" = "healthy" ] && echo "backend healthy" && break
-            sleep 8
-          done
+          Write-Host "等待 backend healthy ..."
+          for ($i = 0; $i -lt 30; $i++) {
+            $st = docker inspect -f '{{.State.Health.Status}}' sakurafilter-perf-backend-1 2>$null
+            if ($st -eq 'healthy') { Write-Host "backend healthy"; break }
+            Start-Sleep -Seconds 8
+          }
 
       # 2026-12-08: perf 库是 spike-test 直建库, 曾静默漂移 (缺 026/039 与 050-055 的 8 个索引),
       # 导致门禁测的不是最新索引结构。每次门禁先跑 schema 闸门, 漂移即失败, 不再假绿。
@@ -87,21 +88,21 @@ jobs:
 
       - name: (可选) 重建并部署最新 backend
         if: ${{ github.event.inputs.rebuild_backend == 'true' }}
-        shell: bash
+        shell: pwsh
         run: |
-          cd "${{ github.event.inputs.code_dir || 'F:/sakurafilter-real' }}"
+          Set-Location "${{ github.event.inputs.code_dir || 'F:/sakurafilter-real' }}"
           docker build -t sakurafilter-backend:latest -f backend/Dockerfile backend
-          cd "${{ github.event.inputs.perf_dir || 'F:/sakurafilter-perf' }}"
+          Set-Location "${{ github.event.inputs.perf_dir || 'F:/sakurafilter-perf' }}"
           docker compose -p sakurafilter-perf -f docker-compose.yml -f docker-compose.perf.yml --env-file .env.perf up -d --force-recreate backend
 
       - name: 预热 (触发基数缓存/连接池)
-        shell: bash
+        shell: pwsh
         run: |
-          curl -s -X POST "${{ github.event.inputs.base_url || 'http://localhost:25148' }}/api/public/search/aggregate"             -H 'Content-Type: application/json'             -d '{"page":1,"pageSize":20,"q":"oil","tolerance":5}' > /dev/null
-          sleep 2
+          curl.exe -s -X POST "${{ github.event.inputs.base_url || 'http://localhost:25148' }}/api/public/search/aggregate" -H "Content-Type: application/json" -d '{"page":1,"pageSize":20,"q":"oil","tolerance":5}' | Out-Null
+          Start-Sleep -Seconds 2
 
       - name: 运行回归检测
-        shell: bash
+        shell: pwsh
         env:
           BASE_URL: ${{ github.event.inputs.base_url || 'http://localhost:25148' }}
         run: python spike-test/perf_regression.py --rounds 10
@@ -118,5 +119,5 @@ jobs:
 
       - name: 结果摘要
         if: always()
-        shell: bash
-        run: cat spike-test/perf_regression_report.md
+        shell: pwsh
+        run: Get-Content spike-test/perf_regression_report.md
