@@ -76,6 +76,15 @@ jobs:
             sleep 8
           done
 
+      # 2026-12-08: perf 库是 spike-test 直建库, 曾静默漂移 (缺 026/039 与 050-055 的 8 个索引),
+      # 导致门禁测的不是最新索引结构。每次门禁先跑 schema 闸门, 漂移即失败, 不再假绿。
+      - name: perf 库 schema 闸门 (防漂移)
+        shell: pwsh
+        run: |
+          ./scripts/preflight-schema-check.ps1 `
+            -Container sakurafilter-perf-postgres-1 `
+            -Database spike_test_v3 -User postgres
+
       - name: (可选) 重建并部署最新 backend
         if: ${{ github.event.inputs.rebuild_backend == 'true' }}
         shell: bash

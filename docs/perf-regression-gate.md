@@ -330,12 +330,87 @@ SizeLimit = 50_000 条, TTL = 3 分钟, 键 = enrich:{mr_1}
 
 ### 8.7 遗留与后续
 
-- perf 库仍**没有 `__sakura_migrations` 登记表**（它是 spike-test 脚本直接建的库，不是迁移链产物）。
-  本次已手工补齐 026/039 两个对象；后续若要系统对齐，应给 perf 库补一次完整迁移链登记。
 - **schema 修复已验证**：修复后触发一次全量索引重建（`POST /api/admin/etl/reindex-all`），
   后端 `BuildMr1DocumentAsync 失败` 计数 = **0**（修复前同一操作 22,230 次失败），
   Meili `products` / `products_v3` 索引各 22,229 文档，与 `products` 表行数一致。
   重建后再跑门禁：c100 P95 = 87.3ms，服务端 P95 = 5.1ms，仍全绿。
-- c50 相对 c10 仍有一次台阶（25.9ms vs 4.6ms），推测是 100 线程 Python 客户端的 GIL 竞争；
-  服务端直方图未见对应拐点，暂不作为服务端问题跟踪。
 - 百万行仍受限于本机 23.4GB 内存（见第六章），需独立性能机，见第五章。
+
+### 8.8 perf 库迁移链登记与 schema 全量对齐（2026-12-08）
+
+上一节遗留的两项都已闭环，方法如下（可复用到任何"spike-test 直建库"）。
+
+**登记链。** perf 库原先没有 `__sakura_migrations`。取生产库 51 条 basename 作为基准，
+在 perf 库建同构表后全部登记；再跑仓库自带闸门
+（`scripts/preflight-schema-check.ps1 -Container sakurafilter-perf-postgres-1 -Database spike_test_v3`）：
+
+```
+[OK] 迁移登记完整 (51/51 已在 __sakura_migrations)
+[OK] 迁移声明的表全部存在 (27 张)
+[OK] 迁移声明的列全部存在 (8 列)
+[PASS] 部署前 schema 闸门通过
+```
+
+**补齐对象。** 登记前先用 pg_dump(schema-only) 对两库做机械比对，发现的不只是 026/039：
+
+| 差异类别 | 补齐前 perf 缺 | 来源 |
+|---|---|---|
+| 对象（表/视图/函数/序列） | 39 个 | 030–034 staging 体系、044–061 catalog 函数与产品族视图 |
+| 列 | 2 个 | 059 `product_family_source` / 060 `unclassified_reason` |
+| **索引** | **10 个** | 含 050–055 的 `idx_oem_catalog_apps_machine_covering`、两条字典 trgm、`ix_dead_letter_*`、`ix_product_history_paging` |
+| 登记 | 51 条全缺 | — |
+
+也就是说：在补齐之前，**perf 门禁根本没测到最近几轮提交的索引优化**。
+补齐是从生产库 dump 中按对象块机械提取 DDL 后重放（只取 CREATE/ALTER，不跑迁移脚本里的
+TRUNCATE/数据回填），重放后两库对象 **141/141**、列 **593/593** 零差异。
+
+**唯一有意例外**：`public.products.uq_products_oem_normalized` 唯一索引**不能加**——
+perf 造数里有 **4,067 组重复 `oem_no_normalized`**（生产无重复）。加了会直接失败，
+故作为环境差异记录，不掩盖。另外 `__EFMigrationsHistory` 的主键索引名只是大小写不同
+（`PK_...` vs `pk_...`），语义等价。
+
+补齐索引后门禁复测：**c100 P95 = 81.2ms**（此前 87.3ms），服务端 P95 = 5.9ms，全绿。
+
+### 8.9 c50 台阶的真正来源（推翻 GIL 推测）
+
+§8.7 曾把 c50 相对 c10 的台阶"推测为 Python GIL 竞争"。**该推测经实测被推翻**：
+
+| 客户端 | c10 P95 | c50 P95 |
+|---|---|---|
+| 多线程（同进程 50 线程） | 6.9ms | **29.0ms** |
+| 多进程（50 个独立 worker，各一条连接，无共享 GIL） | 9.1ms | **32.8ms** |
+
+换成多进程反而略慢 ⇒ GIL 不是主因。再按"响应体大小"分层测同一服务端：
+
+| 并发 | `/health/live`（18 B） | `pageSize=1`（9.5 KB） | `pageSize=20`（90 KB） |
+|---|---|---|---|
+| c10 | 4.3ms | 70.5ms（单次抖动） | 55.8ms（单次抖动） |
+| c50 | **13.3ms** | 23.0ms | 26.5ms |
+| c100 | **23.4ms** | 29.8ms | 46.1ms |
+
+关键事实：**18 字节的健康检查在 c50 就有 13.3ms、c100 有 23.4ms**，
+而同一时刻服务端直方图 mean=2.6ms / P95=5.9ms。这说明台阶的约一半来自
+**客户端线程调度 + Docker/WSL2 端口转发网关**这一层，是压测机的固有地板；
+剩余部分才是 90KB 响应体的传输。c10 那两行 P95 高于 c50 是 200 次样本里的单点抖动
+（max 99.7ms），不代表稳态。
+
+结论：**不需要为 c50 台阶改服务端代码**。门禁的判读规则因此再补一条：
+看 `health` 同行并发的地板，若搜索 P95 与地板同步上移，先怀疑压测机争用（构建、其他压测、Docker 网关），
+而不是应用回归。
+
+### 8.10 2026-12-08 定时调度未触发（外部依赖）
+
+截至北京时间 12:28，`gh api repos/longxiaocao/sakurafilte/actions/runs?event=schedule`
+返回的最新一条仍是 `2026-12-07T03:32:00Z`，**12-08 当天没有任何 schedule run 被创建**。
+逐项排除本地原因：
+
+- workflow state = `active`，`.github/workflows/perf-regression.yml` 里 `cron: '17 22 * * *'` 仍在；
+- 默认分支 = `master`，与 workflow 所在分支一致；
+- `gh api .../actions/runners` → `sakura-perf-runner status=online busy=false`；
+- 同日 `workflow_dispatch` 47950059440 = success / c100 98.2ms，证明门控链路本身完好；
+- 本地直接跑 `perf_regression.py` 亦全绿（c100 81.2ms）。
+
+结论：这是 **GitHub 侧 cron 延迟或漏调度**，本地 runner 与门控代码均无故障。
+GitHub 对 scheduled workflow 不保证准时（历史上已观测到约 5 小时漂移），
+因此判断"今天有没有跑"必须查 API，不能按北京时间 06:17 推断；
+需要即时结果时用 `workflow_dispatch` 手动触发。
