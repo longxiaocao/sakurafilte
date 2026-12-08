@@ -40,7 +40,7 @@ describe('产品管理路由契约', () => {
     expect(view).toContain('oemCatalogApi.removeImage')
     expect(api).toContain("/admin/oem-catalog/products/images/${encodeURIComponent(oemNo1)}")
     expect(view).toContain('overrideRowVersion')
-    expect(view).toContain('MR.1 当前为空且不可编辑')
+    expect(view).toContain("t('admin.productsview.string.mr1_readonly')")
     for (const field of ['d7Thread', 'd8Thread', 'media', 'mediaModel']) {
       expect(view, `${field} should be visible by default`).toContain(`prop="${field}"`)
       expect(view, `${field} must not depend on the all-columns toggle`).not.toContain(`v-if="showAllColumns" prop="${field}"`)

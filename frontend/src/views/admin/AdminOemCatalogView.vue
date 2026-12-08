@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
@@ -61,7 +64,7 @@ async function load() {
       }
     }
   } catch (error: unknown) {
-    ElMessage.error(errorDetail(error, 'OEM 目录暂不可用'))
+    ElMessage.error(errorDetail(error, t('admin.oemcatalogview.unavailable')))
   } finally {
     loading.value = false
   }
@@ -85,7 +88,7 @@ async function openDetail(oemNo1: string) {
     applicationTotal.value = detail.value.machineApplicationCount
     await loadXrefs()
   }
-  catch (error: unknown) { ElMessage.error(errorDetail(error, '加载 OEM 详情失败')) }
+  catch (error: unknown) { ElMessage.error(errorDetail(error, t('admin.oemcatalogview.detail_load_failed'))) }
   finally { detailLoading.value = false }
 }
 async function loadXrefs() {
@@ -95,7 +98,7 @@ async function loadXrefs() {
     const result = await oemCatalogApi.xrefs(detail.value.oemNo1, { page: xrefPage.value, pageSize: detailListPageSize })
     xrefRows.value = result.items
     xrefTotal.value = result.total
-  } catch (error: unknown) { ElMessage.error(errorDetail(error, '加载交叉号失败')) }
+  } catch (error: unknown) { ElMessage.error(errorDetail(error, t('admin.oemcatalogview.xref_load_failed'))) }
   finally { xrefLoading.value = false }
 }
 async function loadApplications() {
@@ -105,7 +108,7 @@ async function loadApplications() {
     const result = await oemCatalogApi.applications(detail.value.oemNo1, { page: applicationPage.value, pageSize: detailListPageSize })
     applicationRows.value = result.items
     applicationTotal.value = result.total
-  } catch (error: unknown) { ElMessage.error(errorDetail(error, '加载机型适配失败')) }
+  } catch (error: unknown) { ElMessage.error(errorDetail(error, t('admin.oemcatalogview.machine_load_failed'))) }
   finally { applicationLoading.value = false }
 }
 function onDetailTabChange(tab: string | number) {
@@ -127,7 +130,7 @@ onMounted(load)
   <main class="p-4 max-w-7xl mx-auto" data-testid="oem-catalog-page">
     <div class="flex items-start justify-between gap-3 mb-4">
       <div><h1 class="text-lg font-medium">产品管理</h1><p class="text-sm text-[var(--color-text-muted)]">以 OEM NO 1 为唯一锚点；当前正式数据只读，MR.1 尚未定义。</p></div>
-      <el-button :loading="loading" circle aria-label="刷新" @click="load"><el-icon><Refresh /></el-icon></el-button>
+      <el-button :loading="loading" circle aria-:label="t('common.refresh')" @click="load"><el-icon><Refresh /></el-icon></el-button>
     </div>
     <section v-if="summary" class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-px bg-[var(--color-border)] hairline mb-4">
       <div v-for="item in [ ['OEM', summary.oemProductCount], ['有规格', summary.productWithSpecCount], ['交叉号', summary.crossReferenceCount], ['机型适配', summary.machineApplicationCount], ['MR.1 映射', summary.activeMr1MappingCount], ['发布批次', summary.lastPublishedBatchId ?? '-'] ]" :key="item[0]" class="bg-[var(--color-bg)] p-3">
@@ -135,7 +138,7 @@ onMounted(load)
       </div>
     </section>
     <section class="hairline p-3">
-      <div class="flex gap-2 mb-3"><el-input v-model="query" data-testid="oem-catalog-search" clearable placeholder="搜索 OEM NO 1 或产品名称" @keyup.enter="search"><template #prefix><el-icon><Search /></el-icon></template></el-input><el-button type="primary" @click="search">搜索</el-button></div>
+      <div class="flex gap-2 mb-3"><el-input v-model="query" data-testid="oem-catalog-search" clearable :placeholder="t('admin.oemcatalogview.search_placeholder')" @keyup.enter="search"><template #prefix><el-icon><Search /></el-icon></template></el-input><el-button type="primary" @click="search">搜索</el-button></div>
       <el-table v-loading="loading" :data="rows" row-key="oemNo1" @row-click="(row: OemCatalogProduct) => openDetail(row.oemNo1)">
         <el-table-column prop="oemNo1Display" label="OEM NO 1" min-width="170"><template #default="{ row }"><span class="font-mono">{{ row.oemNo1Display }}</span></template></el-table-column>
         <el-table-column prop="crossReferenceCount" label="交叉号" width="90" align="right" /><el-table-column prop="machineApplicationCount" label="机型" width="90" align="right" />

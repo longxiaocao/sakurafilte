@@ -95,7 +95,7 @@ onMounted(load)
         </div>
         <div>
           <div class="text-xs text-muted mb-1">Logo URL</div>
-          <el-input v-model="form.logoUrl" placeholder="https://.../logo.png (留空用默认)" size="small" />
+          <el-input v-model="form.logoUrl" :placeholder="t('admin.sitecontentview.logo_placeholder')" size="small" />
         </div>
       </div>
     </div>
@@ -103,9 +103,9 @@ onMounted(load)
     <!-- About / Contact -->
     <div class="hairline p-4 space-y-3">
       <div class="text-sm font-medium">{{ t('dict.pageTitles.site.about') }}</div>
-      <el-input v-model="form.about" type="textarea" :rows="5" placeholder="公司介绍 / 业务说明" />
+      <el-input v-model="form.about" type="textarea" :rows="5" :placeholder="t('admin.sitecontentview.about_placeholder')" />
       <div class="text-sm font-medium pt-2">{{ t('dict.pageTitles.site.contact') }}</div>
-      <el-input v-model="form.contact" type="textarea" :rows="5" placeholder="联系方式 / 地址 / 邮箱 / 电话" />
+      <el-input v-model="form.contact" type="textarea" :rows="5" :placeholder="t('admin.sitecontentview.contact_placeholder')" />
     </div>
 
     <!-- News 发布 -->
@@ -117,11 +117,11 @@ onMounted(load)
       <div v-if="news.length === 0" class="text-xs text-muted py-3 text-center">{{ t('dict.pageTitles.site.no_news') }}</div>
       <div v-for="(n, idx) in news" :key="n.id" class="hairline p-3 space-y-2">
         <div class="flex gap-2">
-          <el-input v-model="n.title" placeholder="新闻标题" size="small" class="flex-1" />
-          <el-input v-model="n.publishedAt" placeholder="发布日期" size="small" style="width: 140px" />
+          <el-input v-model="n.title" :placeholder="t('admin.sitecontentview.news_title_placeholder')" size="small" class="flex-1" />
+          <el-input v-model="n.publishedAt" :placeholder="t('admin.sitecontentview.news_date_placeholder')" size="small" style="width: 140px" />
           <el-button size="small" type="danger" plain @click="removeNews(idx)">{{ t('dict.pageTitles.site.delete') }}</el-button>
         </div>
-        <el-input v-model="n.body" type="textarea" :rows="3" placeholder="新闻正文" />
+        <el-input v-model="n.body" type="textarea" :rows="3" :placeholder="t('admin.sitecontentview.news_body_placeholder')" />
       </div>
     </div>
 

@@ -649,7 +649,7 @@ onBeforeUnmount(() => {
         <el-table-column prop="oemNo3" label="OEM NO 3" width="120" show-overflow-tooltip />
         <el-table-column prop="oem2" label="OEM 2" width="120" show-overflow-tooltip>
           <template #default="{ row }">
-            <span :title="row.oem2 ? '' : '本次三份导入文件均未提供 OEM 2'">{{ row.oem2 || '—' }}</span>
+            <span :title="row.oem2 ? '' : t('admin.productsview.string.no_oem2_hint')" >{{ row.oem2 || '—' }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="type" :label="t('common.action.type')" width="60" />
@@ -688,7 +688,7 @@ onBeforeUnmount(() => {
         </el-table-column>
         <el-table-column prop="mediaModel" label="MediaModel" width="110" show-overflow-tooltip>
           <template #default="{ row }">
-            <span :title="row.mediaModel ? '' : '原始三张表均未提供 MediaModel，仅可通过目录编辑补充'">{{ row.mediaModel || '—' }}</span>
+            <span :title="row.mediaModel ? '' : t('admin.productsview.string.no_media_model_hint')" >{{ row.mediaModel || '—' }}</span>
           </template>
         </el-table-column>
         <el-table-column v-if="showAllColumns" prop="qtyPerCarton" :label="t('common.action.carton_per_pcs')" width="60" align="right" />
@@ -725,32 +725,32 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <el-drawer v-model="catalogEditOpen" class="catalog-edit-drawer" data-testid="catalog-edit-drawer" title="编辑 OEM 目录覆盖值" size="min(720px, 96vw)" direction="rtl">
+    <el-drawer v-model="catalogEditOpen" class="catalog-edit-drawer" data-testid="catalog-edit-drawer" :title="t('admin.productsview.string.edit_override_title')" size="min(720px, 96vw)" direction="rtl">
       <el-skeleton v-if="catalogEditLoading" :rows="10" animated />
       <template v-else>
-        <el-alert type="info" :closable="false" class="mb-3" title="OEM NO 1 是唯一锚点，只读；MR.1 尚未定义，保持为空且不可编辑。" />
+        <el-alert type="info" :closable="false" class="mb-3" :title="t('admin.productsview.string.anchor_readonly_hint')" />
         <el-descriptions :column="1" border size="small" class="mb-4">
           <el-descriptions-item label="OEM NO 1"><span class="font-mono">{{ catalogEditOemNo1 }}</span></el-descriptions-item>
-          <el-descriptions-item label="MR.1">MR.1 当前为空且不可编辑</el-descriptions-item>
+          <el-descriptions-item label="MR.1">{{ t('admin.productsview.string.mr1_readonly') }}</el-descriptions-item>
         </el-descriptions>
         <el-tabs v-model="catalogEditTab" class="catalog-edit-tabs" data-testid="catalog-edit-tabs">
-        <el-tab-pane label="基础信息" name="basic">
+        <el-tab-pane :label="t('admin.productsview.string.tab_basic')" name="basic">
         <el-form label-position="top" size="small">
-          <el-form-item label="产品名 1"><el-input v-model="catalogEditForm.productName1" /></el-form-item>
+          <el-form-item :label="t('admin.productsview.string.product_name_1')"><el-input v-model="catalogEditForm.productName1" /></el-form-item>
           <el-form-item label="Type"><el-input v-model="catalogEditForm.type" /></el-form-item>
           <el-form-item label="OEM Brand"><el-input v-model="catalogEditForm.oemBrand" /></el-form-item>
           <el-form-item label="OEM NO 3"><el-input v-model="catalogEditForm.oemNo3" /></el-form-item>
           <el-form-item label="OEM 2"><el-input v-model="catalogEditForm.oem2" /></el-form-item>
         </el-form>
         </el-tab-pane>
-        <el-tab-pane label="尺寸" name="dimensions">
+        <el-tab-pane :label="t('admin.productsview.string.tab_dimensions')" name="dimensions">
         <el-form label-position="top" size="small">
           <div class="grid grid-cols-2 gap-2">
             <el-form-item v-for="key in ['d1','d2','d3','d4','h1','h2','h3','h4','d7','d8']" :key="key" :label="key.toUpperCase()"><el-input v-model="catalogEditForm[key]" /></el-form-item>
           </div>
         </el-form>
         </el-tab-pane>
-        <el-tab-pane label="性能" name="performance">
+        <el-tab-pane :label="t('admin.productsview.string.tab_performance')" name="performance">
         <el-form label-position="top" size="small">
           <div class="grid grid-cols-2 gap-2">
             <el-form-item label="Media"><el-input v-model="catalogEditForm.media" /></el-form-item>
@@ -759,28 +759,28 @@ onBeforeUnmount(() => {
             <el-form-item label="Efficiency 1"><el-input v-model="catalogEditForm.efficiency1" /></el-form-item>
             <el-form-item label="Efficiency 2"><el-input v-model="catalogEditForm.efficiency2" /></el-form-item>
           </div>
-          <el-form-item label="备注"><el-input v-model="catalogEditForm.remark" type="textarea" :rows="2" /></el-form-item>
+          <el-form-item :label="t('admin.productsview.string.remark')"><el-input v-model="catalogEditForm.remark" type="textarea" :rows="2" /></el-form-item>
         </el-form>
         </el-tab-pane>
-        <el-tab-pane label="图片" name="images">
+        <el-tab-pane :label="t('admin.productsview.string.tab_images')" name="images">
           <el-skeleton v-if="catalogEditImageLoading" :rows="4" animated />
           <div v-else class="grid grid-cols-3 gap-3">
             <div v-for="slot in [1,2,3,4,5,6]" :key="slot" class="hairline p-2">
-              <div class="text-xs text-muted mb-1">图片 {{ slot }}</div>
+              <div class="text-xs text-muted mb-1">{{ t('admin.productsview.string.image_slot', { slot }) }}</div>
               <img v-if="catalogEditImages.find((image) => image.slot === slot)" :src="catalogEditImages.find((image) => image.slot === slot)?.imageUrl" class="w-full h-24 object-contain bg-[var(--color-bg-hover)] mb-2" />
-              <div v-else class="h-24 flex items-center justify-center text-xs text-muted bg-[var(--color-bg-hover)] mb-2">暂无图片</div>
+              <div v-else class="h-24 flex items-center justify-center text-xs text-muted bg-[var(--color-bg-hover)] mb-2">{{ t('admin.productsview.string.no_image') }}</div>
               <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="catalogEditImageSaving" @change="uploadCatalogImage(slot, $event)" class="text-xs w-full" />
-              <el-button v-if="catalogEditImages.some((image) => image.slot === slot)" text type="danger" size="small" :loading="catalogEditImageSaving" @click="removeCatalogImage(slot)">删除</el-button>
+              <el-button v-if="catalogEditImages.some((image) => image.slot === slot)" text type="danger" size="small" :loading="catalogEditImageSaving" @click="removeCatalogImage(slot)">{{ t('common.delete') }}</el-button>
             </div>
           </div>
         </el-tab-pane>
         </el-tabs>
         <el-form label-position="top" size="small">
-          <el-form-item label="保存原因"><el-input v-model="catalogEditReason" placeholder="请说明本次人工覆盖原因" /></el-form-item>
+          <el-form-item :label="t('admin.productsview.string.save_reason')"><el-input v-model="catalogEditReason" :placeholder="t('admin.productsview.string.save_reason_placeholder')" /></el-form-item>
         </el-form>
         <div class="flex justify-end gap-2 mt-4">
-          <el-button @click="catalogEditOpen = false">取消</el-button>
-          <el-button type="primary" :loading="catalogEditSaving" @click="saveCatalogEdit">保存覆盖值</el-button>
+          <el-button @click="catalogEditOpen = false">{{ t('common.cancel') }}</el-button>
+          <el-button type="primary" :loading="catalogEditSaving" @click="saveCatalogEdit">{{ t('admin.productsview.string.save_override') }}</el-button>
         </div>
       </template>
     </el-drawer>
@@ -793,7 +793,7 @@ onBeforeUnmount(() => {
       <div class="px-3 py-2 hairline-b bg-[var(--color-bg-hover)]">
         <div class="grid grid-cols-4 gap-2 items-end">
           <div>
-            <div class="text-xs text-muted mb-1">类型</div>
+            <div class="text-xs text-muted mb-1">{{ t('admin.productsview.string.col_type') }}</div>
             <el-select v-model="historyFilter.changeType" :placeholder="t('common.field.all')" clearable size="small" @change="reloadCurrentHistory">
               <el-option :label="t('common.field.all')" value="" />
               <el-option label="create" value="create" />
@@ -803,7 +803,7 @@ onBeforeUnmount(() => {
             </el-select>
           </div>
           <div>
-            <div class="text-xs text-muted mb-1">开始</div>
+            <div class="text-xs text-muted mb-1">{{ t('admin.productsview.string.history_start') }}</div>
             <el-date-picker
               v-model="historyFilter.since"
               type="datetime"
@@ -814,7 +814,7 @@ onBeforeUnmount(() => {
             />
           </div>
           <div>
-            <div class="text-xs text-muted mb-1">结束</div>
+            <div class="text-xs text-muted mb-1">{{ t('admin.productsview.string.history_end') }}</div>
             <el-date-picker
               v-model="historyFilter.until"
               type="datetime"
@@ -825,7 +825,7 @@ onBeforeUnmount(() => {
             />
           </div>
           <div>
-            <div class="text-xs text-muted mb-1">条数</div>
+            <div class="text-xs text-muted mb-1">{{ t('admin.productsview.string.history_count') }}</div>
             <el-select v-model.number="historyFilter.limit" size="small" @change="reloadCurrentHistory">
               <el-option :value="20" label="20" />
               <el-option :value="50" label="50" />
@@ -836,16 +836,16 @@ onBeforeUnmount(() => {
         </div>
         <div class="mt-2 text-xs text-muted flex items-center gap-2">
           <!-- Day 9.3: total 反映筛选后真实总数, 不受 limit 影响 -->
-          <span>共 <b class="text-fg">{{ historyTotal }}</b> 条
-            <span v-if="historyTotal > historyItems.length" class="text-muted">(本页 {{ historyItems.length }} / 限制 {{ historyFilter.limit }})</span>
+          <span>{{ t('admin.productsview.string.history_total', { total: historyTotal }) }}
+            <span v-if="historyTotal > historyItems.length" class="text-muted">{{ t('admin.productsview.string.history_page_hint', { shown: historyItems.length, limit: historyFilter.limit }) }}</span>
           </span>
-          <span v-if="historyLoading">加载中...</span>
-          <el-button size="small" text @click="resetHistoryFilter">重置</el-button>
+          <span v-if="historyLoading">{{ t('admin.productsview.string.loading_dots') }}</span>
+          <el-button size="small" text @click="resetHistoryFilter">{{ t('admin.productsview.string.reset') }}</el-button>
         </div>
       </div>
 
       <div class="p-3" v-loading="historyLoading">
-        <div v-if="historyItems.length === 0" class="text-center text-muted py-8">暂无历史</div>
+        <div v-if="historyItems.length === 0" class="text-center text-muted py-8">{{ t('admin.productsview.string.no_history') }}</div>
         <el-timeline v-else>
           <el-timeline-item
             v-for="h in historyItems"
@@ -882,14 +882,14 @@ onBeforeUnmount(() => {
         <!-- P-Admin-UX v3: 历史表无 width 弹性列 (fixed 模式下自动填充剩余空间) -->
         <el-table-column label="" />
       </el-table>
-            <div v-else class="text-xs text-muted">无字段级变更</div>
+            <div v-else class="text-xs text-muted">{{ t('admin.productsview.string.no_field_change') }}</div>
           </el-timeline-item>
         </el-timeline>
         <!-- Day 9.4: cursor 加载更多 (keyset 翻页) -->
         <div v-if="historyHasMore" class="text-center mt-3">
-          <el-button :loading="historyLoading" @click="loadMoreHistory">加载更多</el-button>
+          <el-button :loading="historyLoading" @click="loadMoreHistory">{{ t('admin.productsview.string.load_more') }}</el-button>
         </div>
-        <div v-else-if="historyItems.length > 0" class="text-center text-xs text-muted mt-3">已到底</div>
+        <div v-else-if="historyItems.length > 0" class="text-center text-xs text-muted mt-3">{{ t('admin.productsview.string.all_loaded') }}</div>
       </div>
     </el-drawer>
   </div>

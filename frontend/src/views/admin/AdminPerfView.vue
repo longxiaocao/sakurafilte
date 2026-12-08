@@ -197,7 +197,7 @@ function fmtTime(ts: string | null): string {
       <div>
         <h1 class="text-lg font-medium">{{ t('dict.pageTitles.perf') }}</h1>
         <p class="text-xs text-muted">
-          P5.5 后端性能埋点 — P50/P95/P99 + 错误率 + 健康探针 + Token 轮转状态
+          {{ t('admin.perfview.string.subtitle') }}
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -259,12 +259,12 @@ function fmtTime(ts: string | null): string {
 
     <!-- 性能指标卡片 -->
     <section class="hairline p-4 mb-3">
-      <h2 class="text-base font-medium mb-3">响应时间 (最近 {{ perf?.sampleCount ?? 0 }} 条样本)</h2>
+      <h2 class="text-base font-medium mb-3">{{ t('admin.perfview.string.response_time', { count: perf?.sampleCount ?? 0 }) }}</h2>
       <!-- V24-F100 (P2-2, 规则 8): 首屏加载用骨架屏, 加载失败用重试按钮 -->
       <SkeletonCard v-if="loading && !perf" variant="list" :count="4" height="80px" />
       <div v-else-if="perf" class="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div class="hairline p-3">
-          <div class="text-xs text-muted mb-1">P50 (中位数)</div>
+          <div class="text-xs text-muted mb-1">{{ t('admin.perfview.string.p50_median') }}</div>
           <div class="text-xl font-medium">{{ perf.p50Ms.toFixed(1) }}<span class="text-xs ml-1">ms</span></div>
         </div>
         <div class="hairline p-3">
@@ -281,7 +281,7 @@ function fmtTime(ts: string | null): string {
         </div>
       </div>
       <div v-else class="text-sm text-muted py-4 text-center">
-        <div class="mb-2">暂无数据</div>
+        <div class="mb-2">{{ t('common.noData') }}</div>
         <button class="text-xs hairline px-3 py-1 hover:bg-[var(--color-bg-hover)]" @click="refreshAll">
           {{ t('admin.perfview.templatetext.refresh') }}
         </button>
@@ -293,7 +293,7 @@ function fmtTime(ts: string | null): string {
           <div class="text-base font-medium">{{ perf.totalRequests.toLocaleString() }}</div>
         </div>
         <div class="hairline p-3">
-          <div class="text-xs text-muted mb-1">错误请求</div>
+          <div class="text-xs text-muted mb-1">{{ t('admin.perfview.string.error_requests') }}</div>
           <div class="text-base font-medium">{{ perf.errorRequests.toLocaleString() }}</div>
         </div>
         <div class="hairline p-3">
@@ -325,23 +325,23 @@ function fmtTime(ts: string | null): string {
 
     <!-- Token 轮转状态 -->
     <section class="hairline p-4 mb-3">
-      <h2 class="text-base font-medium mb-3">X-Admin-Token 轮转状态</h2>
+      <h2 class="text-base font-medium mb-3">{{ t('admin.perfview.string.token_rotation') }}</h2>
       <!-- V24-F100 (P2-2, 规则 8): 首屏加载用骨架屏, 加载失败用重试 -->
       <SkeletonCard v-if="loading && !auth" variant="list" :count="3" height="60px" />
       <div v-else-if="auth" class="grid grid-cols-2 md:grid-cols-3 gap-3">
         <div class="hairline p-3">
           <div class="text-xs text-muted mb-1">{{ t('admin.perfview.string.current_token') }} </div>
           <div class="text-base font-medium font-mono">
-            {{ auth.currentPrefix }}…({{ auth.currentLen }} 字)
+            {{ t('admin.perfview.string.token_preview', { prefix: auth.currentPrefix, len: auth.currentLen }) }}
           </div>
         </div>
         <div class="hairline p-3">
           <div class="text-xs text-muted mb-1">Previous Key</div>
           <div class="text-base font-medium">
             <span v-if="auth.hasPrevious" class="text-yellow-600">
-              {{ auth.previousLen }} 字 (过渡期)
+              {{ t('admin.perfview.string.previous_token_len', { len: auth.previousLen }) }}
             </span>
-            <span v-else class="text-green-600">无 (稳定期)</span>
+            <span v-else class="text-green-600">{{ t('admin.perfview.string.no_previous_token') }}</span>
           </div>
         </div>
         <div class="hairline p-3">
@@ -353,7 +353,7 @@ function fmtTime(ts: string | null): string {
           </div>
         </div>
         <div class="hairline p-3">
-          <div class="text-xs text-muted mb-1">上次轮转时间</div>
+          <div class="text-xs text-muted mb-1">{{ t('admin.perfview.string.last_rotated') }}</div>
           <div class="text-sm font-medium">{{ fmtTime(auth.lastRotatedAt) }}</div>
         </div>
         <div class="hairline p-3">

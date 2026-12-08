@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { oemCatalogApi } from '@/api'
@@ -22,7 +25,7 @@ function detailOf(errorValue: unknown): string {
     const data = (errorValue as { response?: { data?: { detail?: unknown } } }).response?.data
     if (typeof data?.detail === 'string') return data.detail
   }
-  return '数据质量加载失败，请稍后重试'
+  return t('admin.oemqualityview.load_failed')
 }
 
 async function loadConflicts() {
@@ -59,11 +62,11 @@ onMounted(loadConflicts)
   <main class="p-4 max-w-7xl mx-auto" data-testid="oem-quality-page">
     <div class="flex items-start justify-between gap-3 mb-4">
       <div><h1 class="text-lg font-medium">OEM 数据质量</h1><p class="text-sm text-[var(--color-text-muted)]">只读查看导入异常，不自动补全 OEM NO 1。</p></div>
-      <el-button :loading="loading" circle aria-label="刷新" @click="loadActive"><el-icon><Refresh /></el-icon></el-button>
+      <el-button :loading="loading" circle aria-:label="t('common.refresh')" @click="loadActive"><el-icon><Refresh /></el-icon></el-button>
     </div>
     <section class="hairline p-3 mb-3 flex flex-wrap gap-2 items-center">
-      <el-input-number v-model="filters.batchId" :min="1" controls-position="right" placeholder="批次" @change="resetAndLoad" />
-      <template v-if="activeTab === 'conflicts'"><el-select v-model="filters.classification" clearable placeholder="冲突分类" @change="resetAndLoad"><el-option label="仅格式差异" value="format_only" /><el-option label="真实值冲突" value="value_conflict" /></el-select></template>
+      <el-input-number v-model="filters.batchId" :min="1" controls-position="right" :placeholder="t('admin.oemqualityview.batch')" @change="resetAndLoad" />
+      <template v-if="activeTab === 'conflicts'"><el-select v-model="filters.classification" clearable :placeholder="t('admin.oemqualityview.conflict_type')" @change="resetAndLoad"><el-option :label="t('admin.oemqualityview.only_format_diff')" value="format_only" /><el-option :label="t('admin.oemqualityview.real_conflict')" value="value_conflict" /></el-select></template>
       <template v-else><el-select v-model="filters.sourceKind" clearable placeholder="来源" @change="resetAndLoad"><el-option label="车型应用" value="applications" /><el-option label="OEM 交叉号" value="oem-numbers" /><el-option label="产品规格" value="specs" /></el-select></template>
       <el-button @click="resetAndLoad">应用</el-button>
     </section>

@@ -362,7 +362,7 @@ function doPrint() {
         style="width: 180px"
         @keyup.enter="addProductById"
       />
-      <el-button size="small" :loading="loading" @click="addProductById">加入</el-button>
+      <el-button size="small" :loading="loading" @click="addProductById">{{ t('pub.addCompare') }}</el-button>
       <el-checkbox v-model="onlyDiff" size="small">{{ t('admin.compareview.string.only_diff') }}</el-checkbox>
       <el-button size="small" @click="clearAll" :disabled="products.length === 0">{{ t('admin.compareview.string.clear_btn') }}</el-button>
       <el-button size="small" @click="doPrint" :disabled="products.length === 0">{{ t('admin.compareview.string.print_btn') }}</el-button>
@@ -394,7 +394,7 @@ function doPrint() {
         :disabled="loading"
         @click="retryLoad"
       >
-        {{ loading ? '重试中…' : '重试' }}
+        {{ loading ? t('pub.retrying') : t('common.retry') }}
       </button>
     </div>
 

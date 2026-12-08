@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import AdminOemCatalogCompareView from '@/views/admin/AdminOemCatalogCompareView.vue'
 import { mapCatalogCompareResults } from '@/utils/oemCatalogCompare'
 import type { OemCatalogCompareItem } from '@/api/types'
+import { createTestI18n } from './helpers/test-i18n'
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ query: { oemNo1: ['SH-56212', 'SN.001', 'MISSING_1'] } }),
@@ -59,7 +60,10 @@ describe('OEM 目录批量对比结果映射', () => {
 
   it('页面同时显示命中表格和未匹配编号', async () => {
     const wrapper = mount(AdminOemCatalogCompareView, {
-      global: { stubs: { ElButton: { template: '<button><slot /></button>' } } }
+      global: {
+        plugins: [createTestI18n()],
+        stubs: { ElButton: { template: '<button><slot /></button>' } }
+      }
     })
     await flushPromises()
 

@@ -327,8 +327,8 @@ async function doReindexAll() {
   // 二次确认: 全量重建会清空 Meilisearch 全部文档, 期间搜索不可用
   try {
     await ElMessageBox.confirm(
-      '全量重建将清空 Meilisearch 全部文档并从 PostgreSQL 重新同步, 期间搜索将短暂不可用。是否继续?',
-      '危险操作确认',
+      t('admin.etlview.reindex_confirm_body'),
+      t('admin.etlview.danger_confirm_title'),
       { type: 'warning', confirmButtonText: t('admin.etlview.reindex_confirm'), cancelButtonText: t('common.cancel') }
     )
   } catch {
@@ -339,23 +339,23 @@ async function doReindexAll() {
     const r = await etlApi.reindexAll()
     lastReindex.value = r
     if (r.error === 'CANCELLED') {
-      ElMessage.warning('全量重建已被取消')
+      ElMessage.warning(t('admin.etlview.reindex_cancelled'))
     } else if (r.error) {
-      ElMessage.error(`全量重建失败: ${r.error}`)
+      ElMessage.error(t('admin.etlview.reindex_failed_detail', { error: r.error }))
     } else {
-      ElMessage.success(`全量重建完成: ${r.message}`)
+      ElMessage.success(t('admin.etlview.reindex_done', { message: r.message }))
     }
   } catch (err: any) {
     // V17-3.1: 后端 409 表示已有 ETL 任务在运行 (互斥冲突)
     //   拦截器默认会弹通用错误, 此处补充业务语义提示
     const status = err?.response?.status
     if (status === 409) {
-      ElMessage.warning('已有 ETL 任务在运行, 请等待完成后再触发全量重建')
+      ElMessage.warning(t('admin.etlview.reindex_busy'))
     } else if (lastReindex.value == null) {
       // 未拿到结果对象, 显示原始错误兜底
-      const msg = err?.response?.data?.error || err?.message || '未知错误'
+      const msg = err?.response?.data?.error || err?.message || t('admin.etlview.unknown_error')
       lastReindex.value = {
-        message: '全量重建失败',
+        message: t('admin.etlview.reindex_failed'),
         direct: 0,
         queued: 0,
         elapsedMs: 0,

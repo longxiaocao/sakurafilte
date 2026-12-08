@@ -7,9 +7,9 @@ import { storageApi } from '@/api'
 const { t } = useI18n()
 
 const providers = [
-  { value: 'minio', label: 'MinIO (自托管)' },
-  { value: 'aliyun-oss', label: '阿里云 OSS' },
-  { value: 'r2', label: 'Cloudflare R2 (推荐外贸)' },
+  { value: 'minio', label: t('admin.storageview.minio') },
+  { value: 'aliyun-oss', label: t('admin.storageview.oss') },
+  { value: 'r2', label: t('admin.storageview.r2') },
 ]
 
 const form = reactive({
@@ -126,7 +126,7 @@ onMounted(load)
       <el-form-item :label="t('nav.storage.access_key_secret')"><el-input v-model="form.aliyun.accessKeySecret" show-password /></el-form-item>
       <el-form-item :label="t('nav.storage.bucket')"><el-input v-model="form.aliyun.bucketName" /></el-form-item>
       <el-form-item :label="t('nav.storage.public_endpoint')"><el-input v-model="form.aliyun.publicEndpoint" placeholder="https://bucket.oss-cn-hangzhou.aliyuncs.com" /></el-form-item>
-      <el-form-item :label="t('nav.storage.cdn_endpoint')"><el-input v-model="form.aliyun.cdnEndpoint" placeholder="https://img.yoursite.com (可选, CDN 加速)" /></el-form-item>
+      <el-form-item :label="t('nav.storage.cdn_endpoint')"><el-input v-model="form.aliyun.cdnEndpoint" :placeholder="t('admin.storageview.cdn_placeholder')" /></el-form-item>
     </el-form>
 
     <!-- Cloudflare R2 -->
@@ -135,7 +135,7 @@ onMounted(load)
       <el-form-item :label="t('nav.storage.access_key_id')"><el-input v-model="form.r2.accessKeyId" show-password placeholder="R2 S3 API Token (Access Key ID)" /></el-form-item>
       <el-form-item :label="t('nav.storage.access_key_secret')"><el-input v-model="form.r2.accessKeySecret" show-password /></el-form-item>
       <el-form-item :label="t('nav.storage.bucket')"><el-input v-model="form.r2.bucketName" /></el-form-item>
-      <el-form-item :label="t('nav.storage.public_endpoint')"><el-input v-model="form.r2.publicEndpoint" placeholder="https://pub-xxx.r2.dev (可选)" /></el-form-item>
+      <el-form-item :label="t('nav.storage.public_endpoint')"><el-input v-model="form.r2.publicEndpoint" :placeholder="t('admin.storageview.r2_placeholder')" /></el-form-item>
     </el-form>
 
     <!-- 操作 -->

@@ -25,7 +25,9 @@ PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
 SRC = os.path.join(PROJECT_ROOT, "frontend", "src")
 
 ZH = re.compile(r"[\u4e00-\u9fa5]")
-TEMPLATE_RE = re.compile(r"<template>(.*?)</template>", re.S)
+# 注意: 不能用 <template>(.*?)</template> —— 组件内的 <template #default> 插槽
+# 会让非贪婪匹配提前截断, 漏掉后面大段模板。改为剔除 script/style 后整体扫描。
+SCRIPT_STYLE_RE = re.compile(r"<(script|style)[^>]*>.*?</\1>", re.S)
 COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
 
 # 文本节点: >xxx<  (允许含 {{ }} 插值, 后续单独剔除)
@@ -45,14 +47,13 @@ MUSTACHE_RE = re.compile(r"\{\{([^}]*[\u4e00-\u9fa5][^}]*)\}\}")
 def scan_file(path):
     """返回 [(lineno, kind, snippet)]"""
     raw = io.open(path, encoding="utf-8", errors="ignore").read()
-    m = TEMPLATE_RE.search(raw)
-    if not m:
+    # 剔除 <script>/<style> 段 (用等长空白替换, 保持行号不变)
+    body = SCRIPT_STYLE_RE.sub(lambda mm: re.sub(r"[^\n]", " ", mm.group(0)), raw)
+    if "<template" not in body:
         return []
-    # 保留行号: 把 template 段前面的行数补回来
-    offset = raw[: m.start()].count("\n")
-    body = m.group(1)
-    # 用等长空白替换注释, 保持行号不变
+    # 剔除 HTML 注释
     body = COMMENT_RE.sub(lambda mm: re.sub(r"[^\n]", " ", mm.group(0)), body)
+    offset = 0
 
     out = []
     for mm in TEXT_NODE_RE.finditer(body):

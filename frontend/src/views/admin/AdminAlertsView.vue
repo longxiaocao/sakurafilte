@@ -63,7 +63,7 @@ async function fetchData() {
     total.value = r.total
   } catch (e: any) {
     // V24-F101 (P2-2, 规则 8): 显式赋值 loadError, 让表格上方显示重试 UI
-    loadError.value = e?.response?.data?.message || e?.message || '告警历史加载失败'
+    loadError.value = e?.response?.data?.message || e?.message || t('admin.alertsview.history_load_failed')
   } finally {
     loading.value = false
   }
@@ -75,7 +75,7 @@ async function fetchStats() {
   } catch (e) {
     // V24-F101 (P2-2, 规则 8): 统计加载失败不影响主表, 但需提示用户
     console.warn('[AdminAlertsView] fetchStats 失败:', e)
-    ElMessage.warning('告警统计加载失败, 不影响主表')
+    ElMessage.warning(t('admin.alertsview.stats_load_failed'))
   }
 }
 
@@ -120,7 +120,7 @@ async function toggleRuleEnabled(rule: AlertRuleItem) {
   try {
     await alertsApi.updateRule(rule.id, { enabled: !rule.enabled })
     rule.enabled = !rule.enabled
-    ElMessage.success(`已${rule.enabled ? '启用' : '禁用'} 规则 ${rule.type}`)
+    ElMessage.success(`已${rule.enabled ? t('admin.usersview.string.active') : t('admin.usersview.string.inactive')} 规则 ${rule.type}`)
   } catch {
     // 拦截器处理
   }
@@ -131,17 +131,17 @@ async function sendTestAlert() {
     const r = await alertsApi.test({
       type: 'test.manual',
       severity: 'INFO',
-      title: '[Test] 手动测试告警',
+      title: t('admin.alertsview.test_alert_subject'),
       markdown: `**手动测试告警**\n\n时间: ${new Date().toISOString()}\n触发人: ${t('admin.alertsview.test.triggered_by_user')}`
     })
     if (r.disabled) {
-      ElMessage.warning('告警系统未启用 (alert.enabled=false)')
+      ElMessage.warning(t('admin.alertsview.alert_disabled'))
     } else if (r.noChannel) {
-      ElMessage.warning('无可用渠道 (请配置 alert.webhook_url 等)')
+      ElMessage.warning(t('admin.alertsview.no_channel'))
     } else if (r.success) {
-      ElMessage.success(`测试告警已发送: ${r.sentCount} 个渠道成功`)
+      ElMessage.success(t('admin.alertsview.test_sent', { count: r.sentCount }))
     } else {
-      ElMessage.error(`测试告警失败: ${r.failedCount} 个渠道失败`)
+      ElMessage.error(t('admin.alertsview.test_failed', { count: r.failedCount }))
     }
   } catch {
     // 拦截器处理
