@@ -41,6 +41,14 @@ concurrency:
   group: perf-regression
   cancel-in-progress: false
 
+# 2026-12-08: runner 改由 Windows 计划任务托管后, 其系统 PATH 里
+# C:\Windows\System32\bash.exe (WSL relay) 排在 Git Bash 之前,
+# 默认 shell: bash 会解析到 WSL 并报 "execvpe(/bin/bash) failed"。
+# 显式锁定 Git for Windows 的 bash, 不依赖 runner 启动方式。
+defaults:
+  run:
+    shell: 'C:\Program Files\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}'
+
 jobs:
   perf-regression:
     runs-on: [self-hosted, perf]
