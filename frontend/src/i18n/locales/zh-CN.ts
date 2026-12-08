@@ -637,14 +637,14 @@ export default {
       },
     },
     oemno3sview: {
+      label: {
+        oem3: 'OEM 3',
+      },
       error: {
 
 
 
 
-
-      },
-      label: {
 
       },
       placeholder: {
@@ -900,6 +900,7 @@ export default {
         oem_batch_search: 'OEM 3 批量搜索',
       },
       label: {
+        old_value: '原值',
 
 
 
@@ -1017,6 +1018,9 @@ export default {
     errorview: {
       aria: {
         trigger_test_error: '触发测试错误',
+      },
+      string: {
+        breadcrumbs_label: '面包屑 ({count})',
       },
     },
     // 2026-08-01: AdminXrefReorderView i18n 化 (V24-F86 页面补充)
@@ -1543,17 +1547,18 @@ export default {
         core: '核心',
         history: '历史',
       },
-      // 🔧 fix(审查): empty-text 拼接后缀 (如 "新增品牌" + "开始")
-      empty_start: '开始',
-      // 🔧 fix(审查): 字典列表列标题 i18n (原硬编码中文)
-      columnLabels: {
-        brand: '品牌',
-        productName1: '产品名 1',
-        productName2: '产品名 2',
-        mediaName: 'Media 名称',
-        mediaModel: '型号',
-        model: '型号',
-      },
+    },
+    // 🔧 fix(i18n 契约): 原误放在 pageTitles 下, 组件引用的是 dict.*, 移到 dict 顶层
+    // 🔧 fix(审查): empty-text 拼接后缀 (如 "新增品牌" + "开始")
+    empty_start: '开始',
+    // 🔧 fix(审查): 字典列表列标题 i18n (原硬编码中文)
+    columnLabels: {
+      brand: '品牌',
+      productName1: '产品名 1',
+      productName2: '产品名 2',
+      mediaName: 'Media 名称',
+      mediaModel: '型号',
+      model: '型号',
     },
     bulk: {
       download_template: '下载模板',

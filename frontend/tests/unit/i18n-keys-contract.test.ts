@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import zhCN from '@/i18n/locales/zh-CN'
+import enUS from '@/i18n/locales/en-US'
+
+/**
+ * i18n 契约守卫：组件里静态写的 t('a.b.c') 必须在两语言字典里真实存在。
+ *
+ * 设计要点（避免历史误报）：
+ *  1. 字典用运行时 import 拿真实对象，递归收集叶子路径 —— 不自己解析 TS 源码缩进/内联对象。
+ *  2. 只扫描 t()/safeT()/$t() 的纯字符串字面量，含 ${} 的模板字符串与拼接一律跳过
+ *     （动态错误码是合法降级路径，不能当成缺失）。
+ *  3. 双向校验 zh/en 叶子集合，防止一碗水端不平。
+ */
+
+const SRC_DIR = join(process.cwd(), 'src')
+
+function walk(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) walk(full, out)
+    else if (/\.(vue|ts|tsx)$/.test(entry.name)) out.push(full)
+  }
+  return out
+}
+
+/** 递归收集叶子 key 的完整点路径（对象容器本身不算叶子） */
+function leafPaths(obj: unknown, prefix = '', out = new Set<string>()): Set<string> {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out
+  for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
+    const path = prefix ? `${prefix}.${key}` : key
+    if (value && typeof value === 'object' && !Array.isArray(value)) leafPaths(value, path, out)
+    else out.add(path)
+  }
+  return out
+}
+
+/** 纯字面量调用：t('x') / t("x", ...) / safeT('x') / $t('x')；动态模板与拼接不匹配 */
+const STATIC_T_CALL = /\b(?:safeT|\$t|t)\(\s*(['"])([A-Za-z0-9_.\-]+)\1\s*[,)]/g
+
+function collectUsedKeys(): Map<string, string[]> {
+  const used = new Map<string, string[]>()
+  for (const file of walk(SRC_DIR)) {
+    const source = readFileSync(file, 'utf-8')
+    for (const match of source.matchAll(STATIC_T_CALL)) {
+      const key = match[2]
+      if (!used.has(key)) used.set(key, [])
+      used.get(key)!.push(relative(SRC_DIR, file).replace(/\\/g, '/'))
+    }
+  }
+  return used
+}
+
+const zhKeys = leafPaths(zhCN)
+const enKeys = leafPaths(enUS)
+const usedKeys = collectUsedKeys()
+const format = (keys: string[]) => keys.slice(0, 20).join(', ') + (keys.length > 20 ? ` …(+${keys.length - 20})` : '')
+
+describe('i18n 字典契约', () => {
+  it('zh-CN 与 en-US 的叶子 key 集合完全一致', () => {
+    const zhOnly = [...zhKeys].filter((k) => !enKeys.has(k)).sort()
+    const enOnly = [...enKeys].filter((k) => !zhKeys.has(k)).sort()
+    expect({ zhOnly, enOnly }, `zh 独有: ${format(zhOnly)}; en 独有: ${format(enOnly)}`)
+      .toEqual({ zhOnly: [], enOnly: [] })
+  })
+
+  it('组件中静态引用的 t() key 必须在两语言字典都有定义', () => {
+    const missing = [...usedKeys.keys()]
+      .filter((k) => !zhKeys.has(k) || !enKeys.has(k))
+      .map((k) => `${k} ← ${format(usedKeys.get(k)!)}`)
+      .sort()
+    expect(missing, `缺失 ${missing.length} 个: ${format(missing)}`).toEqual([])
+  })
+
+  it('白名单删除按钮文案不得回退成原始 i18n key', () => {
+    const key = 'admin.xrefreorder.remove_brand'
+    for (const [locale, dict] of [['zh-CN', zhKeys], ['en-US', enKeys]] as const) {
+      expect(dict.has(key), `${locale} 缺失 ${key}`).toBe(true)
+    }
+    const value = (zhCN as Record<string, any>).admin.xrefreorder.remove_brand
+    expect(value).toBeTruthy()
+    expect(value).not.toBe(key)
+    expect(value).not.toContain('xrefreorder')
+  })
+})

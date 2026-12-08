@@ -153,7 +153,7 @@ onMounted(load)
           {{ new Date(row.createdAt).toLocaleDateString('zh-CN') }}
         </template>
       </el-table-column>
-      <el-table-column :label="t('common.action')" width="100" fixed="right">
+      <el-table-column :label="t('dict.colAction')" width="100" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" link @click="openLinkDialog(row)">
             {{ t('admin.orphansview.action.link') }}

@@ -634,14 +634,14 @@ export default {
       },
     },
     oemno3sview: {
+      label: {
+        oem3: 'OEM 3',
+      },
       error: {
 
 
 
 
-
-      },
-      label: {
 
       },
       placeholder: {
@@ -896,6 +896,7 @@ export default {
         oem_batch_search: 'OEM 3 Batch Search',
       },
       label: {
+        old_value: 'Old value',
 
 
 
@@ -1011,6 +1012,9 @@ export default {
     errorview: {
       aria: {
         trigger_test_error: 'Trigger test error',
+      },
+      string: {
+        breadcrumbs_label: 'Breadcrumbs ({count})',
       },
     },
     // 2026-08-01: AdminXrefReorderView i18n 化 (V24-F86 页面补充)
@@ -1536,17 +1540,18 @@ export default {
         core: 'Core',
         history: 'History',
       },
-      // 🔧 fix(审查): empty-text 拼接后缀
-      empty_start: ' to start',
-      // 🔧 fix(审查): 字典列表列标题 i18n
-      columnLabels: {
-        brand: 'Brand',
-        productName1: 'Product Name 1',
-        productName2: 'Product Name 2',
-        mediaName: 'Media Name',
-        mediaModel: 'Model',
-        model: 'Model',
-      },
+    },
+    // 🔧 fix(i18n 契约): 原误放在 pageTitles 下, 组件引用的是 dict.*, 移到 dict 顶层
+    // 🔧 fix(审查): empty-text 拼接后缀
+    empty_start: ' to start',
+    // 🔧 fix(审查): 字典列表列标题 i18n
+    columnLabels: {
+      brand: 'Brand',
+      productName1: 'Product Name 1',
+      productName2: 'Product Name 2',
+      mediaName: 'Media Name',
+      mediaModel: 'Model',
+      model: 'Model',
     },
     bulk: {
       download_template: 'Download Template',
