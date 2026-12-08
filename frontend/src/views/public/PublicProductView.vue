@@ -252,9 +252,9 @@ function numOrDash(v?: number | string) {
       <button
         @click="goBack"
         class="hover:text-[var(--color-accent)] flex items-center gap-1"
-        aria-label="返回上一页"
+        :aria-label="t('pub.backPrev')"
       >
-        <span aria-hidden="true">←</span> 返回
+        <span aria-hidden="true">←</span> {{ t('pub.back') }}
       </button>
       <span class="text-[var(--color-border)]" aria-hidden="true">/</span>
       <span v-if="data" class="font-mono">{{ data.oemNoDisplay }}</span>
@@ -270,16 +270,16 @@ function numOrDash(v?: number | string) {
       role="alert"
       aria-live="assertive"
     >
-      <div class="text-2xl font-semibold text-[var(--color-text)] mb-2">未找到该产品</div>
+      <div class="text-2xl font-semibold text-[var(--color-text)] mb-2">{{ t('pub.productNotFound') }}</div>
       <div class="text-sm text-muted mb-4">
-        OEM 编号 <code class="font-mono px-1 py-0.5 bg-[var(--color-bg)]">{{ slug }}</code> 在数据库中不存在
+        {{ t('pub.oemNo') }} <code class="font-mono px-1 py-0.5 bg-[var(--color-bg)]">{{ slug }}</code> {{ t('pub.notInDb') }}
       </div>
       <div class="text-xs text-muted mb-4">
-        可能原因: 编号已下架 / 拼写错误 / 旧编号被替代
+        {{ t('pub.notFoundHint') }}
       </div>
       <div class="flex gap-2 justify-center">
-        <el-button type="primary" @click="router.push('/search')">前往搜索</el-button>
-        <el-button @click="load()">重试</el-button>
+        <el-button type="primary" @click="router.push('/search')">{{ t('pub.goSearch') }}</el-button>
+        <el-button @click="load()">{{ t('pub.retry') }}</el-button>
       </div>
     </div>
 
@@ -287,7 +287,7 @@ function numOrDash(v?: number | string) {
     <SkeletonCard v-if="loading && !data" variant="detail" />
 
     <!-- ===== Hero 区: 左图 5/12 + 右关键信息 7/12 ===== -->
-    <section v-if="data" class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 mb-12" role="region" aria-label="产品关键信息">
+    <section v-if="data" class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 mb-12" role="region" :aria-label="t('pub.keyInfo')">
       <!-- 左: 主图 + 缩略图列表 -->
       <div class="lg:col-span-5">
         <div class="hairline bg-[var(--color-bg-elevated)] aspect-square flex items-center justify-center overflow-hidden relative">
@@ -304,13 +304,13 @@ function numOrDash(v?: number | string) {
               <div class="w-full h-full flex items-center justify-center text-muted text-sm">
                 <div class="text-center">
                   <div class="text-4xl mb-2">⊘</div>
-                  <div>暂无图片</div>
+                  <div>{{ t('pub.noImage') }}</div>
                   <div class="text-xs mt-1">R5 命名: oem2/{{ data.oemNoDisplay }}.jpg</div>
                 </div>
               </div>
             </template>
             <template #placeholder>
-              <div class="w-full h-full flex items-center justify-center text-muted text-xs">加载中...</div>
+              <div class="w-full h-full flex items-center justify-center text-muted text-xs">{{ t('pub.loading') }}</div>
             </template>
           </el-image>
 
@@ -320,7 +320,7 @@ function numOrDash(v?: number | string) {
             viewBox="0 0 400 400"
             class="absolute inset-0 w-full h-full pointer-events-none"
             role="img"
-            aria-label="产品尺寸标注示意"
+            :aria-label="t('pub.dimensionDiagram')"
           >
             <!-- 高度线 H1 (右侧垂直: 细线 + 端部短界线, 无箭头; 靠右缘避免遮挡主图) -->
             <g stroke="#2C2C2A" stroke-width="1" fill="none" opacity="0.9">
@@ -341,7 +341,7 @@ function numOrDash(v?: number | string) {
               <text x="200" y="374" text-anchor="middle">{{ dimensionSpecs.d1 }}mm</text>
             </g>
             <!-- 示意图提示 -->
-            <text x="12" y="26" font-size="10" fill="#888780">示意图, 尺寸以参数表为准</text>
+            <text x="12" y="26" font-size="10" fill="#888780">{{ t('pub.diagramNote') }}</text>
           </svg>
         </div>
         <!-- 缩略图列表 -->
@@ -394,9 +394,9 @@ function numOrDash(v?: number | string) {
         <!-- P0 修复 (Day 14): 两个按钮都带上下文, 跳到目标后无需用户手输 -->
         <div class="flex gap-2 mt-8">
           <el-button @click="goToAlternatives" plain size="small">
-            查询替代 ({{ data?.crossReferences?.length ?? 0 }})
+            {{ t('pub.altOemQuery', { count: data?.crossReferences?.length ?? 0 }) }}
           </el-button>
-          <el-button @click="addToCompare" plain size="small">加入对比</el-button>
+          <el-button @click="addToCompare" plain size="small">{{ t('pub.addCompare') }}</el-button>
         </div>
       </div>
     </section>
@@ -404,13 +404,13 @@ function numOrDash(v?: number | string) {
     <!-- ===== 详细规格: 章节标题 + 4 卡片 2x2 ===== -->
     <section v-if="data" class="mb-12">
       <div class="flex items-baseline justify-between hairline-b pb-2 mb-6">
-        <h2 class="text-sm font-medium uppercase tracking-wider">完整规格</h2>
-        <span class="text-xs text-muted">4 项</span>
+        <h2 class="text-sm font-medium uppercase tracking-wider">{{ t('pub.fullSpec') }}</h2>
+        <span class="text-xs text-muted">{{ t('pub.items4') }}</span>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <!-- 基础信息 -->
         <div class="hairline p-6 bg-[var(--color-bg-elevated)]">
-          <h3 class="text-xs uppercase tracking-wider text-muted mb-4">基础信息</h3>
+          <h3 class="text-xs uppercase tracking-wider text-muted mb-4">{{ t('pub.basicInfo') }}</h3>
           <div class="grid grid-cols-2 gap-y-3 text-sm">
             <div class="text-muted">Product Name 1</div><div class="font-mono">{{ data.productName1 || '—' }}</div>
             <div class="text-muted">Product Name 2</div><div class="font-mono">{{ data.productName2 || '—' }}</div>
@@ -422,7 +422,7 @@ function numOrDash(v?: number | string) {
 
         <!-- 尺寸 -->
         <div class="hairline p-6 bg-[var(--color-bg-elevated)]">
-          <h3 class="text-xs uppercase tracking-wider text-muted mb-4">尺寸 (mm)</h3>
+          <h3 class="text-xs uppercase tracking-wider text-muted mb-4">{{ t('pub.sizeMm') }}</h3>
           <div class="grid grid-cols-4 gap-y-3 text-sm">
             <div class="text-muted text-xs">D1</div><div class="font-mono tabular-nums">{{ numOrDash(data.d1Mm) }}</div>
             <div class="text-muted text-xs">D2</div><div class="font-mono tabular-nums">{{ numOrDash(data.d2Mm) }}</div>
@@ -432,16 +432,16 @@ function numOrDash(v?: number | string) {
             <div class="text-muted text-xs">H2</div><div class="font-mono tabular-nums">{{ numOrDash(data.h2Mm) }}</div>
             <div class="text-muted text-xs">H3</div><div class="font-mono tabular-nums">{{ numOrDash(data.h3Mm) }}</div>
             <div class="text-muted text-xs">H4</div><div class="font-mono tabular-nums">{{ numOrDash(data.h4Mm) }}</div>
-            <div class="text-muted text-xs">D7 螺纹</div><div class="font-mono">{{ data.d7Thread || '—' }}</div>
-            <div class="text-muted text-xs">D8 螺纹</div><div class="font-mono">{{ data.d8Thread || '—' }}</div>
-            <div class="text-muted text-xs">单向阀</div><div class="font-mono tabular-nums">{{ numOrDash(data.noCheckValves) }}</div>
-            <div class="text-muted text-xs">旁通阀</div><div class="font-mono tabular-nums">{{ numOrDash(data.noBypassValves) }}</div>
+            <div class="text-muted text-xs">{{ t('pub.d7Thread') }}</div><div class="font-mono">{{ data.d7Thread || '—' }}</div>
+            <div class="text-muted text-xs">{{ t('pub.d8Thread') }}</div><div class="font-mono">{{ data.d8Thread || '—' }}</div>
+            <div class="text-muted text-xs">{{ t('pub.checkValve') }}</div><div class="font-mono tabular-nums">{{ numOrDash(data.noCheckValves) }}</div>
+            <div class="text-muted text-xs">{{ t('pub.bypassValve') }}</div><div class="font-mono tabular-nums">{{ numOrDash(data.noBypassValves) }}</div>
           </div>
         </div>
 
         <!-- 性能 -->
         <div class="hairline p-6 bg-[var(--color-bg-elevated)]">
-          <h3 class="text-xs uppercase tracking-wider text-muted mb-4">性能</h3>
+          <h3 class="text-xs uppercase tracking-wider text-muted mb-4">{{ t('pub.performance') }}</h3>
           <div class="grid grid-cols-2 gap-y-3 text-sm">
             <div class="text-muted">Media Name</div><div class="font-mono">{{ data.media || '—' }}</div>
             <div class="text-muted">Media Model</div><div class="font-mono">{{ data.mediaModel || '—' }}</div>
@@ -457,7 +457,7 @@ function numOrDash(v?: number | string) {
 
         <!-- 包装 -->
         <div class="hairline p-6 bg-[var(--color-bg-elevated)]">
-          <h3 class="text-xs uppercase tracking-wider text-muted mb-4">包装</h3>
+          <h3 class="text-xs uppercase tracking-wider text-muted mb-4">{{ t('pub.packaging') }}</h3>
           <div class="grid grid-cols-2 gap-y-3 text-sm">
             <div class="text-muted">Carton QTY</div><div class="font-mono tabular-nums">{{ numOrDash(data.qtyPerCarton) }}</div>
             <div class="text-muted">Weight (KGS)</div><div class="font-mono tabular-nums">{{ numOrDash(data.weightKgs) }}</div>
@@ -474,8 +474,8 @@ function numOrDash(v?: number | string) {
     <!-- ===== 替代 OEM (全宽表格) ===== -->
     <section v-if="data" class="mb-12" id="section-alternatives">
       <div class="flex items-baseline justify-between hairline-b pb-2 mb-6">
-        <h2 class="text-sm font-medium uppercase tracking-wider">替代 OEM</h2>
-        <span class="text-xs text-muted font-mono tabular-nums">{{ data.crossReferences?.length ?? 0 }} 条</span>
+        <h2 class="text-sm font-medium uppercase tracking-wider">{{ t('pub.altOem') }}</h2>
+        <span class="text-xs text-muted font-mono tabular-nums">{{ t('pub.countItems', { count: data.crossReferences?.length ?? 0 }) }}</span>
       </div>
       <el-table v-if="data.crossReferences && data.crossReferences.length > 0"
         :data="data.crossReferences" size="small" max-height="400">
@@ -483,27 +483,27 @@ function numOrDash(v?: number | string) {
         <el-table-column prop="oemNo3" label="OEM 3 NO." width="240" />
         <el-table-column prop="productName1" label="PRODUCT NAME 1" />
       </el-table>
-      <div v-else class="text-muted text-sm py-8 text-center">暂无替代 OEM</div>
+      <div v-else class="text-muted text-sm py-8 text-center">{{ t('pub.noAltOem') }}</div>
     </section>
 
     <!-- ===== 适配车型 (全宽表格) ===== -->
     <section v-if="data" class="mb-12">
       <div class="flex items-baseline justify-between hairline-b pb-2 mb-6">
-        <h2 class="text-sm font-medium uppercase tracking-wider">适配车型</h2>
-        <span class="text-xs text-muted font-mono tabular-nums">{{ data.machineApplicationCount ?? data.machineApplications?.length ?? 0 }} 条</span>
+        <h2 class="text-sm font-medium uppercase tracking-wider">{{ t('pub.machineApps') }}</h2>
+        <span class="text-xs text-muted font-mono tabular-nums">{{ t('pub.countItems', { count: data.machineApplicationCount ?? data.machineApplications?.length ?? 0 }) }}</span>
       </div>
       <el-table v-loading="machinePageLoading" v-if="data.machineApplications && data.machineApplications.length > 0"
         :data="data.machineApplications" row-key="id" size="small" max-height="500">
-        <el-table-column prop="machineBrand" label="品牌" width="140" />
-        <el-table-column prop="machineModel" label="型号" width="160" />
-        <el-table-column prop="modelName" label="名称" width="160" />
-        <el-table-column prop="engineBrand" label="发动机品牌" width="120" />
-        <el-table-column prop="engineType" label="发动机型号" width="140" />
-        <el-table-column prop="productionDateStart" label="生产起" width="100" />
-        <el-table-column prop="productionDateEnd" label="生产止" width="100" />
-        <el-table-column prop="power" label="功率" width="100" />
+        <el-table-column prop="machineBrand" :label="t('pub.brand')" width="140" />
+        <el-table-column prop="machineModel" :label="t('pub.model')" width="160" />
+        <el-table-column prop="modelName" :label="t('pub.name')" width="160" />
+        <el-table-column prop="engineBrand" :label="t('pub.engineBrand')" width="120" />
+        <el-table-column prop="engineType" :label="t('pub.engineModel')" width="140" />
+        <el-table-column prop="productionDateStart" :label="t('pub.prodFrom')" width="100" />
+        <el-table-column prop="productionDateEnd" :label="t('pub.prodTo')" width="100" />
+        <el-table-column prop="power" :label="t('pub.power')" width="100" />
       </el-table>
-      <div v-else class="text-muted text-sm py-8 text-center">暂无适配车型</div>
+      <div v-else class="text-muted text-sm py-8 text-center">{{ t('pub.noMachineApps') }}</div>
       <div v-if="machinePageError" class="text-sm text-danger mt-3" role="alert">{{ machinePageError }}</div>
       <div v-if="(data.machineApplicationCount ?? 0) > machinePageSize" class="flex justify-center mt-4">
         <el-pagination
@@ -519,8 +519,8 @@ function numOrDash(v?: number | string) {
     <!-- ===== 图片画廊 (全宽 grid) ===== -->
     <section v-if="data && imageUrls.length > 0" class="mb-12">
       <div class="flex items-baseline justify-between hairline-b pb-2 mb-6">
-        <h2 class="text-sm font-medium uppercase tracking-wider">图片画廊</h2>
-        <span class="text-xs text-muted font-mono tabular-nums">{{ imageUrls.length }} 张</span>
+        <h2 class="text-sm font-medium uppercase tracking-wider">{{ t('pub.gallery') }}</h2>
+        <span class="text-xs text-muted font-mono tabular-nums">{{ t('pub.countImages', { count: imageUrls.length }) }}</span>
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
         <div v-for="(img, idx) in imageUrls" :key="img.slot"
@@ -547,7 +547,7 @@ function numOrDash(v?: number | string) {
 
     <!-- 备注 -->
     <section v-if="data?.remark" class="hairline p-6 bg-[var(--color-bg-elevated)]">
-      <h3 class="text-xs uppercase tracking-wider text-muted mb-3">备注</h3>
+      <h3 class="text-xs uppercase tracking-wider text-muted mb-3">{{ t('pub.remark') }}</h3>
       <div class="text-sm">{{ data.remark }}</div>
     </section>
   </div>

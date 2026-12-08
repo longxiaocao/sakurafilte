@@ -3,9 +3,11 @@
 //   后台 AdminSiteContentView 可维护 (站点名/logo/about/contact/news)
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { siteContentApi } from '@/api'
 import type { NewsItem } from '@/api'
 
+const { t } = useI18n()
 const props = defineProps<{ page: 'about' | 'news' | 'contact' }>()
 const router = useRouter()
 
@@ -63,13 +65,13 @@ onMounted(async () => {
         </div>
         <p class="mt-2 text-sm leading-6 whitespace-pre-line text-[var(--color-text-secondary)]">{{ n.body }}</p>
       </article>
-      <p v-if="news.length === 0" class="text-sm text-[var(--color-text-secondary)]">暂无新闻。</p>
+      <p v-if="news.length === 0" class="text-sm text-[var(--color-text-secondary)]">{{ t('pub.noNews') }}</p>
     </div>
 
     <!-- About / Contact 文本 -->
     <template v-else>
       <p v-if="content.text" class="mt-6 text-base leading-8 whitespace-pre-line text-[var(--color-text-secondary)]">{{ content.text }}</p>
-      <p v-else class="mt-6 text-base leading-8 text-[var(--color-text-secondary)]">内容正在准备中。</p>
+      <p v-else class="mt-6 text-base leading-8 text-[var(--color-text-secondary)]">{{ t('pub.preparing') }}</p>
     </template>
 
     <el-button class="mt-8" type="primary" @click="router.push(content.path)">{{ content.action }}</el-button>

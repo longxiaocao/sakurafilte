@@ -21,10 +21,12 @@ describe('批量粘贴结果与快捷新建', () => {
   it('未匹配表格列与统计摘要稳定', () => {
     // 覆盖: AC-8 表格列稳定、摘要紧凑
     const missBlock = view.slice(view.indexOf('data-testid="batch-miss-section"'))
-    expect(missBlock).toContain('prop="oem" label="OEM 编号"')
-    expect(missBlock).toContain('label="状态"')
+    // 🔧 fix(i18n): 列文案改走 t(), 断言 key 而非硬编码中文
+    expect(missBlock).toContain('prop="oem"')
+    expect(missBlock).toContain("t('pub.oemNo')")
+    expect(missBlock).toContain("t('pub.status')")
     expect(missBlock).toContain('data-testid="quick-add-btn"')
-    expect(view).toContain('共 {{ batchTotal }} 个 OEM，命中 {{ batchHits }} / 未命中 {{ batchMiss }}，耗时 {{ batchElapsedMs }} ms')
+    expect(view).toContain("t('pub.batchSummary'")
   })
 
   it('清空按钮清理批量上下文并移除持久化快照', () => {
@@ -84,7 +86,7 @@ describe('批量粘贴结果与快捷新建', () => {
     expect(panel).not.toContain('style="max-width: 320px"')
     // OEM NO.2 的不可用提示压在标签行, 避免撑高单个网格单元造成错位。
     expect(panel).toContain('data-testid="oem-no2-unavailable"')
-    expect(panel).toContain('(暂无数据)')
+    expect(panel).toContain("t('pub.noDataParen')")
   })
 
   it('顶栏只保留单一 Product 入口，高级搜索由页面内醒目开关控制且可通过 URL 还原', () => {

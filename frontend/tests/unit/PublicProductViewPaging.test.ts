@@ -14,7 +14,17 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { oem3: 'SH56212' } }),
   useRouter: () => ({ back: vi.fn() })
 }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+// 🔧 fix(i18n): t 需查真实字典并支持 {count} 插值, 否则断言 "120 条" 只会看到 key
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  const zh = (await import('@/i18n/locales/zh-CN')).default as Record<string, any>
+  const t = (key: string, params?: Record<string, unknown>) => {
+    const value = key.split('.').reduce<any>((obj, k) => (obj ? obj[k] : undefined), zh)
+    if (typeof value !== 'string') return key
+    return params ? value.replace(/\{(\w+)\}/g, (_m, k) => String(params[k] ?? '')) : value
+  }
+  return { ...actual, useI18n: () => ({ t }) }
+})
 vi.mock('@/composables/useCompareStore', () => ({ useCompareStore: () => ({ add: vi.fn(), addCatalog: vi.fn() }) }))
 vi.mock('element-plus', () => ({ ElMessage: { warning: vi.fn() } }))
 vi.mock('@/components/SkeletonCard.vue', () => ({ default: { template: '<div />' } }))

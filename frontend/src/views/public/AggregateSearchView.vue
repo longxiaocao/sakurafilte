@@ -904,13 +904,13 @@ onBeforeUnmount(() => {
       <aside
         v-if="hasMachineCatalog"
         class="hidden lg:block self-start sticky top-4 max-h-[calc(100vh-5rem)] overflow-y-auto border border-gray-200 p-3 dark:border-[var(--color-border)]"
-        aria-label="机型分类目录"
+        :aria-label="t('pub.catalogAria')"
         data-testid="machine-catalog"
       >
         <div class="pb-2 mb-2 border-b border-gray-200 dark:border-[var(--color-border)]">
-          <div class="text-sm font-medium">机型目录</div>
+          <div class="text-sm font-medium">{{ t('pub.catalogTitle') }}</div>
           <div class="text-xs text-muted mt-1" data-testid="machine-catalog-summary">
-            共 {{ catalogTotals.types }} 机型类型 / {{ catalogTotals.brands }} 品牌
+            {{ t('pub.catalogTotals', { types: catalogTotals.types, brands: catalogTotals.brands }) }}
           </div>
         </div>
         <!-- 目录内搜索: 走后端全量 (每类只带 80 个头部品牌, 内存过滤会漏长尾) -->
@@ -918,16 +918,16 @@ onBeforeUnmount(() => {
           v-model="catalogKeyword"
           size="small"
           clearable
-          placeholder="搜机型类型 / 品牌"
+          :placeholder="t('pub.catalogSearch')"
           class="!mb-2"
           data-testid="machine-catalog-search"
         />
 
         <div v-if="catalogSearching" data-testid="machine-catalog-search-result">
-          <div v-if="catalogSearchLoading" class="py-2 text-xs text-muted">搜索中…</div>
+          <div v-if="catalogSearchLoading" class="py-2 text-xs text-muted">{{ t('pub.searchingEllipsis') }}</div>
           <template v-else-if="catalogSearchResult">
             <div v-if="catalogSearchResult.types.length" class="pb-2 mb-2 border-b border-gray-100 dark:border-[var(--color-border-subtle)]">
-              <div class="text-[11px] text-muted mb-1">机型类型</div>
+              <div class="text-[11px] text-muted mb-1">{{ t('pub.machineType') }}</div>
               <el-button
                 v-for="type in catalogSearchResult.types"
                 :key="type.name"
@@ -943,7 +943,7 @@ onBeforeUnmount(() => {
               </el-button>
             </div>
             <div v-if="catalogSearchResult.brands.length">
-              <div class="text-[11px] text-muted mb-1">品牌</div>
+              <div class="text-[11px] text-muted mb-1">{{ t('pub.brand') }}</div>
               <el-button
                 v-for="brand in catalogSearchResult.brands"
                 :key="brand.brand + '|' + brand.category"
@@ -962,7 +962,7 @@ onBeforeUnmount(() => {
               v-if="!catalogSearchResult.types.length && !catalogSearchResult.brands.length"
               class="py-3 text-xs text-muted"
             >
-              没有匹配的机型类型或品牌
+              {{ t('pub.catalogNoMatch') }}
             </div>
           </template>
         </div>
@@ -981,7 +981,7 @@ onBeforeUnmount(() => {
                 size="small"
                 class="!px-0 !font-medium catalog-node"
                 :class="{ 'is-selected': selectedCatalog?.category === category.category && !selectedCatalog?.brand && !selectedCatalog?.type }"
-                :title="`${category.category}: ${category.brandCount ?? category.brands.length} 品牌 / ${category.modelCount ?? 0} 机型`"
+                :title="t('pub.catalogCatTip', { name: category.category, brands: category.brandCount ?? category.brands.length, models: category.modelCount ?? 0 })"
                 :aria-label="category.category"
                 @click="selectMachine(category.category)"
               >
@@ -992,7 +992,7 @@ onBeforeUnmount(() => {
                 text
                 size="small"
                 class="!px-1 text-[10px]"
-                :aria-label="`展开 ${category.category}`"
+                :aria-label="t('pub.catalogExpandCat', { name: category.category })"
                 @click.stop="toggleCatalogCategory(category.category)"
               >
                 {{ isCatalogCategoryOpen(category.category) ? '▾' : '▸' }}
@@ -1009,7 +1009,7 @@ onBeforeUnmount(() => {
                       size="small"
                       class="!h-auto !px-0 catalog-node"
                       :class="{ 'is-selected': selectedCatalog?.type === type.name && !selectedCatalog?.brand }"
-                      :title="`${type.name}: ${type.brandCount} 品牌 / ${type.modelCount} 机型`"
+                      :title="t('pub.catalogCatTip', { name: type.name, brands: type.brandCount, models: type.modelCount })"
                       :aria-label="type.name"
                       @click="selectMachine(category.category, undefined, undefined, type.name)"
                     >
@@ -1021,7 +1021,7 @@ onBeforeUnmount(() => {
                       text
                       size="small"
                       class="!px-1 text-[10px]"
-                      :aria-label="`展开 ${type.name} 的品牌`"
+                      :aria-label="t('pub.catalogExpandTypeBrands', { name: type.name })"
                       @click.stop="toggleCatalogType(category.category, type.name)"
                     >
                       {{ isCatalogTypeOpen(category.category, type.name) ? '▾' : '▸' }}
@@ -1050,7 +1050,7 @@ onBeforeUnmount(() => {
                   class="!h-auto !px-0 mt-1 text-xs"
                   @click="showMoreCatalogTypes(category)"
                 >
-                  更多机型类型 (+{{ (category.types?.length ?? 0) - (catalogTypeLimit[category.category] ?? CATALOG_TYPE_PAGE) }})
+                  {{ t('pub.catalogMoreTypesCount', { count: (category.types?.length ?? 0) - (catalogTypeLimit[category.category] ?? CATALOG_TYPE_PAGE) }) }}
                 </el-button>
               </template>
 
@@ -1062,7 +1062,7 @@ onBeforeUnmount(() => {
                     size="small"
                     class="!h-auto !px-0 catalog-node"
                     :class="{ 'is-selected': selectedCatalog?.brand === brand.brand }"
-                    :title="`${brand.brand}: ${brand.modelCount ?? brand.models.length} 机型`"
+                    :title="t('pub.catalogBrandTip', { name: brand.brand, models: brand.modelCount ?? brand.models.length })"
                     :aria-label="brand.brand"
                     @click="toggleBrand(brand.brand); selectMachine(category.category, brand.brand)"
                   >
@@ -1090,7 +1090,7 @@ onBeforeUnmount(() => {
                   class="!h-auto !px-0 mt-1 text-xs"
                   @click="showMoreCatalogBrands(category)"
                 >
-                  显示更多 (+{{ Math.min(CATALOG_BRAND_PAGE, category.brands.length - (catalogBrandLimit[category.category] ?? CATALOG_BRAND_PAGE)) }})
+                  {{ t('pub.catalogShowMoreCount', { count: Math.min(CATALOG_BRAND_PAGE, category.brands.length - (catalogBrandLimit[category.category] ?? CATALOG_BRAND_PAGE)) }) }}
                 </el-button>
               </template>
             </div>
@@ -1101,27 +1101,27 @@ onBeforeUnmount(() => {
       <div class="min-w-0">
     <!-- 标题 + 搜索框 -->
     <div class="border-b border-gray-200 pb-3 mb-4 dark:border-[var(--color-border)]">
-      <h1 class="text-xl font-medium mb-3">聚合搜索</h1>
+      <h1 class="text-xl font-medium mb-3">{{ t('pub.aggTitle') }}</h1>
       <!-- fix(2026-12-07 走查): 390px 下 flex-1 被 3 个按钮挤到宽度 0, 搜索框无法输入。
            改为 flex-wrap + min-w-[12rem]: 窄屏自动换行, 输入框永远保底可输入宽度。 -->
       <div class="flex flex-wrap gap-2 items-center">
         <el-input
           v-model="q"
           data-testid="aggregate-search-input"
-          placeholder="输入关键词 (产品名 / OEM / 机型 / 品牌)"
+          :placeholder="t('pub.keywordPlaceholder')"
           clearable
           size="large"
           class="flex-1 min-w-[12rem]"
           @keyup.enter="page = 1; syncUrl(); doSearch()"
         />
         <el-button type="primary" size="large" @click="page = 1; syncUrl(); doSearch()" :loading="loading">
-          搜索
+          {{ t('pub.search') }}
         </el-button>
-        <el-button size="large" @click="clearSearch">清空</el-button>
+        <el-button size="large" @click="clearSearch">{{ t('pub.clear') }}</el-button>
         <!-- 🔧 fix(2026-08-23 走查): 恢复批量粘贴入口 — 见 openBatchSearch/batchDialogOpen -->
-        <el-button size="large" @click="openBatchSearch">批量粘贴</el-button>
+        <el-button size="large" @click="openBatchSearch">{{ t('pub.batchPaste') }}</el-button>
       </div>
-      <div class="flex flex-wrap gap-2 mt-3" aria-label="产品类型快捷筛选">
+      <div class="flex flex-wrap gap-2 mt-3" :aria-label="t('pub.typeQuickFilter')">
         <el-button
           v-for="type in quickProductTypes"
           :key="type.value"
@@ -1136,9 +1136,9 @@ onBeforeUnmount(() => {
       <div class="mt-2">
         <div class="flex items-center justify-between gap-2">
           <el-button type="primary" plain size="small" data-testid="advanced-search-toggle" @click="toggleAdvanced">
-            {{ showAdvanced ? '收起高级搜索与筛选' : '展开高级搜索与筛选' }}
+            {{ showAdvanced ? t('pub.advCollapse') : t('pub.advExpand') }}
           </el-button>
-          <span v-if="showAdvanced" class="text-xs text-muted">多条件同时填写时按 AND 收窄，留空不参与</span>
+          <span v-if="showAdvanced" class="text-xs text-muted">{{ t('pub.andHint') }}</span>
         </div>
         <div
           v-if="showAdvanced"
@@ -1155,8 +1155,8 @@ onBeforeUnmount(() => {
                   v-if="field.key === 'oemNo2'"
                   data-testid="oem-no2-unavailable"
                   class="ml-1"
-                  title="本次正式数据未提供 OEM NO.2，暂不能按此字段筛选"
-                >(暂无数据)</span>
+                  :title="t('pub.oem2FilterDisabled')"
+                >{{ t('pub.noDataParen') }}</span>
               </label>
               <!-- 🔧 fix(2026-12-07 走查): 8 字段接入智能联想。
                    WHY: 用户反馈"展开高级搜索与筛选，里面的字段均没有智能联想功能"——
@@ -1191,23 +1191,23 @@ onBeforeUnmount(() => {
           <!-- 分类 / 机型分类 / 容差: 与字段网格同列宽, 紧凑一行。 -->
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-x-3 gap-y-2 mt-2 pt-2 border-t border-gray-100 dark:border-[var(--color-border-subtle)]">
             <div class="min-w-0">
-              <label class="block text-xs leading-4 mb-1 text-muted" for="adv-type">分类</label>
-              <el-select id="adv-type" v-model="advancedForm.type" placeholder="全部" clearable size="small" class="!w-full">
+              <label class="block text-xs leading-4 mb-1 text-muted" for="adv-type">{{ t('pub.category') }}</label>
+              <el-select id="adv-type" v-model="advancedForm.type" :placeholder="t('pub.all')" clearable size="small" class="!w-full">
                 <el-option v-for="type in quickProductTypes" :key="type.value" :label="type.label" :value="type.value" />
               </el-select>
             </div>
             <div class="min-w-0">
-              <label class="block text-xs leading-4 mb-1 text-muted" for="adv-machine-category">机型分类</label>
-              <el-select id="adv-machine-category" v-model="advancedForm.machineCategory" placeholder="全部" clearable size="small" class="!w-full">
-                <el-option label="农业" value="agriculture" />
-                <el-option label="商用" value="commercial" />
-                <el-option label="工程机械" value="construction" />
-                <el-option label="工业" value="industrial" />
-                <el-option label="其他" value="others" />
+              <label class="block text-xs leading-4 mb-1 text-muted" for="adv-machine-category">{{ t('pub.catalogCategory') }}</label>
+              <el-select id="adv-machine-category" v-model="advancedForm.machineCategory" :placeholder="t('pub.all')" clearable size="small" class="!w-full">
+                <el-option :label="t('pub.agriculture')" value="agriculture" />
+                <el-option :label="t('pub.commercial')" value="commercial" />
+                <el-option :label="t('pub.construction')" value="construction" />
+                <el-option :label="t('pub.industrial')" value="industrial" />
+                <el-option :label="t('pub.other')" value="others" />
               </el-select>
             </div>
             <div class="min-w-0">
-              <label class="block text-xs leading-4 mb-1 text-muted" for="adv-tolerance">尺寸容差</label>
+              <label class="block text-xs leading-4 mb-1 text-muted" for="adv-tolerance">{{ t('pub.tolerance') }}</label>
               <el-select id="adv-tolerance" v-model="advancedForm.tolerance" size="small" class="!w-full">
                 <el-option label="±1mm" :value="1" />
                 <el-option label="±5mm" :value="5" />
@@ -1218,7 +1218,7 @@ onBeforeUnmount(() => {
 
           <!-- D1-D4/H1-H4 八个尺寸条件独立筛选，共用上方容差。统一 4 列两行, 消除原 6+2 分栏留白。 -->
           <div class="mt-2 pt-2 border-t border-gray-100 dark:border-[var(--color-border-subtle)]">
-            <div class="text-xs text-muted mb-1">尺寸 (mm) — 填写则按容差匹配，留空不参与</div>
+            <div class="text-xs text-muted mb-1">{{ t('pub.sizeHint') }}</div>
             <div class="grid grid-cols-2 lg:grid-cols-4 gap-x-3 gap-y-2">
               <div v-for="dim in DIMENSIONS" :key="dim.key" class="min-w-0">
                 <label class="block text-xs leading-4 mb-1 text-muted" :for="`adv-${dim.key}`">{{ dim.label }}</label>
@@ -1240,16 +1240,16 @@ onBeforeUnmount(() => {
     </div>
 
     <el-collapse v-if="hasMachineCatalog" class="mb-4 lg:hidden">
-      <el-collapse-item title="机型目录" name="machine-catalog">
+      <el-collapse-item :title="t('pub.catalogTitle')" name="machine-catalog">
         <div class="flex flex-wrap gap-2 mb-2">
-          <el-input v-model="catalogKeyword" size="small" clearable placeholder="搜机型类型 / 品牌" class="flex-1 min-w-[10rem]" />
+          <el-input v-model="catalogKeyword" size="small" clearable :placeholder="t('pub.catalogSearch')" class="flex-1 min-w-[10rem]" />
         </div>
         <!-- 搜索结果 (后端全量) -->
         <div v-if="catalogSearching" class="space-y-2">
-          <div v-if="catalogSearchLoading" class="text-xs text-muted">搜索中…</div>
+          <div v-if="catalogSearchLoading" class="text-xs text-muted">{{ t('pub.searchingEllipsis') }}</div>
           <template v-else-if="catalogSearchResult">
             <div v-if="catalogSearchResult.types.length">
-              <div class="text-[11px] text-muted mb-1">机型类型</div>
+              <div class="text-[11px] text-muted mb-1">{{ t('pub.machineType') }}</div>
               <div class="flex flex-wrap gap-1">
                 <el-button
                   v-for="type in catalogSearchResult.types"
@@ -1262,7 +1262,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div v-if="catalogSearchResult.brands.length">
-              <div class="text-[11px] text-muted mb-1">品牌</div>
+              <div class="text-[11px] text-muted mb-1">{{ t('pub.brand') }}</div>
               <div class="flex flex-wrap gap-1">
                 <el-button
                   v-for="brand in catalogSearchResult.brands"
@@ -1278,7 +1278,7 @@ onBeforeUnmount(() => {
               v-if="!catalogSearchResult.types.length && !catalogSearchResult.brands.length"
               class="text-xs text-muted"
             >
-              没有匹配的机型类型或品牌
+              {{ t('pub.catalogNoMatch') }}
             </div>
           </template>
         </div>
@@ -1303,7 +1303,7 @@ onBeforeUnmount(() => {
                 class="!h-auto !px-0 mt-1 text-xs"
                 @click="showMoreCatalogTypes(category)"
               >
-                更多机型类型
+                {{ t('pub.moreTypes') }}
               </el-button>
             </template>
             <template v-else>
@@ -1327,12 +1327,12 @@ onBeforeUnmount(() => {
     <section v-if="batchTotal > 0 || batchLoading || batchError" class="mt-3 hairline p-3" data-testid="batch-results-section">
       <div class="flex items-center justify-between mb-1">
         <div>
-          <h2 class="text-sm font-medium leading-tight">批量查询结果</h2>
-          <span v-if="batchTotal > 0" class="text-xs leading-tight text-muted">共 {{ batchTotal }} 个 OEM，命中 {{ batchHits }} / 未命中 {{ batchMiss }}，耗时 {{ batchElapsedMs }} ms</span>
+          <h2 class="text-sm font-medium leading-tight">{{ t('pub.batchTitle') }}</h2>
+          <span v-if="batchTotal > 0" class="text-xs leading-tight text-muted">{{ t('pub.batchSummary', { total: batchTotal, hit: batchHits, miss: batchMiss, ms: batchElapsedMs }) }}</span>
         </div>
         <div class="flex items-center gap-2">
-          <el-button size="small" data-testid="batch-clear-btn" @click="clearBatch">清空批量结果</el-button>
-          <el-button size="small" @click="openBatchSearch">重新批量查询</el-button>
+          <el-button size="small" data-testid="batch-clear-btn" @click="clearBatch">{{ t('pub.clearBatch') }}</el-button>
+          <el-button size="small" @click="openBatchSearch">{{ t('pub.batchRetry') }}</el-button>
         </div>
       </div>
 
@@ -1340,38 +1340,38 @@ onBeforeUnmount(() => {
 
       <div v-if="batchLoading && batchResults.length === 0" class="py-8 text-center text-gray-500 dark:text-[var(--color-text-muted)]">
         <el-icon class="is-loading text-2xl"><Loading /></el-icon>
-        <p class="mt-2">查询中...</p>
+        <p class="mt-2">{{ t('pub.querying') }}</p>
       </div>
 
     </section>
 
     <!-- 元信息 -->
     <div v-if="total > 0" class="text-sm text-gray-600 mb-3 dark:text-[var(--color-text-muted)]">
-      <span>共 {{ total }} 条</span>
+      <span>{{ t('pub.resultTotal', { total }) }}</span>
     </div>
 
     <!-- 加载中 -->
     <div v-if="loading" class="py-12 text-center text-gray-500 dark:text-[var(--color-text-muted)]">
       <el-icon class="is-loading text-2xl"><Loading /></el-icon>
-      <p class="mt-2">搜索中...</p>
+      <p class="mt-2">{{ t('pub.searching') }}</p>
     </div>
 
     <!-- 批量查询无命中时，命中区不显示空的产品卡片网格；未命中区在下方提供添加入口。 -->
     <div v-else-if="batchTotal > 0 && batchHitCards.length === 0" class="py-12 text-center text-gray-500 dark:text-[var(--color-text-muted)]">
-      <p>本次批量查询没有已匹配产品</p>
-      <p class="text-xs mt-1">请在下方“未匹配”区域添加产品</p>
+      <p>{{ t('pub.batchNoMatched') }}</p>
+      <p class="text-xs mt-1">{{ t('pub.addBelow') }}</p>
     </div>
 
     <!-- 空结果 -->
     <div v-else-if="batchTotal === 0 && !loading && results.length === 0 && q.trim()" class="py-12 text-center text-gray-500 dark:text-[var(--color-text-muted)]">
-      <p>未找到匹配结果</p>
-      <p class="text-xs mt-1">尝试更换关键词或调整筛选条件</p>
+      <p>{{ t('pub.noMatch') }}</p>
+      <p class="text-xs mt-1">{{ t('pub.tryOther') }}</p>
     </div>
 
     <!-- 搜索结果列表 (内部按 MR.1 聚合，对外展示 OEM 3) -->
     <div v-if="batchTotal > 0" class="mb-2 flex items-center gap-2" data-testid="batch-hit-section">
-      <h2 class="text-sm font-medium">已匹配 ({{ batchHitCards.length }})</h2>
-      <span class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">可点击查看产品详情</span>
+      <h2 class="text-sm font-medium">{{ t('pub.matchedCount', { count: batchHitCards.length }) }}</h2>
+      <span class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">{{ t('pub.clickDetail') }}</span>
     </div>
     <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" :data-testid="batchTotal > 0 ? 'batch-hit-cards' : 'aggregate-result-cards'">
       <div
@@ -1380,7 +1380,7 @@ onBeforeUnmount(() => {
         class="border border-gray-200 rounded p-3 hover:border-gray-400 transition-colors cursor-pointer dark:border-[var(--color-border)] dark:hover:border-[var(--color-border-strong)]"
         role="link"
         tabindex="0"
-        :aria-label="`查看产品 ${getPublicOemLabel(hit)} 详情`"
+        :aria-label="t('pub.viewProductDetail', { oem: getPublicOemLabel(hit) })"
         @click="viewDetail(hit)"
         @keyup.enter="viewDetail(hit)"
       >
@@ -1388,7 +1388,7 @@ onBeforeUnmount(() => {
           <img
             v-if="hit.primaryImageUrl"
             :src="getPrimaryImageUrl(hit)"
-            :alt="`${getPublicOemLabel(hit)} 产品主图`"
+            :alt="t('pub.productMainImage', { oem: getPublicOemLabel(hit) })"
             class="h-20 w-20 shrink-0 border border-gray-100 object-contain bg-white"
             loading="lazy"
             @error="usePlaceholder"
@@ -1397,7 +1397,7 @@ onBeforeUnmount(() => {
           <div
             v-else
             class="h-20 w-20 shrink-0 border border-gray-100 bg-gray-50 flex items-center justify-center text-xs font-medium text-gray-400 dark:bg-[var(--color-bg-secondary)] dark:text-[var(--color-text-muted)]"
-            :title="`${getPublicOemLabel(hit)} 暂无产品图`"
+            :title="t('pub.productNoImage', { oem: getPublicOemLabel(hit) })"
           >
             {{ getTypeAbbrev(hit) }}
           </div>
@@ -1429,7 +1429,7 @@ onBeforeUnmount(() => {
               :title="machineLabels(hit, 8).join(' · ')"
               data-testid="hit-machine-summary"
             >
-              <span class="text-muted">适配</span>
+              <span class="text-muted">{{ t('pub.fit') }}</span>
               {{ machineLabels(hit).join(' · ') }}
               <span v-if="machineTotal(hit) > machineLabels(hit).length" class="text-muted">
                 +{{ machineTotal(hit) - machineLabels(hit).length }}
@@ -1440,7 +1440,7 @@ onBeforeUnmount(() => {
             <!-- 第三行: 操作区 (相关度 + 展开 OEM 按钮), justify-between 分隔 -->
             <div class="flex items-center justify-between gap-2">
               <span v-if="hit.rankingScore != null" class="text-xs text-gray-400 dark:text-[var(--color-text-muted)]">
-                相关度 {{ (hit.rankingScore * 100).toFixed(0) }}%
+                {{ t('pub.relevance', { percent: (hit.rankingScore * 100).toFixed(0) }) }}
               </span>
               <span v-else></span>
               <!-- V24-F38: 降级模式 (isLegacyFallback=true) 隐藏 "展开 OEM" 按钮 -->
@@ -1451,10 +1451,10 @@ onBeforeUnmount(() => {
                 size="small"
                 @click.stop="toggleExpand(hit.key)"
               >
-                {{ expandedKeys.has(hit.key) ? '收起' : `展开 OEM (${hit.oemList.length})` }}
+                {{ expandedKeys.has(hit.key) ? t('pub.collapse') : t('pub.expandOem', { count: hit.oemList.length }) }}
               </el-button>
               <!-- V24-F38: 降级模式显示 "基础模式" 标记, 告知用户无 OEM 嵌套详情 -->
-              <el-tag v-if="isLegacyFallback" size="small" type="info">基础模式</el-tag>
+              <el-tag v-if="isLegacyFallback" size="small" type="info">{{ t('pub.basicMode') }}</el-tag>
             </div>
           </div>
         </div>
@@ -1463,14 +1463,14 @@ onBeforeUnmount(() => {
         <!-- V24-F38: 降级模式 (isLegacyFallback=true) 不渲染 oemList 区域 -->
         <!--   WHY: 旧 API 返回空 oemList, 渲染空表格无意义且误导用户 -->
         <div v-if="!isLegacyFallback && expandedKeys.has(hit.key)" class="mt-3 pt-3 border-t border-gray-100 dark:border-[var(--color-border-subtle)]">
-          <div class="text-xs text-gray-500 mb-2 dark:text-[var(--color-text-muted)]">交叉引用 (OEM 3 列表,按品牌优先级排序)</div>
+          <div class="text-xs text-gray-500 mb-2 dark:text-[var(--color-text-muted)]">{{ t('pub.crossRef') }}</div>
           <table class="w-full text-xs">
             <thead class="text-gray-500 border-b border-gray-200 dark:text-[var(--color-text-muted)] dark:border-[var(--color-border)]">
               <tr>
                 <th class="text-left py-1 px-2 font-normal">OEM Brand</th>
                 <th class="text-left py-1 px-2 font-normal">OEM 3</th>
                 <th class="text-left py-1 px-2 font-normal">OEM 2</th>
-                <th class="text-left py-1 px-2 font-normal">机型类型</th>
+                <th class="text-left py-1 px-2 font-normal">{{ t('pub.machineType') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -1489,7 +1489,7 @@ onBeforeUnmount(() => {
 
           <!-- 机型列表 (展开时显示) -->
           <div v-if="hit.machineList.length > 0" class="mt-3">
-            <div class="text-xs text-gray-500 mb-2 dark:text-[var(--color-text-muted)]">适配机型 ({{ hit.machineList.length }})</div>
+            <div class="text-xs text-gray-500 mb-2 dark:text-[var(--color-text-muted)]">{{ t('pub.fitMachinesCount', { count: hit.machineList.length }) }}</div>
             <div class="flex flex-wrap gap-1">
               <el-tag
                 v-for="(m, idx) in hit.machineList.slice(0, 20)"
@@ -1500,7 +1500,7 @@ onBeforeUnmount(() => {
                 {{ [m.machineBrand, m.machineModel].filter(Boolean).join(' ') }}
               </el-tag>
               <span v-if="hit.machineList.length > 20" class="text-xs text-gray-400 self-center dark:text-[var(--color-text-muted)]">
-                + {{ hit.machineList.length - 20 }} 更多
+                {{ t('pub.moreCount', { count: hit.machineList.length - 20 }) }}
               </span>
             </div>
           </div>
@@ -1511,20 +1511,20 @@ onBeforeUnmount(() => {
     <!-- 批量未匹配区紧跟命中卡片，清晰保持“上命中、下未命中”的结果顺序。 -->
     <div v-if="batchTotal > 0" class="mt-4 mb-3" data-testid="batch-miss-section">
       <div class="text-sm font-medium mb-2 flex items-center gap-2">
-        <span>未匹配 ({{ batchMissRows.length }})</span>
+        <span>{{ t('pub.unmatchedCount', { count: batchMissRows.length }) }}</span>
         <span v-if="batchMissRows.length > 0" class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">
-          未找到匹配结果 — 悬停行可快捷添加
+          {{ t('pub.noMatchHover') }}
         </span>
       </div>
       <el-table v-if="batchMissRows.length > 0" :data="batchMissRows" size="small" border :row-class-name="() => 'batch-miss-row'" v-loading="batchLoading" max-height="calc(100vh - 420px)">
         <el-table-column type="index" label="#" width="50" />
-        <el-table-column prop="oem" label="OEM 编号" min-width="220" show-overflow-tooltip />
-        <el-table-column label="状态" width="110"><template #default><span class="text-red-500 font-semibold">✗ 未找到匹配结果</span></template></el-table-column>
-        <el-table-column label="操作" width="140">
-          <template #default="{ row }"><el-button class="quick-add-btn" type="primary" size="small" data-testid="quick-add-btn" @click.stop="openQuickAdd(row)">+ 快捷添加</el-button></template>
+        <el-table-column prop="oem" :label="t('pub.oemNo')" min-width="220" show-overflow-tooltip />
+        <el-table-column :label="t('pub.status')" width="110"><template #default><span class="text-red-500 font-semibold">{{ t('pub.noMatchMark') }}</span></template></el-table-column>
+        <el-table-column :label="t('pub.action')" width="140">
+          <template #default="{ row }"><el-button class="quick-add-btn" type="primary" size="small" data-testid="quick-add-btn" @click.stop="openQuickAdd(row)">{{ t('pub.quickAdd') }}</el-button></template>
         </el-table-column>
       </el-table>
-      <div v-else class="text-xs text-gray-500 py-2 dark:text-[var(--color-text-muted)]">全部命中, 无未匹配项</div>
+      <div v-else class="text-xs text-gray-500 py-2 dark:text-[var(--color-text-muted)]">{{ t('pub.allHit') }}</div>
     </div>
 
     <!-- fix(2026-12-07 走查): 分页器 + 加载更多曾经并存, 两套状态互相打架
@@ -1532,11 +1532,11 @@ onBeforeUnmount(() => {
          现在只保留连续追加: 滚到底自动加载, 按钮作为兜底入口。 -->
     <div v-if="batchTotal === 0 && hasMore" class="mt-3 flex justify-center">
       <el-button :loading="loading" data-testid="load-more" @click="loadMore">
-        加载更多 (已显示 {{ results.length }} / {{ total }})
+        {{ t('pub.loadMoreShown', { shown: results.length, total }) }}
       </el-button>
     </div>
     <div v-else-if="batchTotal === 0 && results.length > 0" class="mt-3 text-center text-xs text-muted">
-      已显示全部 {{ results.length }} 条
+      {{ t('pub.allShown', { total: results.length }) }}
     </div>
       </div>
     </div>
@@ -1545,7 +1545,7 @@ onBeforeUnmount(() => {
   <!-- 批量输入弹窗只负责录入和发起查询 -->
   <el-dialog
     v-model="batchDialogOpen"
-    title="批量粘贴 OEM 查询 (Excel 多行)"
+    :title="t('pub.batchPasteTitle')"
     width="900px"
     :close-on-click-modal="false"
     destroy-on-close
@@ -1555,24 +1555,24 @@ onBeforeUnmount(() => {
         v-model="batchInput"
         type="textarea"
         :rows="10"
-        placeholder="粘贴 OEM 编号, 每行一个 (支持 tab/换行/逗号/分号分隔)&#10;例如:&#10;OEN-123&#10;AB/CD/456&#10;滤清器 1142"
+        :placeholder="t('pub.batchPastePlaceholder')"
         :disabled="batchLoading"
       />
       <div class="mt-2 text-xs text-muted flex items-center gap-3">
-        <span>已识别 {{ batchParsedPreview.unique }} 条</span>
+        <span>{{ t('pub.parsedUnique', { count: batchParsedPreview.unique }) }}</span>
         <span v-if="batchParsedPreview.duplicates > 0" class="text-orange-500">
-          (含 {{ batchParsedPreview.duplicates }} 条重复, 将自动去重)
+          {{ t('pub.parsedDuplicates', { count: batchParsedPreview.duplicates }) }}
         </span>
       </div>
     </div>
 
     <div class="flex items-center gap-2 mb-3">
       <el-button type="primary" :loading="batchLoading" :disabled="batchParsedPreview.unique === 0" @click="doBatchSearch">
-        查询
+        {{ t('pub.query') }}
       </el-button>
-      <el-button :disabled="batchLoading" @click="clearBatch">清空</el-button>
+      <el-button :disabled="batchLoading" @click="clearBatch">{{ t('pub.clear') }}</el-button>
       <span v-if="batchTotal > 0" class="text-xs text-muted">
-        共 {{ batchTotal }} 个 OEM, 命中 {{ batchHits }} / 未命中 {{ batchMiss }}, 耗时 {{ batchElapsedMs }} ms
+        {{ t('pub.batchSummaryComma', { total: batchTotal, hit: batchHits, miss: batchMiss, ms: batchElapsedMs }) }}
       </span>
     </div>
 
@@ -1581,7 +1581,7 @@ onBeforeUnmount(() => {
   <!-- W7: 未匹配 OEM 使用后台完整七分区产品表单，保存后回到批量结果 -->
   <el-dialog
     v-model="quickAddVisible"
-    title="新建产品"
+    :title="t('pub.newProduct')"
     width="min(1100px, 96vw)"
     :close-on-click-modal="false"
     destroy-on-close

@@ -6,7 +6,10 @@
 //   - 提交: 当前交付为 VITE_INQUIRY_EMAIL 配置的 mailto 方案，不在前端或后端保存客户信息
 //   - 注意: props.oemNo3 实际传值为 product.oemNoDisplay (产品 OEM 编号)
 import { ref, reactive, computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
+
+const { t } = useI18n()
 
 interface InquiryProps {
   oemNo3: string
@@ -72,33 +75,33 @@ function submit(): void {
 
 <template>
   <div class="inquiry-app">
-    <p class="inquiry-hint">可咨询质量要求、目标价格、MOQ 与交期。</p>
+    <p class="inquiry-hint">{{ t('pub.inquiryDesc') }}</p>
     <button type="button" class="inquiry-btn" @click="openDialog">
-      立即询盘
+      {{ t('pub.inquireNow') }}
     </button>
-    <el-dialog v-model="dialogVisible" title="产品询盘" width="500px">
+    <el-dialog v-model="dialogVisible" :title="t('pub.inquiryTitle')" width="500px">
       <el-form label-width="80px">
-        <el-form-item label="联系人" required>
-          <el-input v-model="form.contact" placeholder="请输入您的姓名" maxlength="50" />
+        <el-form-item :label="t('pub.contact')" required>
+          <el-input v-model="form.contact" :placeholder="t('pub.namePlaceholder')" maxlength="50" />
         </el-form-item>
-        <el-form-item label="电话">
-          <el-input v-model="form.phone" placeholder="电话或邮箱至少填一项" maxlength="30" />
+        <el-form-item :label="t('pub.phone')">
+          <el-input v-model="form.phone" :placeholder="t('pub.contactRequired')" maxlength="30" />
         </el-form-item>
-        <el-form-item label="邮箱">
-          <el-input v-model="form.email" placeholder="电话或邮箱至少填一项" maxlength="80" />
+        <el-form-item :label="t('pub.email')">
+          <el-input v-model="form.email" :placeholder="t('pub.contactRequired')" maxlength="80" />
         </el-form-item>
-        <el-form-item label="产品">
+        <el-form-item :label="t('pub.product')">
           <span class="product-info">
             {{ props.oemNo3 }} / {{ props.brand ?? '-' }} / {{ props.productName1 ?? '-' }}
           </span>
         </el-form-item>
-        <el-form-item label="留言">
+        <el-form-item :label="t('pub.message')">
           <el-input v-model="form.message" type="textarea" :rows="4" maxlength="500" show-word-limit />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="!canSubmit" @click="submit">发送询盘</el-button>
+        <el-button @click="dialogVisible = false">{{ t('pub.cancel') }}</el-button>
+        <el-button type="primary" :disabled="!canSubmit" @click="submit">{{ t('pub.sendInquiry') }}</el-button>
       </template>
     </el-dialog>
   </div>

@@ -440,20 +440,20 @@ onUnmounted(() => {
     <!-- 标题 + 清空按钮 -->
     <div class="flex items-center justify-between mb-3">
       <div>
-        <h1 class="text-lg font-medium">产品搜索 (7 字段多框)</h1>
+        <h1 class="text-lg font-medium">{{ t('pub.productSearchTitle') }}</h1>
         <p class="text-xs text-muted mt-1">
-          规格: OEM Brand / OEM 3 / Machine Brand / Machine Model / Model Name / Engine Brand / Engine Type
+          {{ t('pub.specHint') }}
         </p>
       </div>
-      <el-button @click="clearAll" size="small" :disabled="!hasCondition">清空</el-button>
+      <el-button @click="clearAll" size="small" :disabled="!hasCondition">{{ t('pub.clear') }}</el-button>
     </div>
 
     <!-- 融合搜索框 — 不区分字段, 随便输入自动查 (全部字段 OR) -->
     <div class="hairline p-3 mb-3">
-      <label class="block text-xs text-muted mb-1">融合搜索 (不区分字段)</label>
+      <label class="block text-xs text-muted mb-1">{{ t('pub.fused') }}</label>
       <el-autocomplete
         v-model="fuzzy"
-        placeholder="输入任意值自动查: OEM / 品牌 / 型号 / 发动机 / 产品名 ..."
+        :placeholder="t('pub.autoHint')"
         :fetch-suggestions="(q: any, cb: any) => fetchSuggestions('fuzzy', 'oem-brand', String(q ?? ''), cb as any)"
         :trigger-on-focus="true"
         clearable
@@ -464,7 +464,7 @@ onUnmounted(() => {
         @keyup.enter="doSearch"
       />
       <div class="mt-2 text-xs text-muted flex items-center gap-3">
-        <span>融合搜索对全部字段模糊匹配 (OEM/品牌/机型/发动机/产品名)</span>
+        <span>{{ t('pub.fusedHint') }}</span>
       </div>
     </div>
 
@@ -476,12 +476,12 @@ onUnmounted(() => {
     >
       <span class="text-amber-600 text-lg leading-none">⚠</span>
       <span class="text-sm">
-        对比列表已有 <b>{{ store.state.ids.length }} / {{ MAX_COMPARE }}</b> 个产品
+        {{ t('pub.alreadyCompare') }} <b>{{ store.state.ids.length }} / {{ MAX_COMPARE }}</b> {{ t('pub.productsUnit') }}
       </span>
-      <span class="text-xs text-muted hidden sm:inline">— 加更多时会触发上限提示，可先清空</span>
+      <span class="text-xs text-muted hidden sm:inline">{{ t('pub.limitHint') }}</span>
       <div class="ml-auto flex items-center gap-2">
-        <el-button size="small" @click="store.openCompare">查看对比</el-button>
-        <el-button size="small" type="danger" plain @click="store.clear">清空对比</el-button>
+        <el-button size="small" @click="store.openCompare">{{ t('pub.viewCompare') }}</el-button>
+        <el-button size="small" type="danger" plain @click="store.clear">{{ t('pub.clearCompare') }}</el-button>
       </div>
     </div>
 
@@ -492,7 +492,7 @@ onUnmounted(() => {
           <label class="block text-xs text-muted mb-1">{{ f.label }}</label>
           <el-autocomplete
             v-model="form[f.key]"
-            :placeholder="`${f.placeholder} (输入 ≥2 字符联想)`"
+            :placeholder="t('pub.assocHint', { placeholder: f.placeholder })"
             :fetch-suggestions="(q: any, cb: any) => fetchSuggestions(f.key, f.typeaheadField, String(q ?? ''), cb as any)"
             :trigger-on-focus="true"
             clearable
@@ -505,11 +505,11 @@ onUnmounted(() => {
         </div>
       </div>
       <div class="mt-2 text-xs text-muted flex items-center gap-3">
-        <span>已填 {{ filledCount }} / 7 字段</span>
-        <span v-if="filledCount > 0" class="text-blue-600">500ms 防抖自动搜索</span>
-        <span v-else>输入任意字段开始搜索</span>
+        <span>{{ t('pub.filledFields', { filled: filledCount }) }}</span>
+        <span v-if="filledCount > 0" class="text-blue-600">{{ t('pub.debounce') }}</span>
+        <span v-else>{{ t('pub.startHint') }}</span>
       </div>
-      <p class="mt-2 text-xs text-muted">OEM NO.2：当前正式数据未提供</p>
+      <p class="mt-2 text-xs text-muted">{{ t('pub.oem2Unavailable') }}</p>
     </div>
 
     <!-- 错误提示 -->
@@ -520,11 +520,11 @@ onUnmounted(() => {
       <div class="flex items-center justify-between mb-2">
         <div class="text-xs text-muted">
           <el-icon class="mr-1 align-middle"><InfoFilled /></el-icon>
-          请输入搜索条件 (≥2 字符), 或浏览下方最新 20 条产品
+          {{ t('pub.minChars') }}
         </div>
         <div class="flex items-center gap-2">
           <span v-if="store.state.ids.length > 0" class="text-xs text-blue-600">
-            已选 {{ store.state.ids.length }} / {{ MAX_COMPARE }} 个对比
+            {{ t('pub.selectedCompare', { selected: store.state.ids.length, max: MAX_COMPARE }) }}
           </span>
           <el-button
             v-if="store.state.ids.length > 0"
@@ -532,7 +532,7 @@ onUnmounted(() => {
             type="primary"
             size="small"
             plain
-          >查看对比</el-button>
+          >{{ t('pub.viewCompare') }}</el-button>
         </div>
       </div>
       <el-table
@@ -584,7 +584,7 @@ onUnmounted(() => {
         <el-table-column label="H1 (mm)" width="100" align="right">
           <template #default="{ row }">{{ row.h1Mm || '—' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="110" fixed="right">
+        <el-table-column :label="t('pub.action')" width="110" fixed="right">
           <template #default="{ row }">
             <el-button
               @click="(e: any) => addToCompare(row, e)"
@@ -592,7 +592,7 @@ onUnmounted(() => {
               size="small"
               plain
               type="primary"
-            >{{ store.state.ids.includes(row.id) ? '已加入' : '加入对比' }}</el-button>
+            >{{ store.state.ids.includes(row.id) ? t('pub.added') : t('pub.addCompare') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -604,15 +604,15 @@ onUnmounted(() => {
       <div class="hairline-b px-2 py-1 bg-[var(--color-bg-hover)] text-xs text-muted flex items-center justify-between">
         <div class="flex items-center gap-3">
           <span>
-            共 <strong class="text-[var(--color-text)]">{{ total.toLocaleString() }}</strong> 条结果
-            <span v-if="countMode === 'estimated'" class="text-orange-500 ml-1">(估计值, 实际可能更少)</span>
+            共 <strong class="text-[var(--color-text)]">{{ total.toLocaleString() }}</strong> {{ t('pub.resultsUnit') }}
+            <span v-if="countMode === 'estimated'" class="text-orange-500 ml-1">{{ t('pub.estimated') }}</span>
           </span>
-          <span>耗时 {{ elapsedMs }} ms</span>
-          <span>显示第 {{ (page - 1) * pageSize + 1 }}-{{ Math.min(page * pageSize, total) }} 条</span>
+          <span>{{ t('pub.elapsedMs', { ms: elapsedMs }) }}</span>
+          <span>{{ t('pub.showingRange', { from: (page - 1) * pageSize + 1, to: Math.min(page * pageSize, total) }) }}</span>
         </div>
         <div class="flex items-center gap-2">
           <span v-if="store.catalogState.oemNo1.length > 0" class="text-blue-600">
-            已选 {{ store.catalogState.oemNo1.length }} / {{ MAX_COMPARE }} 个对比
+            {{ t('pub.selectedCompare', { selected: store.catalogState.oemNo1.length, max: MAX_COMPARE }) }}
           </span>
           <el-button
             v-if="store.catalogState.oemNo1.length > 0"
@@ -620,7 +620,7 @@ onUnmounted(() => {
             size="small"
             plain
             type="primary"
-          >查看对比</el-button>
+          >{{ t('pub.viewCompare') }}</el-button>
           <el-pagination
             v-model:current-page="page"
             v-model:page-size="pageSize"
@@ -687,7 +687,7 @@ onUnmounted(() => {
         <el-table-column label="Product Name 1" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ row.productName1 || '—' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="110" fixed="right">
+        <el-table-column :label="t('pub.action')" width="110" fixed="right">
           <template #default="{ row }">
             <el-button
               @click="(e: any) => addCatalogToCompare(row, e)"
@@ -695,7 +695,7 @@ onUnmounted(() => {
               size="small"
               plain
               type="primary"
-            >{{ store.catalogState.oemNo1.includes(row.oemNoDisplay) ? '已加入' : '加入对比' }}</el-button>
+            >{{ store.catalogState.oemNo1.includes(row.oemNoDisplay) ? t('pub.added') : t('pub.addCompare') }}</el-button>
           </template>
         </el-table-column>
       </el-table>

@@ -239,7 +239,7 @@ onBeforeUnmount(() => {
     <!-- P3.2 (Task 10): 单条 / 批量 切换 Tab -->
     <el-tabs v-model="activeTab" class="mb-3">
       <!-- ===== 单条 Tab (Day 9 + Task 9 容差) ===== -->
-      <el-tab-pane label="单条搜索" name="single">
+      <el-tab-pane :label="t('pub.singleSearch')" name="single">
         <div class="flex items-center gap-2 mb-3 flex-wrap">
           <el-input
             v-model="q"
@@ -368,7 +368,7 @@ onBeforeUnmount(() => {
               <template #default="{ row }">{{ row.mr1 ?? row.mr_1 }}</template>
             </el-table-column>
             <el-table-column prop="type" label="Type" width="80" />
-            <el-table-column label="名称" min-width="200" show-overflow-tooltip>
+            <el-table-column :label="t('pub.name')" min-width="200" show-overflow-tooltip>
               <template #default="{ row }">{{ row.productName1 ?? row.product_name_1 }}</template>
             </el-table-column>
             <el-table-column label="D1" width="60" align="right">
@@ -393,7 +393,7 @@ onBeforeUnmount(() => {
             <el-table-column label="MediaModel" width="120" show-overflow-tooltip>
               <template #default="{ row }">{{ row.mediaModel ?? row.media_model }}</template>
             </el-table-column>
-            <el-table-column label="更新" width="120">
+            <el-table-column :label="t('pub.update')" width="120">
               <template #default="{ row }">{{ fmtDate(row.updatedAt ?? row.updated_at) }}</template>
             </el-table-column>
           </el-table>
@@ -401,31 +401,31 @@ onBeforeUnmount(() => {
       </el-tab-pane>
 
       <!-- ===== P3.2 (Task 10): 批量粘贴 Tab ===== -->
-      <el-tab-pane label="批量粘贴 (Excel)" name="batch">
+      <el-tab-pane :label="t('pub.batchPasteExcel')" name="batch">
         <div class="mb-3">
           <el-input
             v-model="batchInput"
             type="textarea"
             :rows="10"
-            placeholder="粘贴 OEM 编号, 每行一个 (支持 tab/换行/逗号/分号分隔)&#10;例如:&#10;OEN-123&#10;AB/CD/456&#10;滤清器 1142"
+            :placeholder="t('pub.batchPastePlaceholder')"
             :disabled="batchLoading"
           />
           <!-- 解析预览: 实时显示已识别 OEM 数 + 重复数 -->
           <div class="mt-2 text-xs text-muted flex items-center gap-3">
-            <span>已识别 {{ parsedPreview.unique }} 条</span>
+            <span>{{ t('pub.parsedUnique', { count: parsedPreview.unique }) }}</span>
             <span v-if="parsedPreview.duplicates > 0" class="text-orange-500">
-              (含 {{ parsedPreview.duplicates }} 条重复, 将自动去重)
+              {{ t('pub.parsedDuplicates', { count: parsedPreview.duplicates }) }}
             </span>
           </div>
         </div>
 
         <div class="flex items-center gap-2 mb-3">
           <el-button type="primary" @click="doBatchSearch" :loading="batchLoading" :disabled="parsedPreview.unique === 0">
-            查询
+            {{ t('pub.query') }}
           </el-button>
-          <el-button @click="clearBatch" :disabled="batchLoading">清空</el-button>
+          <el-button @click="clearBatch" :disabled="batchLoading">{{ t('pub.clear') }}</el-button>
           <span v-if="batchTotal > 0" class="text-xs text-muted">
-            共 {{ batchTotal }} 个 OEM, 命中 {{ batchHits }} / 未命中 {{ batchMiss }}, 耗时 {{ batchElapsedMs }} ms
+            {{ t('pub.batchSummaryComma', { total: batchTotal, hit: batchHits, miss: batchMiss, ms: batchElapsedMs }) }}
           </span>
         </div>
 
@@ -455,14 +455,14 @@ onBeforeUnmount(() => {
           :default-sort="{ prop: 'hit', order: 'descending' }"
         >
           <el-table-column type="index" label="#" width="50" />
-          <el-table-column prop="oem" label="OEM 编号" min-width="180" sortable show-overflow-tooltip />
-          <el-table-column prop="hit" label="命中" width="80" sortable :sort-method="(a: any, b: any) => Number(b.hit) - Number(a.hit)">
+          <el-table-column prop="oem" :label="t('pub.oemNo')" min-width="180" sortable show-overflow-tooltip />
+          <el-table-column prop="hit" :label="t('pub.hit')" width="80" sortable :sort-method="(a: any, b: any) => Number(b.hit) - Number(a.hit)">
             <template #default="{ row }">
               <span v-if="row.hit" class="text-green-600 font-semibold">✓</span>
               <span v-else class="text-red-500 font-semibold">✗</span>
             </template>
           </el-table-column>
-          <el-table-column prop="productId" label="产品 ID" width="100" sortable>
+          <el-table-column prop="productId" :label="t('pub.productId')" width="100" sortable>
             <template #default="{ row }">
               <span v-if="row.productId" class="text-blue-600">{{ row.productId }}</span>
               <span v-else class="text-muted">-</span>
@@ -480,7 +480,7 @@ onBeforeUnmount(() => {
               <span v-else class="text-muted">-</span>
             </template>
           </el-table-column>
-          <el-table-column prop="oem2" label="备用 OEM 2" min-width="180" show-overflow-tooltip>
+          <el-table-column prop="oem2" :label="t('pub.altOem2')" min-width="180" show-overflow-tooltip>
             <template #default="{ row }">
               <span v-if="row.oem2">{{ row.oem2 }}</span>
               <span v-else class="text-muted">-</span>
@@ -490,8 +490,8 @@ onBeforeUnmount(() => {
 
         <div v-else-if="!batchLoading && batchTotal === 0" class="py-12 text-center text-muted">
           <el-icon class="text-4xl mb-2"><DocumentCopy /></el-icon>
-          <div>粘贴 OEM 编号后点击"查询"</div>
-          <div class="text-xs mt-2">支持每行一个 / tab 分列 / 逗号 / 分号, 自动 trim + 去重</div>
+          <div>{{ t('pub.batchPasteEmpty') }}</div>
+          <div class="text-xs mt-2">{{ t('pub.batchPasteHint') }}</div>
         </div>
       </el-tab-pane>
     </el-tabs>

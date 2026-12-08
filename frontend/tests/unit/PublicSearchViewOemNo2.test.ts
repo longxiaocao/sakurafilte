@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { createI18n } from 'vue-i18n'
 import ElementPlus from 'element-plus'
 import { InfoFilled } from '@element-plus/icons-vue'
+import { createTestI18n } from './helpers/test-i18n'
 import PublicSearchView from '@/views/public/PublicSearchView.vue'
 import { publicSearchApi } from '@/api'
 import { useCompareStore } from '@/composables/useCompareStore'
@@ -35,7 +35,7 @@ async function openSearch(query: Record<string, string> = {}) {
   await router.isReady()
   wrapper = mount(PublicSearchView, {
     global: {
-      plugins: [router, ElementPlus, createI18n({ legacy: false, locale: 'zh', messages: { zh: {} } })],
+      plugins: [router, ElementPlus, createTestI18n()],
       components: { InfoFilled },
       stubs: { 'el-pagination': { template: '<div />' } }
     }
