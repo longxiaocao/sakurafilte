@@ -4,6 +4,9 @@
 //   - 工业极简融合风: 大图标 + 简洁文案 + 可选操作按钮
 //   - 全部使用 CSS 变量, 跟随主题切换
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 interface Props {
   // 状态类型
@@ -29,9 +32,9 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{ action: [] }>()
 
 const defaultConfig = {
-  empty: { icon: 'Inbox', title: '暂无数据', description: '当前列表为空' },
-  'no-result': { icon: 'Search', title: '未找到匹配结果', description: '尝试调整搜索条件或更换关键词' },
-  error: { icon: 'WarningFilled', title: '加载失败', description: '请稍后重试或联系管理员' }
+  empty: { icon: 'Inbox', title: t('pub.emptyDataTitle'), description: t('pub.emptyListTitle') },
+  'no-result': { icon: 'Search', title: t('pub.noMatch'), description: t('pub.emptyListDesc') },
+  error: { icon: 'WarningFilled', title: t('pub.loadFailedTitle'), description: t('pub.loadFailedDesc') }
 }
 
 const config = computed(() => ({

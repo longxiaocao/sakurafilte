@@ -23,11 +23,11 @@ const form = reactive({
 const loading = ref(false)
 
 function validate(): string | null {
-  if (!form.oldPassword) return '请输入旧密码'
-  if (!form.newPassword) return '请输入新密码'
-  if (form.newPassword.length < 8) return '新密码至少 8 个字符'
-  if (form.newPassword === form.oldPassword) return '新密码不能与旧密码相同'
-  if (form.newPassword !== form.confirmPassword) return '两次输入的新密码不一致'
+  if (!form.oldPassword) return t('pub.currentPasswordPlaceholder')
+  if (!form.newPassword) return t('pub.newPasswordPlaceholder')
+  if (form.newPassword.length < 8) return t('pub.passwordMinPlaceholder')
+  if (form.newPassword === form.oldPassword) return t('pub.passwordSameAsOld')
+  if (form.newPassword !== form.confirmPassword) return t('pub.passwordMismatch')
   return null
 }
 

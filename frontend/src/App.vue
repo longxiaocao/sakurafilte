@@ -31,8 +31,8 @@ onMounted(() => {
     if (cursorFlag) {
       sessionStorage.removeItem('cursor-reset-toast')
       const msg = cursorFlag === 'CURSOR_EXPIRED'
-        ? '分页游标已过期,已重置到第 1 页'
-        : '分页游标无效,已重置到第 1 页'
+        ? t('pub.cursorExpired')
+        : t('pub.cursorInvalid')
       // nextTick 确保 ElMessage 实例已挂载 (App.vue mounted 时子组件可能未完全就绪)
       //   注: ElMessage 是命令式 API, 不依赖 DOM 挂载, 可直接调用
       ElMessage.warning(msg)

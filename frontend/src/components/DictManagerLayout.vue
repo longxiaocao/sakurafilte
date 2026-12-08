@@ -73,7 +73,7 @@ const props = withDefaults(defineProps<Props>(), {
   columns: () => [],
   dialogWidth: '480px',
   dialogLabelWidth: '100px',
-  createButtonText: '新增',
+  createButtonText: t('common.add'),
 })
 
 // 🔧 fix(审查): 批量导入导出 — 模板下载 / 导出 CSV / 导入 CSV (CSV 格式: value,sortOrder,deleted)

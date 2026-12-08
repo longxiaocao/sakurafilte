@@ -44,9 +44,9 @@ const toleranceHint = computed(() => {
   const cur = total.value
   const prev = prevTotal.value
   const diff = cur - prev
-  if (diff > 0) return `切换后命中 ${cur} 条, 较 ±${prevTolerance.value}mm 多 ${diff} 条`
-  if (diff < 0) return `切换后命中 ${cur} 条, 较 ±${prevTolerance.value}mm 少 ${-diff} 条`
-  return `切换后命中 ${cur} 条, 与 ±${prevTolerance.value}mm 相同`
+  if (diff > 0) return t('pub.toleranceMore', { cur, prev: prevTolerance.value, diff })
+  if (diff < 0) return t('pub.toleranceLess', { cur, prev: prevTolerance.value, diff: -diff })
+  return t('pub.toleranceSame', { cur, prev: prevTolerance.value })
 })
 
 // P2-8.1: 搜索请求取消控制器
@@ -85,7 +85,7 @@ async function doSearch() {
   } catch (e: any) {
     // P2-8.1: 请求被取消时静默返回 (用户主动切换容差/卸载组件触发)
     if (e?.code === 'ERR_CANCELED' || e?.name === 'CanceledError') return
-    lastError.value = e?.message || '搜索失败'
+    lastError.value = e?.message || t('pub.searchFailed')
     // Day 9.2: 出错时清空, 防止 undefined.length 报错
     hits.value = []
     total.value = 0
@@ -176,7 +176,7 @@ async function doBatchSearch() {
     return
   }
   if (oems.length > 500) {
-    ElMessage.error(`最多 500 个 OEM, 当前 ${oems.length}`)
+    ElMessage.error(t('pub.batchTooMany', { count: oems.length }))
     return
   }
   batchLoading.value = true
@@ -189,7 +189,7 @@ async function doBatchSearch() {
     batchMiss.value = resp.miss
     batchElapsedMs.value = Math.round(performance.now() - t0)
   } catch (e: any) {
-    batchError.value = e?.message || '批量查询失败'
+    batchError.value = e?.message || t('pub.batchQueryFailed')
     batchResults.value = []
     batchTotal.value = 0
     batchHits.value = 0

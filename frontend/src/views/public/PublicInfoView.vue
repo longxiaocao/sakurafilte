@@ -19,19 +19,19 @@ const content = computed(() => ({
   about: {
     title: 'About SakuraFilter',
     text: about.value || import.meta.env.VITE_PUBLIC_ABOUT_TEXT?.trim() || '',
-    action: '浏览产品',
+    action: t('pub.browseProducts'),
     path: '/search',
   },
   news: {
     title: 'News',
     text: '',
-    action: '查看目录',
+    action: t('pub.viewCatalog'),
     path: '/search',
   },
   contact: {
     title: 'Contact us',
     text: contact.value || import.meta.env.VITE_PUBLIC_CONTACT_TEXT?.trim() || '',
-    action: '查找产品',
+    action: t('pub.findProducts'),
     path: '/search',
   },
 }[props.page]))

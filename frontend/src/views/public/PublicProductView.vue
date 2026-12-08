@@ -45,7 +45,7 @@ async function load() {
     machinePageError.value = ''
     applySeo()
   } catch (e: any) {
-    err.value = e?.problem?.detail || e?.response?.data?.detail || e?.message || '加载失败'
+    err.value = e?.problem?.detail || e?.response?.data?.detail || e?.message || t('pub.loadFailedTitle')
     data.value = null
   } finally {
     loading.value = false
@@ -68,7 +68,7 @@ async function loadMachinePage(page: number) {
     }
   } catch (e: any) {
     if (requestId === machinePageRequestId && data.value?.id === requestedProductId && slug.value === requestedSlug)
-      machinePageError.value = e?.problem?.detail || e?.response?.data?.detail || e?.message || '机型数据加载失败'
+      machinePageError.value = e?.problem?.detail || e?.response?.data?.detail || e?.message || t('pub.machineDataLoadFailed')
   } finally {
     if (requestId === machinePageRequestId) machinePageLoading.value = false
   }
@@ -191,9 +191,9 @@ const stats = computed(() => {
   const d = data.value
   if (!d) return []
   return [
-    { label: '替代 OEM', value: d.crossReferences?.length ?? 0 },
-    { label: '适配车型', value: d.machineApplicationCount ?? d.machineApplications?.length ?? 0 },
-    { label: '图片', value: imageUrls.value.length }
+    { label: t('product.crossReference'), value: d.crossReferences?.length ?? 0 },
+    { label: t('pub.machineApps'), value: d.machineApplicationCount ?? d.machineApplications?.length ?? 0 },
+    { label: t('pub.imageTab'), value: imageUrls.value.length }
   ]
 })
 

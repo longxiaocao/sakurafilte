@@ -34,7 +34,7 @@ const primaryInitial = computed(() => {
 })
 
 const currentImageUrl = ref<string>(primaryInitial.value?.imageUrl ?? placeholderUrl)
-const currentAlt = ref<string>(props.oemNo3 ?? '产品图片')
+const currentAlt = ref<string>(props.oemNo3 ?? t('pub.productImage'))
 
 function selectImage(img: GalleryImage): void {
   currentImageUrl.value = img.imageUrl

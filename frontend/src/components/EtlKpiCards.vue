@@ -67,7 +67,7 @@ async function fetchData() {
   } catch (e: any) {
     // V24-F100 (P2-2, 规则 8): 显式记录 error, 让 UI 显示加载失败 + 重试
     //   WHY 不依赖拦截器: KPI 卡片在首页, 静默吞会让 4 张卡片永远显示 0/—, 误导用户"无数据"
-    error.value = e?.response?.data?.message || e?.message || 'KPI 加载失败'
+    error.value = e?.response?.data?.message || e?.message || t('admin.etlview.kpiLoadFailed')
   } finally {
     loading.value = false
   }

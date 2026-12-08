@@ -37,12 +37,12 @@ const COLORS: Record<string, string> = {
 }
 
 const LABEL: Record<string, string> = {
-  USER_REQUEST: '用户主动',
-  ADMIN_OVERRIDE: '管理员强制',
-  TIMEOUT: '任务超时',
-  SYSTEM_SHUTDOWN: '系统关闭',
-  OTHER: '其他',
-  LEGACY: '旧数据 (无码)'
+  USER_REQUEST: t('admin.etlview.reasonUserCancel'),
+  ADMIN_OVERRIDE: t('admin.etlview.reasonAdminForce'),
+  TIMEOUT: t('admin.etlview.reasonTimeout'),
+  SYSTEM_SHUTDOWN: t('admin.etlview.reasonSystemShutdown'),
+  OTHER: t('pub.other'),
+  LEGACY: t('admin.etlview.reasonLegacy')
 }
 
 // 悬停高亮 index

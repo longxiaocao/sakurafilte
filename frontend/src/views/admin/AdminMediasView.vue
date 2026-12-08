@@ -79,7 +79,7 @@ const columns = [
           maxlength="100"
           show-word-limit
         />
-        <div class="text-xs text-muted mt-1">可空; (name, model) 二者组成 UNIQUE 索引</div>
+        <div class="text-xs text-muted mt-1">{{ t('admin.mediasview.string.uniqueHint') }}</div>
       </el-form-item>
       <el-form-item :label="t('common.action.sort_order')">
         <el-input-number v-model="form.sortOrder" :min="0" :step="10" style="width: 100%" />

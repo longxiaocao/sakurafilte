@@ -230,13 +230,17 @@ async function go(item: { path?: string; query?: Record<string, string>; action?
     // Day 9.2: 用 ElMessageBox.prompt 取代原生 prompt() (后者在嵌入式浏览器/受限环境不支持)
     // 修复: 友好提示 + 占位符示例, 避免用户输入不完整 OEM 后跳详情页 404
     try {
-      const { value: oem } = await ElMessageBox.prompt('请输入完整 OEM 编号', 'OEM 查询', {
-        inputPattern: /^.+$/,
-        inputErrorMessage: 'OEM 不能为空',
-        inputPlaceholder: '请输入完整 OEM 编号 (如 P00050000 或 11427622448)',
-        confirmButtonText: '查询',
-        cancelButtonText: '取消'
-      })
+      const { value: oem } = await ElMessageBox.prompt(
+        t('pub.oemPromptBody'),
+        t('pub.oemPromptTitle'),
+        {
+          inputPattern: /^.+$/,
+          inputErrorMessage: t('pub.oemPromptEmpty'),
+          inputPlaceholder: t('pub.oemPromptPlaceholder'),
+          confirmButtonText: t('pub.query'),
+          cancelButtonText: t('common.cancel')
+        }
+      )
       if (oem && oem.trim()) {
         const kw = oem.trim()
         // 🔧 fix(审查): 先验证存在性 — 原实现直接整页跳 /product/{oem}, 不存在时后端 404
@@ -244,7 +248,7 @@ async function go(item: { path?: string; query?: Record<string, string>; action?
         try {
           await productApi.getByOem(kw)
         } catch {
-          ElMessage.warning(`未找到 OEM 编号: ${kw}`)
+          ElMessage.warning(t('pub.oemNotFound', { kw }))
           return
         }
         // V2 Task 4.4: 仅有 OEM 编号, buildProductUrl 自动降级为 /product/{oem} 触发后端 301 → SEO URL
@@ -318,12 +322,12 @@ function onUserCommand(cmd: string) {
 
 async function handleLogout() {
   try {
-    await ElMessageBox.confirm('确定退出登录吗?', '确认', { type: 'warning' })
+    await ElMessageBox.confirm(t('auth.logoutConfirm'), t('common.confirm'), { type: 'warning' })
   } catch {
     return
   }
   // WHY ElLoading: 全屏遮罩, 防止用户点击其他导航项导致路由跳转到需要登录的页面
-  const loading = ElLoading.service({ lock: true, text: '退出中...' })
+  const loading = ElLoading.service({ lock: true, text: t('auth.loggingOut') })
   try {
     if (refreshToken.value) {
       await authApi.logout(refreshToken.value)
@@ -347,7 +351,7 @@ const userTrigger = 'click'
 function toggleLocale() {
   const next = locale.value === 'zh-CN' ? 'en-US' : 'zh-CN'
   setLocale(next)
-  ElMessage.success(next === 'zh-CN' ? '已切换到中文' : 'Switched to English')
+  ElMessage.success(next === 'zh-CN' ? t('pub.switchedToZh') : t('pub.switchedToEn'))
 }
 
 // 改进 1.1: 全局搜索框 — 回车跳转聚合搜索页 (V2 /search/aggregate?q=)
@@ -415,7 +419,7 @@ function selectGlobalSuggestion(item: GlobalSearchSuggestion) {
 function doGlobalSearch() {
   const q = globalSearchQ.value.trim()
   if (!q) {
-    ElMessage.warning('请输入搜索关键词')
+    ElMessage.warning(t('pub.enterSearchKeyword'))
     return
   }
   router.push({ path: '/search/aggregate', query: { q } })
