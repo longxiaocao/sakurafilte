@@ -64,7 +64,7 @@ jobs:
           python-version: '3.12'
 
       - name: 确保依赖栈运行
-        shell: bash
+        # shell 由 workflow 级 defaults 锁定到 Git Bash (见文件头部说明)
         run: |
           cd "${{ github.event.inputs.perf_dir || 'F:/sakurafilter-perf' }}"
           # overlay 优先取仓库内版本 (随代码演进, 避免本机副本长期漂移导致端口/配置失配);
@@ -95,7 +95,7 @@ jobs:
 
       - name: (可选) 重建并部署最新 backend
         if: ${{ github.event.inputs.rebuild_backend == 'true' }}
-        shell: bash
+        # shell 由 workflow 级 defaults 锁定到 Git Bash (见文件头部说明)
         run: |
           cd "${{ github.event.inputs.code_dir || 'F:/sakurafilter-real' }}"
           docker build -t sakurafilter-backend:latest -f backend/Dockerfile backend
@@ -103,13 +103,13 @@ jobs:
           docker compose -p sakurafilter-perf -f docker-compose.yml -f docker-compose.perf.yml --env-file .env.perf up -d --force-recreate backend
 
       - name: 预热 (触发基数缓存/连接池)
-        shell: bash
+        # shell 由 workflow 级 defaults 锁定到 Git Bash (见文件头部说明)
         run: |
           curl -s -X POST "${{ github.event.inputs.base_url || 'http://localhost:25148' }}/api/public/search/aggregate"             -H 'Content-Type: application/json'             -d '{"page":1,"pageSize":20,"q":"oil","tolerance":5}' > /dev/null
           sleep 2
 
       - name: 运行回归检测
-        shell: bash
+        # shell 由 workflow 级 defaults 锁定到 Git Bash (见文件头部说明)
         env:
           BASE_URL: ${{ github.event.inputs.base_url || 'http://localhost:25148' }}
         run: python spike-test/perf_regression.py --rounds 10
@@ -126,5 +126,5 @@ jobs:
 
       - name: 结果摘要
         if: always()
-        shell: bash
+        # shell 由 workflow 级 defaults 锁定到 Git Bash (见文件头部说明)
         run: cat spike-test/perf_regression_report.md
