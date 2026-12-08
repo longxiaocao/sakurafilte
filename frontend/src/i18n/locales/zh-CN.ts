@@ -1424,6 +1424,7 @@ export default {
       FILE_TOO_LARGE: '文件过大',
       EMPTY_FILE: '文件为空',
       MR1_EMPTY: 'mr_1 不能为空',
+      SEO_URL_SLUG_EMPTY: 'SEO 链接标识 (slug) 不能为空',
     },
   },
 

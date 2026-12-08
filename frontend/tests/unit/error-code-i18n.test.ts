@@ -17,6 +17,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { ERROR_CODE_I18N, ERROR_CODE_MAP, resolveErrorMessage } from '@/utils/http'
 import type { ProblemDetails } from '@/utils/http'
+import i18n from '@/i18n'
 
 describe('ERROR_CODE_I18N', () => {
   // ===== 旧 ERR_ 前缀错误码 (10 个) =====
@@ -147,14 +148,19 @@ describe('ERROR_CODE_I18N', () => {
 
 describe('resolveErrorMessage', () => {
   // ===== fallback 链顺序测试 =====
-  it('errorCode 命中 ERROR_CODE_I18N → 返回静态映射 (优先级 1)', () => {
+  // 🔧 fix(i18n): i18n 优先于静态中文表, 错误提示跟随当前语言
+  //    旧断言锁的是"优先返回中文静态映射", 导致英文环境也显示中文
+  it('errorCode 命中字典 → 返回当前语言文案 (zh-CN)', () => {
+    i18n.global.locale.value = 'zh-CN'
     const msg = resolveErrorMessage('ERR_AUTH_FAILED', 401, undefined, '请求失败 (401)')
     expect(msg).toBe('用户名或密码错误')
   })
 
-  it('errorCode 命中 V2 错误码 → 返回静态映射 (优先级 1)', () => {
+  it('errorCode 命中字典 → 返回当前语言文案 (en-US, 不回落中文)', () => {
+    i18n.global.locale.value = 'en-US'
     const msg = resolveErrorMessage('MR1_REQUIRED', 400, undefined, '请求失败 (400)')
-    expect(msg).toBe('MR.1 编号必填')
+    expect(msg).toBe('MR.1 number is required')
+    i18n.global.locale.value = 'zh-CN'
   })
 
   it('errorCode 未命中 + status 命中 ERROR_CODE_MAP → 返回 status 映射 (优先级 3)', () => {

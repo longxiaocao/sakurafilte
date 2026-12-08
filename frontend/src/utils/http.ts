@@ -96,8 +96,8 @@ export const ERROR_CODE_MAP: Record<number, string> = {
 
 // V24-F43 (spec Task 0.5.5/F3-4): errorCode → 中文友好提示 静态映射 (不依赖 i18n)
 //   WHY 静态映射: i18n locale 文件异步加载期间, t(key) 返回 key 本身, 需要静态兜底
-//   fallback 链: data.errorCode → ERROR_CODE_I18N[errorCode] → i18n.global.t('common.error.' + errorCode)
-//                → ERROR_CODE_MAP[status] → data.title → 请求失败 (status)
+//   fallback 链: data.errorCode → i18n.global.t('common.error.' + errorCode) (跟随语言)
+//                → ERROR_CODE_I18N[errorCode] (中文兜底) → ERROR_CODE_MAP[status] → data.title → 请求失败 (status)
 //   与 zh-CN.ts common.error 保持同步 (此处为 i18n 未加载完成时的兜底)
 export const ERROR_CODE_I18N: Record<string, string> = {
   // ===== 旧 ERR_ 前缀错误码 (10 个) =====
@@ -132,7 +132,10 @@ export const ERROR_CODE_I18N: Record<string, string> = {
   INVALID_FILE_TYPE: '文件格式无效',
   FILE_TOO_LARGE: '文件过大',
   EMPTY_FILE: '文件为空',
-  MR1_EMPTY: 'mr_1 不能为空'
+  MR1_EMPTY: 'mr_1 不能为空',
+  // ===== SEO 错误码 (1 个) =====
+  //   场景: ProblemDetailsFactory.FromMessage 解析 SEO_URL_SLUG_EMPTY
+  SEO_URL_SLUG_EMPTY: 'SEO 链接标识 (slug) 不能为空'
 }
 
 /**
@@ -149,7 +152,7 @@ function safeT(key: string, fallback: string): string {
 
 /**
  * V24-F43 (spec F3-4): 错误消息 fallback 链
- *   优先级: data.errorCode → ERROR_CODE_I18N[errorCode] → i18n.global.t('common.error.' + errorCode)
+ *   优先级: data.errorCode → i18n.global.t('common.error.' + errorCode) → ERROR_CODE_I18N[errorCode]
  *           → ERROR_CODE_MAP[status] → data.title → fallback
  *   WHY fallback 链: 旧前端版本收到新错误码不会白屏, 至少有通用提示
  *   @param errorCode 后端 ProblemDetails.extensions.errorCode
@@ -164,14 +167,16 @@ export function resolveErrorMessage(
   data: ProblemDetails | undefined,
   fallback: string
 ): string {
-  // 1. data.errorCode → ERROR_CODE_I18N 静态映射 (不依赖 i18n, 最快)
-  if (errorCode && ERROR_CODE_I18N[errorCode]) {
-    return ERROR_CODE_I18N[errorCode]
-  }
-  // 2. i18n.global.t('common.error.' + errorCode) (依赖 i18n 加载完成)
+  // 1. i18n.global.t('common.error.' + errorCode): 跟随当前语言
+  //    WHY 提到最前: ERROR_CODE_I18N 是中文硬编码, 若优先命中, 英文环境会显示中文错误提示
+  //    i18n 未加载完成时 safeT 返回 '', 自动落到下一步
   if (errorCode) {
     const i18nMsg = safeT(`common.error.${errorCode}`, '')
     if (i18nMsg) return i18nMsg
+  }
+  // 2. ERROR_CODE_I18N 静态映射: i18n 未加载/字典缺该码时的中文兜底 (不依赖 i18n, 最快)
+  if (errorCode && ERROR_CODE_I18N[errorCode]) {
+    return ERROR_CODE_I18N[errorCode]
   }
   // 3. ERROR_CODE_MAP[status] (HTTP status 级别兜底)
   if (status !== undefined && ERROR_CODE_MAP[status]) {

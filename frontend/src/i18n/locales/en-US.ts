@@ -1417,6 +1417,7 @@ export default {
       FILE_TOO_LARGE: 'File too large',
       EMPTY_FILE: 'Empty file',
       MR1_EMPTY: 'mr_1 is empty',
+      SEO_URL_SLUG_EMPTY: 'SEO URL slug cannot be empty',
     },
   },
 
