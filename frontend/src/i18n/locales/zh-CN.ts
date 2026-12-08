@@ -55,6 +55,9 @@ export default {
         media_model: '介质型号',
 
 
+        max_hint: '最多 {max} 个',
+        empty: '暂无对比产品',
+        empty_hint: '从产品列表勾选 2-6 个 → 批量对比, 或在 URL 加',
       },
       success: {
         remove: '已移除',
@@ -70,9 +73,6 @@ export default {
         product_in_compare_list: '该产品已在对比列表中',
         compare_max_max_products: '最多对比 {max} 个产品',
       },
-        max_hint: '最多 {max} 个',
-        empty: '暂无对比产品',
-        empty_hint: '从产品列表勾选 2-6 个 → 批量对比, 或在 URL 加',
     },
     enginesview: {
       error: {
@@ -591,6 +591,11 @@ export default {
         error_machine_required: '请选择机型',
         error_mr1_empty: 'MR.1 列表不能为空',
       },
+      col_brand: '品牌',
+      col_model: '型号',
+      col_name: '名称',
+      col_category: '分类',
+      category_hint: 'P2.3: 4 大类 (Agriculture/Commercial/Construction/others) 用于前台按场景聚合品牌',
     },
     mediasview: {
       error: {
@@ -1190,6 +1195,7 @@ export default {
         result_fail: '失败',
         no_audit: '暂无审计数据',
         create: '创建',
+        confirm_reset: '确认重置',
       },
       success: {
         user_created: '用户已创建',
@@ -2097,6 +2103,12 @@ export default {
     retrying: '重试中…',
     changePassword: '修改密码',
     field: '字段',
+    langShortZh: '中',
+    langShortEn: 'EN',
+    langNameZh: '中文',
+    langNameEn: 'English',
+    totalPrefix: '共',
+    imageNamingHint: 'R5 命名: oem2/{oem}.jpg',
   },
   dict: {
     colId: 'ID',
@@ -2242,7 +2254,7 @@ export default {
     timestamp: '时间',
     copied: '已复制',
     footer: '时间: {time} · 如持续出现请联系管理员',
-    clipboardReport: '[SakuraFilter Error]\n时间: {time}\nURL: {url}\n消息: {message}',
+    clipboardReport: '[SakuraFilter Error]\n时间: {time}\nURL: {url}\n消息: {message}\n堆栈:\n{stack}',
   },
   a11y: {
     skipToContent: '跳到主内容',

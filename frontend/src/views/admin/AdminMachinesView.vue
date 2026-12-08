@@ -331,10 +331,10 @@ onUnmounted(() => {
 
     <!-- 复杂表头: cell-brand + cell-model + cell-name + cell-category (4 数据列) -->
     <template #row-cells-header>
-      <div>品牌</div>
-      <div>型号</div>
-      <div>名称</div>
-      <div>分类</div>
+      <div>{{ t('admin.machinesview.col_brand') }}</div>
+      <div>{{ t('admin.machinesview.col_model') }}</div>
+      <div>{{ t('admin.machinesview.col_name') }}</div>
+      <div>{{ t('admin.machinesview.col_category') }}</div>
     </template>
 
     <!-- 复杂行渲染: 4 数据列, cell-category 用 el-tag 显示分类色 -->
@@ -390,7 +390,7 @@ onUnmounted(() => {
             :value="opt"
           />
         </el-select>
-        <div class="text-xs text-muted mt-1">P2.3: 4 大类 (Agriculture/Commercial/Construction/others) 用于前台按场景聚合品牌</div>
+        <div class="text-xs text-muted mt-1">{{ t('admin.machinesview.category_hint') }}</div>
       </el-form-item>
       <el-form-item :label="t('common.action.sort_order')">
         <el-input-number v-model="form.sortOrder" :min="0" :step="10" style="width: 100%" />

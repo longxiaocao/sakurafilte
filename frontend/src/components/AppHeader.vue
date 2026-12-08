@@ -580,7 +580,7 @@ function doGlobalSearch() {
       :title="t('common.aria.switchLang', { lang: locale === 'zh-CN' ? '中文' : 'English' })"
     >
       <el-icon aria-hidden="true"><Promotion /></el-icon>
-      <span class="hidden sm:inline">{{ locale === 'zh-CN' ? '中' : 'EN' }}</span>
+      <span class="hidden sm:inline">{{ locale === 'zh-CN' ? t('pub.langShortZh') : t('pub.langShortEn') }}</span>
     </button>
     <!-- JWT 改造: 用户菜单 (已登录显示 el-dropdown, 未登录显示进入后台按钮; 移动端由 drawer 接管) -->
     <!-- P-Admin-UX v4: 用户菜单改为 v-if=user (任何路径已登录都显示), 与 v4 admin 入口保留一致 -->
@@ -714,7 +714,7 @@ function doGlobalSearch() {
           :aria-label="t('common.aria.switchLang', { lang: locale === 'zh-CN' ? '中文' : 'English' })"
         >
           <el-icon class="mr-2" aria-hidden="true"><Promotion /></el-icon>
-          {{ locale === 'zh-CN' ? 'English' : '中文' }}
+          {{ locale === 'zh-CN' ? t('pub.langNameEn') : t('pub.langNameZh') }}
         </button>
         <div v-if="user" class="px-2 py-2 text-sm flex items-center gap-2">
           <el-icon aria-hidden="true"><User /></el-icon>

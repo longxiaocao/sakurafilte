@@ -55,7 +55,12 @@ const reloadKey = ref(0)
 
 function copyError() {
   if (!error.value) return
-  const text = `[SakuraFilter Error]\n时间: ${error.value.timestamp}\nURL: ${error.value.url}\n消息: ${error.value.message}\n堆栈:\n${error.value.stack}`
+  const text = t('error.clipboardReport', {
+    time: error.value.timestamp,
+    url: error.value.url,
+    message: error.value.message,
+    stack: error.value.stack
+  })
   navigator.clipboard?.writeText(text).then(() => {
     copied.value = true
     // P2-7 修复 v2: 保存 timer 引用, 卸载时清理

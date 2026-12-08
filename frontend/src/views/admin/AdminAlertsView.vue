@@ -296,7 +296,7 @@ onBeforeUnmount(() => {
           <div class="flex items-center justify-between">
             <span>{{ loadError }}</span>
             <el-button size="small" @click="fetchData" :disabled="loading">
-              {{ loading ? '重试中…' : '重试' }}
+              {{ loading ? t('pub.retrying') : t('common.retry') }}
             </el-button>
           </div>
         </template>

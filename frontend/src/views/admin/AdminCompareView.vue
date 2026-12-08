@@ -353,7 +353,7 @@ function doPrint() {
     <!-- 工具条 -->
     <div class="compare-toolbar flex items-center gap-2 mb-3 flex-wrap">
       <span class="text-sm font-medium">{{ t('admin.compareview.string.compare_title') }}</span>
-      <span class="text-xs text-muted">最多 {{ MAX_COMPARE }} 个</span>
+      <span class="text-xs text-muted">{{ t('admin.compareview.string.max_hint', { max: MAX_COMPARE }) }}</span>
       <div class="flex-1" />
       <el-input
         v-model="newIdInput"
@@ -370,8 +370,8 @@ function doPrint() {
 
     <!-- 空状态 -->
     <div v-if="products.length === 0 && !loading && !error" class="py-12 text-center text-muted hairline">
-      <div>暂无对比产品</div>
-      <div class="text-xs mt-2">从产品列表勾选 2-6 个 → 批量对比, 或在 URL 加 <code>?ids=1,2,3</code></div>
+      <div>{{ t('admin.compareview.string.empty') }}</div>
+      <div class="text-xs mt-2">{{ t('admin.compareview.string.empty_hint') }} <code>?ids=1,2,3</code></div>
     </div>
 
     <!-- V24-F100 (P2-2, 规则 8): 加载中用骨架屏替代纯文字, 避免首屏白屏 -->

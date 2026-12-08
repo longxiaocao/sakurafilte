@@ -952,7 +952,7 @@ onBeforeUnmount(() => {
         </div>
       </el-form>
       <template #footer>
-        <el-button @click="brandDialogVisible = false">取消</el-button>
+        <el-button @click="brandDialogVisible = false">{{ t('common.cancel') }}</el-button>
         <el-button type="primary" :loading="brandSubmitting" @click="submitBrand">
           {{ t('admin.xrefreorder.add_brand_dialog_title') }}
         </el-button>

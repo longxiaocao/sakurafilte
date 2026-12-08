@@ -31,16 +31,17 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{ action: [] }>()
 
-const defaultConfig = {
+// 必须用 computed: 普通常量只在 setup 时求值一次, 切换语言后文案不会更新
+const defaultConfig = computed(() => ({
   empty: { icon: 'Inbox', title: t('pub.emptyDataTitle'), description: t('pub.emptyListTitle') },
   'no-result': { icon: 'Search', title: t('pub.noMatch'), description: t('pub.emptyListDesc') },
   error: { icon: 'WarningFilled', title: t('pub.loadFailedTitle'), description: t('pub.loadFailedDesc') }
-}
+}))
 
 const config = computed(() => ({
-  icon: props.icon || defaultConfig[props.type].icon,
-  title: props.title || defaultConfig[props.type].title,
-  description: props.description || defaultConfig[props.type].description
+  icon: props.icon || defaultConfig.value[props.type].icon,
+  title: props.title || defaultConfig.value[props.type].title,
+  description: props.description || defaultConfig.value[props.type].description
 }))
 
 function onAction() {

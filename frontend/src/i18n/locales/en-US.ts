@@ -47,6 +47,9 @@ export default {
         media_model: 'Media Model',
 
 
+        max_hint: 'At most {max}',
+        empty: 'No products to compare',
+        empty_hint: 'Tick 2-6 products in the list for batch compare, or append to the URL',
       },
       success: {
         remove: 'Remove',
@@ -62,9 +65,6 @@ export default {
         product_in_compare_list: '该Product in Compare List',
         compare_max_max_products: 'Compare Max {max} Products',
       },
-        max_hint: 'At most {max}',
-        empty: 'No products to compare',
-        empty_hint: 'Tick 2-6 products in the list for batch compare, or append to the URL',
     },
     enginesview: {
       error: {
@@ -586,6 +586,11 @@ export default {
         error_machine_required: 'Please select a machine',
         error_mr1_empty: 'MR.1 list cannot be empty',
       },
+      col_brand: 'Brand',
+      col_model: 'Model',
+      col_name: 'Name',
+      col_category: 'Category',
+      category_hint: 'P2.3: the 4 categories (Agriculture/Commercial/Construction/others) drive scenario-based brand grouping on the public site',
     },
     mediasview: {
       error: {
@@ -1184,6 +1189,7 @@ export default {
         result_fail: 'Failure',
         no_audit: 'No audit records',
         create: 'Create',
+        confirm_reset: 'Confirm reset',
       },
       success: {
         user_created: 'User Created',
@@ -2089,6 +2095,12 @@ export default {
     retrying: 'Retrying…',
     changePassword: 'Change password',
     field: 'Field',
+    langShortZh: '中',
+    langShortEn: 'EN',
+    langNameZh: '中文',
+    langNameEn: 'English',
+    totalPrefix: 'Total',
+    imageNamingHint: 'R5 naming: oem2/{oem}.jpg',
   },
   dict: {
     colId: 'ID',
@@ -2234,7 +2246,7 @@ export default {
     timestamp: 'Time',
     copied: 'Copied',
     footer: 'Time: {time} · Contact the administrator if this persists',
-    clipboardReport: '[SakuraFilter Error]\nTime: {time}\nURL: {url}\nMessage: {message}',
+    clipboardReport: '[SakuraFilter Error]\nTime: {time}\nURL: {url}\nMessage: {message}\nStack:\n{stack}',
   },
   a11y: {
     skipToContent: 'Skip to main content',

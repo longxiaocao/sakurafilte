@@ -305,7 +305,7 @@ function numOrDash(v?: number | string) {
                 <div class="text-center">
                   <div class="text-4xl mb-2">⊘</div>
                   <div>{{ t('pub.noImage') }}</div>
-                  <div class="text-xs mt-1">R5 命名: oem2/{{ data.oemNoDisplay }}.jpg</div>
+                  <div class="text-xs mt-1">{{ t('pub.imageNamingHint', { oem: data.oemNoDisplay }) }}</div>
                 </div>
               </div>
             </template>

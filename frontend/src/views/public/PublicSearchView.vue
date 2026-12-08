@@ -605,7 +605,7 @@ onUnmounted(() => {
       <div class="hairline-b px-2 py-1 bg-[var(--color-bg-hover)] text-xs text-muted flex items-center justify-between">
         <div class="flex items-center gap-3">
           <span>
-            共 <strong class="text-[var(--color-text)]">{{ total.toLocaleString() }}</strong> {{ t('pub.resultsUnit') }}
+            {{ t('pub.totalPrefix') }} <strong class="text-[var(--color-text)]">{{ total.toLocaleString() }}</strong> {{ t('pub.resultsUnit') }}
             <span v-if="countMode === 'estimated'" class="text-orange-500 ml-1">{{ t('pub.estimated') }}</span>
           </span>
           <span>{{ t('pub.elapsedMs', { ms: elapsedMs }) }}</span>

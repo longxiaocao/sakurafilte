@@ -437,7 +437,7 @@ onMounted(() => {
       </el-form>
       <template #footer>
         <el-button @click="editOpen = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" @click="saveEdit">保存</el-button>
+        <el-button type="primary" @click="saveEdit">{{ t('common.save') }}</el-button>
       </template>
     </el-dialog>
 
@@ -456,7 +456,7 @@ onMounted(() => {
       </el-form>
       <template #footer>
         <el-button @click="resetOpen = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" @click="saveReset">确认重置</el-button>
+        <el-button type="primary" @click="saveReset">{{ t('admin.usersview.string.confirm_reset') }}</el-button>
       </template>
     </el-dialog>
   </div>
