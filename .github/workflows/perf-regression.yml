@@ -105,6 +105,7 @@ jobs:
         shell: powershell
         env:
           BASE_URL: ${{ github.event.inputs.base_url || 'http://localhost:25148' }}
+          PYTHONUTF8: "1"
         run: python spike-test/perf_regression.py --rounds 10
 
       - name: 上传报告
