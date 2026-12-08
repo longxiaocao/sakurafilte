@@ -364,10 +364,47 @@ SizeLimit = 50_000 条, TTL = 3 分钟, 键 = enrich:{mr_1}
 补齐是从生产库 dump 中按对象块机械提取 DDL 后重放（只取 CREATE/ALTER，不跑迁移脚本里的
 TRUNCATE/数据回填），重放后两库对象 **141/141**、列 **593/593** 零差异。
 
-**唯一有意例外**：`public.products.uq_products_oem_normalized` 唯一索引**不能加**——
-perf 造数里有 **4,067 组重复 `oem_no_normalized`**（生产无重复）。加了会直接失败，
-故作为环境差异记录，不掩盖。另外 `__EFMigrationsHistory` 的主键索引名只是大小写不同
-（`PK_...` vs `pk_...`），语义等价。
+### 8.8.1 数据/语义漂移的完整闭环（2026-12-08 下午）
+
+上面这条"唯一有意例外"**已经消除**，而且顺着它挖出的远不止一个索引。
+
+**4067 组重复的真相与处置。** perf 库 22,229 行 products 只有 10,021 个不同
+`oem_no_normalized`：4,067 组重复、最多 5 份、冗余 **12,208 行**。逐行拆开后，
+组内除 `mr_1` 外完全一致（`mr_1` 是造数加的序号后缀 `MR+id`），说明是同一产品的副本，
+不是不同适配机型。删除前做了零丢失核验：**将被删行上有 0 条独有 xref、0 条独有 apps**
+（按 brand+no3 / brand+model 比对保留行），因此按迁移 008 同策略（保留每组 `MAX(id)`）
+删除，CASCADE 连带清掉 92,669 条 xref + 941 条 app，信息无损。`uq_products_oem_normalized`
+随后成功建立。生产库对照：48,733 行 / 48,733 个不同号 / 0 冗余。
+
+**同一轮还查出 4 处此前未发现的漂移：**
+
+| 对象 | perf（修复前） | 生产 | 影响 |
+|---|---|---|---|
+| `machine_applications.product_id IS NULL` | **48,760 条**（占该表 31.9%） | 0 | FK 不约束 NULL，造数残留的"未关联机型" |
+| `chk_mr_1_format` | `^[A-Za-z0-9]{1,10}$`（021 旧版） | `^[A-Za-z0-9_-]{1,50}$`（036/037） | perf 会拒绝生产允许的合法 mr_1 |
+| `machine_applications.is_discontinued` | 无 DEFAULT | `DEFAULT false` | 隐式插入行为不同 |
+| `uq_machine_apps_product_brand_model` | **多出**该唯一索引 | 不存在 | 此前比对只查"perf 缺什么"，没查反向 |
+| `parse_spec_numeric(text)` | CRLF | LF | 仅换行符差异，语义等价，无需处理 |
+
+**根因是"登记 ≠ 执行"**：021/036/037 都已登记在 `__sakura_migrations`，闸门 51/51 全过，
+但约束定义停在 021 之前。之前"141/141 对象、593/593 列零差异"只比**名字**，
+比不出定义漂移，也没查 perf 多出来的对象。
+
+**修复后账：** products 22,229→10,021、xrefs 246,748→154,079、apps 153,058→103,357；
+Meili `products_v3` 全量重建至 10,021（旧 `products` 索引是历史残留，代码只用
+`products_v3`，见 `MeiliSearchProvider.IndexName`）。约束/默认值/索引语义与生产逐项 diff 后
+**零差异**，仅剩 `__EFMigrationsHistory` 主键名大小写（`PK_...` vs `pk_...`），语义等价。
+
+**闸门已加语义契约守卫**（`scripts/preflight-schema-check.ps1` 检查 3）：固化
+`chk_mr_1_format` 正则、`is_discontinued DEFAULT false`、`uq_products_oem_normalized`
+唯一索引三项断言。**负向测试实证**：把约束改回旧版后，旧检查项仍 51/51 + 27 表 + 8 列全过、
+新检查项正确 `[FAIL]` 并退出 1；恢复后 perf 与生产两库均 `[PASS]`（含 3/3 语义契约）。
+
+**门禁复测（本地，两次）：** c1 29.6 / c10 23.0 / c50 83.7～89.3 / c100 **155.1～159.4ms**，
+typeahead 全字段 ≤27.4ms，全绿。c100 相对上一轮 81.2ms 上升，但服务端直方图
+16ms 内覆盖 98.2%（P95 ≈10–12ms），且 12-07 本地基线本就是 158.8ms
+（81.2ms 是 CI runner 上的数字）——属本地 Docker/WSL2 网关固有开销，非本次回归。
+判读规则见 §8.9：先看 `health` 同行地板与服务端直方图，不要只看客户端 P95。
 
 补齐索引后门禁复测：**c100 P95 = 81.2ms**（此前 87.3ms），服务端 P95 = 5.9ms，全绿。
 

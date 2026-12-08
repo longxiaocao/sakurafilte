@@ -174,6 +174,40 @@ else {
     Write-Host "    [SKIP] -SkipDdlCheck: 已跳过 DDL 落地检查"
 }
 
+# --- 检查 3: 关键语义契约 -------------------------------------------------
+# WHY: 检查 1/2 只验证「对象名存在」。2026-12-08 实测发现 perf 库虽然迁移登记
+#   51/51、表列零差异, 但 chk_mr_1_format 仍是 021 的旧正则(1-10 纯字母数字),
+#   而生产已是 036/037 的 1-50 含 _-; machine_applications.is_discontinued 也缺
+#   DEFAULT false。名字对、定义错 → 旧闸门全绿, 实际写入行为与生产不一致。
+#   这里把「改过定义的关键对象」固化为断言; 后续迁移若再改定义, 必须同步更新本清单。
+if (-not $SkipDdlCheck) {
+    $semanticChecks = @(
+        @{
+            Name = 'chk_mr_1_format 正则与 036/037 一致 (1-50 允许 _-)'
+            Sql  = "SELECT 1 FROM pg_constraint WHERE connamespace='public'::regnamespace AND conname='chk_mr_1_format' AND pg_get_constraintdef(oid) ~ 'A-Za-z0-9_-.{1,}50'"
+        },
+        @{
+            Name = 'machine_applications.is_discontinued DEFAULT false'
+            Sql  = "SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='machine_applications' AND column_name='is_discontinued' AND column_default='false'"
+        },
+        @{
+            Name = 'uq_products_oem_normalized 唯一索引存在 (008)'
+            Sql  = "SELECT 1 FROM pg_indexes WHERE schemaname='public' AND tablename='products' AND indexname='uq_products_oem_normalized' AND indexdef LIKE 'CREATE UNIQUE INDEX%'"
+        }
+    )
+    $semanticOk = 0
+    foreach ($sc in $semanticChecks) {
+        if ((Invoke-Psql $sc.Sql) -notcontains '1') {
+            Write-Host "[FAIL] 语义契约不成立: $($sc.Name)"
+            $failed = $true
+        }
+        else { $semanticOk++ }
+    }
+    if ($semanticOk -eq $semanticChecks.Count) {
+        Write-Host "    [OK] 关键语义契约全部成立 ($semanticOk/$($semanticChecks.Count))"
+    }
+}
+
 if ($failed) {
     Write-Host '[FAIL] 部署前 schema 闸门未通过 — 禁止部署; 补应用缺失迁移后重跑本脚本'
     exit 1
