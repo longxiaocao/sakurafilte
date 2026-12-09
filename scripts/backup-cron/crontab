@@ -7,3 +7,8 @@ TZ=Asia/Shanghai
 # 03:20: 备份+校验+R2 上传, 并顺带真删超过 30 天的远端过期备份 (安全闸门见 backup-db.sh)
 # WHY: 只在 cron 源做清理, Windows 03:00 任务不重复扫描; 当日锁保证备份只传一次。
 20 3 * * * cd /workspace && bash scripts/backup-db.sh --verify --upload --cleanup-remote --cleanup-apply >> /workspace/_backups/daily-backup.log 2>&1
+
+# 03:25: 数据质量哨兵 (oem_no_display 重复检测) — 只告警, 不影响备份退出码
+# WHY: 该列无唯一约束 (ETL 用 oem_no_normalized 做冲突键, 加硬约束有中断 ETL 风险),
+#   且 ProductEndpoints 已加 OrderBy(Id) 消除查询不确定性; 哨兵补上"零重复"的持续可见性。
+25 3 * * * cd /workspace && python3 spike-test/check_data_quality.py >> /workspace/_backups/data-quality.log 2>&1

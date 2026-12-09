@@ -14,7 +14,8 @@ FROM alpine:3.20
 # docker-cli: 通过挂载的 docker.sock 调用宿主机 Docker daemon
 # tzdata: 让 date +%Y%m%d 使用 Asia/Shanghai, 与宿主机时间一致
 # cronie: 调度器 (Alpine 无 cron 包; busybox-cron 精度/日志较弱, 用 cronie)
-RUN apk add --no-cache bash grep coreutils sed docker-cli tzdata cronie \
+# python3: 数据质量哨兵 check_data_quality.py (只用标准库 + docker CLI)
+RUN apk add --no-cache bash grep coreutils sed docker-cli tzdata cronie python3 \
     && cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
     && echo "Asia/Shanghai" > /etc/timezone
 
