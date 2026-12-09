@@ -227,5 +227,7 @@ if [ "$PROBE_OK" = "1" ]; then
 fi
 
 echo "===== 部署完成 ====="
-echo "提示: 生产数据库请配置每日自动备份计划任务 (bash scripts/backup-db.sh --verify --upload, 见脚本头)。"
-echo "      异机备份必需: 在 .env.prod 配置 BACKUP_S3_ENDPOINT/USER/PASS 指向 R2/异地对象存储 (REQUIRE_REMOTE_BACKUP=1 默认强制)。"
+# 2026-12-09: 调度与异机备份已落地, 不再输出"请配置"的过时提示。
+echo "备份: 每日 03:00 Windows 计划任务 SakuraFilter-Daily-DB-Backup + 03:20 常驻容器 sakura-backup-cron,"
+echo "      两源错开且由 backup-db.sh 当日锁去重; 手工验证: bash scripts/backup-db.sh --verify --upload --force"
+echo "异机副本: R2 sakurafilter-images-prod/db-backups/ (BACKUP_S3_* 已在 .env.prod 配置, REQUIRE_REMOTE_BACKUP=1 强制)。"
