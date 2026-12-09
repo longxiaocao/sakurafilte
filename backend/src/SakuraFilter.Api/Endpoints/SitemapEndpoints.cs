@@ -195,14 +195,21 @@ public static class SitemapEndpoints
         {
             // V2 Task 4.3: 用 IProductDetailService.BuildSlug 拼新 SEO URL
             //   WHY 复用 BuildSlug: 保证与详情页 canonical URL 一致 (避免 SEO 重复内容)
-            var pn1Slug = detailService.BuildSlug(r.FirstXref?.ProductName1 ?? r.ProductName1);
+            //
+            // 🔧 fix(2026-12-09 SEO 实测): 原实现与 BuildProductUrl 不一致, 导致全站产品页 404
+            //   ① 多拼了 "-{mr1末6位}" 后缀 → 详情页二次校验用 BuildSlug(ProductName1) 严格比较,
+            //      "air-filter-000001" ≠ "air-filter" → GetBySlugSegmentsAsync 返回 null → 404
+            //   ② 整体 ToLowerInvariant → oem3 段被小写化, 而 DB 反查大小写敏感 (V24-F42 已明确要求保留)
+            //   ③ pn1 取 xref.ProductName1 优先, 但详情页校验的是 products.ProductName1, 口径不同
+            //   实测: sitemap 输出的 URL 全部 404, 而 canonical 形态才是可访问的。
+            //   现改为与 BuildProductUrl 逐字对齐: 无后缀、pn1 用 products 口径、oem3 仅 URL 编码。
+            var pn1Slug = detailService.BuildSlug(r.ProductName1);
             var pn2Slug = detailService.BuildSlug(r.ProductName2);
             var brandSlug = detailService.BuildSlug(r.FirstXref?.OemBrand);
-            var oem3Slug = detailService.BuildSlug(r.FirstXref?.OemNo3 ?? r.OemNoDisplay);
+            var oem3Raw = r.FirstXref?.OemNo3 ?? r.OemNoDisplay;
+            var oem3Slug = string.IsNullOrEmpty(oem3Raw) ? "untitled" : Uri.EscapeDataString(oem3Raw);
 
-            // mr1 末 6 位防 slug 冲突 (与 BuildProductUrl 一致)
-            var mr1Suffix = (r.Mr1?.Length ?? 0) > 6 ? r.Mr1![^6..] : (r.Mr1 ?? "nomr1");
-            var loc = $"{baseUrl}/products/{pn1Slug}-{mr1Suffix}/{pn2Slug}/{brandSlug}/{oem3Slug}".ToLowerInvariant();
+            var loc = $"{baseUrl}/products/{pn1Slug}/{pn2Slug}/{brandSlug}/{oem3Slug}";
 
             sb.Append("<url>");
             sb.Append($"<loc>{System.Security.SecurityElement.Escape(loc)}</loc>");

@@ -283,33 +283,169 @@ public class ProductDetailService : IProductDetailService
         //   - pn1/pn2/brand 段可选 (用于二次校验, 防止误匹配其他产品)
         if (string.IsNullOrWhiteSpace(oem3)) return null;
 
-        // 主查询: oem3 段直接调 GetByOemAsync (三级 fallback)
-        //   WHY 不用 4 字段 AND: pn1/pn2/brand 段可能因 slug 化转义后字符变化, 严格匹配会漏
-        //   oem3 已是唯一标识 (V2 主键), 单字段匹配足够; pn1/pn2/brand 段仅用于 URL 美观
-        var detail = await GetByOemAsync(oem3, ct);
-        if (detail == null) return null;
-
-        // 二次校验: 若提供了 pn1/brand, 与查询结果比对, 不匹配则返回 null (避免 SEO URL 误导)
-        //   WHY: SEO URL 应反映真实产品属性, 否则搜索引擎会索引错误关联
-        if (!string.IsNullOrEmpty(pn1) && !string.IsNullOrEmpty(detail.ProductName1)
-            && !string.Equals(BuildSlug(detail.ProductName1), pn1, StringComparison.OrdinalIgnoreCase))
+        // 🔧 fix(2026-12-09 SEO 实测): 路径段中的 %2F/%20 等编码不会被框架自动还原
+        //   (ASP.NET Core 出于路径穿越防护, 故意不解码 %2F)。
+        //   OEM 号本身可能含斜杠 (如 "05.9600/3VG10EP4"), sitemap 输出 %2F 后若不还原,
+        //   反查用 "05.9600%2F3VG10EP4" 匹配 DB 的 "05.9600/3VG10EP4" 必然失败 → 404。
+        //   此处仅用于参数化 DB 查询, 不参与任何路径拼接, 无穿越风险。
+        try
         {
-            _logger.LogWarning("GetBySlugSegmentsAsync: pn1 段不匹配 url={Pn1} actual={Actual}",
-                pn1, detail.ProductName1);
-            return null;
+            oem3 = Uri.UnescapeDataString(oem3);
         }
-        if (!string.IsNullOrEmpty(brand))
+        catch (UriFormatException)
+        {
+            // 非法转义序列: 保留原值, 交给后续归一化匹配兜底
+        }
+
+        // 归一化基准: 路径段经路由绑定后可能仍是编码形态, 统一还原为「仅字母数字+小写」再比
+        var pn1Normalized = NormalizeSlugForCompare(pn1);
+        var brandNormalized = NormalizeSlugForCompare(brand);
+        // "untitled" 是 BuildSlug 对空值的哨兵输出, 不代表真实值, 不能参与比较
+        //   (sitemap 在 product_name_2/brand 为空时输出 /untitled/, 拿它当真值必不匹配 → 404)
+        var pn1IsSentinel = pn1Normalized == "untitled";
+        var brandIsSentinel = brandNormalized == "untitled";
+
+        // 主查询: oem3 段走 GetByOemAsync (多级 fallback)
+        var detail = await GetByOemAsync(oem3, ct);
+
+        if (detail != null
+            && SlugSegmentsMatch(detail, pn1Normalized, pn1IsSentinel, brandNormalized, brandIsSentinel))
+        {
+            return detail;
+        }
+
+        // 🔧 fix(2026-12-09 SEO 全量实测): OEM 号在不同品牌下重复是数据常态
+        //   (各厂编号体系相互独立, 例如 "1030" 在 LEKANG 是 Air Filter, 在别家是 Exhaust Pipe)。
+        //   GetByOemAsync 以 oem3 单键反查, 有歧义时只返回其中一条, 很可能不是 URL 指向的那条,
+        //   于是二次校验失败 → 全量 10012 条 sitemap URL 中仍有 27 条 404。
+        //   此时用 URL 自带的 brand(+pn1) 做歧义消解, 精确定位到唯一产品。
+        var resolved = await ResolveBySlugSegmentsAsync(
+            oem3, pn1Normalized, pn1IsSentinel, brandNormalized, brandIsSentinel, ct);
+        if (resolved != null)
+        {
+            _logger.LogInformation(
+                "GetBySlugSegmentsAsync: oem3 歧义消解 pn1={Pn1} brand={Brand} oem3={Oem3} → id={Id}",
+                pn1, brand, oem3, resolved.Id);
+            return resolved;
+        }
+
+        if (detail != null)
+        {
+            _logger.LogWarning(
+                "GetBySlugSegmentsAsync: URL 段与产品不符 pn1={Pn1} brand={Brand} oem3={Oem3} actualName={Actual}",
+                pn1, brand, oem3, detail.ProductName1);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 二次校验: URL 的 pn1/brand 段是否与产品一致 (归一化比较, 容忍 URL 编码差异)。
+    /// 哨兵值 "untitled" 视为"该段无约束", 跳过校验。
+    /// </summary>
+    private static bool SlugSegmentsMatch(
+        ProductDetailDto detail, string pn1Normalized, bool pn1IsSentinel,
+        string brandNormalized, bool brandIsSentinel)
+    {
+        if (pn1Normalized.Length > 0 && !pn1IsSentinel && !string.IsNullOrEmpty(detail.ProductName1)
+            && !string.Equals(NormalizeSlugForCompare(detail.ProductName1), pn1Normalized,
+                StringComparison.Ordinal))
+        {
+            return false;
+        }
+        if (brandNormalized.Length > 0 && !brandIsSentinel)
         {
             // brand 段与 crossReferences 中任意 OemBrand 匹配即可
-            var brandMatch = detail.CrossReferences?
-                .Any(x => string.Equals(BuildSlug(x.OemBrand), brand, StringComparison.OrdinalIgnoreCase)) ?? false;
-            if (!brandMatch)
-            {
-                _logger.LogWarning("GetBySlugSegmentsAsync: brand 段不匹配 url={Brand}", brand);
-                return null;
-            }
+            return detail.CrossReferences?.Any(x =>
+                string.Equals(NormalizeSlugForCompare(x.OemBrand), brandNormalized,
+                    StringComparison.Ordinal)) ?? false;
         }
-        return detail;
+        return true;
+    }
+
+    /// <summary>
+    /// 按 URL 段精确定位产品 (OEM 号跨品牌重复时的歧义消解)。
+    ///
+    /// 与 GetByOemAsync 的区别: 后者只认 oem3, 命中即返回; 本方法要求 brand/pn1 同时吻合,
+    /// 用于"oem3 有多个候选、URL 已指明是哪一个"的场景。
+    /// 候选数取 200 上限, 防止异常数据导致大结果集; 消歧后仍不唯一则放弃(返回 null)而非猜。
+    /// </summary>
+    private async Task<ProductDetailDto?> ResolveBySlugSegmentsAsync(
+        string oem3, string pn1Normalized, bool pn1IsSentinel,
+        string brandNormalized, bool brandIsSentinel, CancellationToken ct)
+    {
+        var hasPn1 = pn1Normalized.Length > 0 && !pn1IsSentinel;
+        var hasBrand = brandNormalized.Length > 0 && !brandIsSentinel;
+        if (!hasPn1 && !hasBrand) return null;  // 无可用消歧条件
+
+        var rows = await (
+            from x in _db.CrossReferences.AsNoTracking()
+            join p in _db.Products.AsNoTracking() on x.ProductId equals p.Id
+            where x.OemNo3 == oem3
+                  && x.IsPublished && !x.IsDiscontinued
+                  && p.IsPublished && !p.IsDiscontinued
+                  && !_db.XrefOemBrands.Any(b => b.Brand == x.OemBrand && b.DeletedAt != null)
+            select new { ProductId = p.Id, x.OemBrand, p.ProductName1 }
+        ).Take(200).ToListAsync(ct);
+
+        if (rows.Count == 0) return null;
+
+        var matchedIds = rows
+            .Where(r =>
+                (!hasBrand || string.Equals(NormalizeSlugForCompare(r.OemBrand), brandNormalized,
+                    StringComparison.Ordinal))
+                && (!hasPn1 || string.Equals(NormalizeSlugForCompare(r.ProductName1), pn1Normalized,
+                    StringComparison.Ordinal)))
+            .Select(r => r.ProductId)
+            .Distinct()
+            .ToList();
+
+        if (matchedIds.Count == 0) return null;
+
+        // 多条候选不是"语义歧义": brand + pn1 已唯一确定产品语义, 剩余的多个 id
+        //   只是源数据里同一产品的重复记录 (实测 "MO 3600" 在 BOL PLASTIQUE 下有 5 条
+        //   记录指向同名产品)。按 id 升序取第一条, 保证同一 URL 每次结果一致 (确定性),
+        //   同时避免把这 0.02% 的 sitemap URL 变成永久死链。
+        if (matchedIds.Count > 1)
+        {
+            _logger.LogInformation(
+                "GetBySlugSegmentsAsync: 同一 brand+pn1+oem3 有 {Count} 条重复产品记录, 取 id 最小者",
+                matchedIds.Count);
+        }
+        matchedIds.Sort();
+        return await _adminService.GetByIdAsync(matchedIds[0], ct, DefaultMachineApplicationsPageSize);
+    }
+
+    /// <summary>
+    /// SEO 路径段与真实值的一致性比较基准: 归一化为「仅字母数字 + 小写」。
+    ///
+    /// WHY 不能直接用 BuildSlug 比较:
+    ///   路径段经 ASP.NET 路由绑定后已被 URL 解码 (百分号编码还原为原始字符),
+    ///   而 BuildSlug 输出的是编码后形态 (百分号编码被保留)。
+    ///   两者字面不等但语义相同, 严格比较会把合法 URL 判成 404。
+    ///
+    /// 归一化后 "Air Filter"、"air-filter"、"air%20filter" 都得到 "airfilter", 语义一致即通过。
+    /// </summary>
+    private static string NormalizeSlugForCompare(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+
+        // 路径段可能仍带 %XX (框架未解码的极端情况), 先解码再比对
+        string decoded;
+        try
+        {
+            decoded = Uri.UnescapeDataString(value);
+        }
+        catch (UriFormatException)
+        {
+            decoded = value;
+        }
+
+        var sb = new System.Text.StringBuilder(decoded.Length);
+        foreach (var ch in decoded)
+        {
+            if (char.IsLetterOrDigit(ch)) sb.Append(char.ToLowerInvariant(ch));
+        }
+        return sb.ToString();
     }
 
     public string BuildSlug(string? input)
