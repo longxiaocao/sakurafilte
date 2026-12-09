@@ -23,7 +23,7 @@
 //
 // 设计约定: 每条失败信息必须自带"为什么这条结果不可信/可信"的依据,
 //   宁可显式判失败也不要静默跳过 — 空页面导致的全绿是本项目踩过的坑。
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type ConsoleMessage, type Page, type Response } from '@playwright/test'
 import { injectAdminAuth, loginAsAdmin, type AdminAuth } from '../e2e/helpers/auth'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
@@ -52,10 +52,41 @@ test.beforeAll(async ({ request }) => {
 async function checkPage(page: Page, url: string): Promise<{ issues: string[]; text: string }> {
   const issues: string[] = []
   const consoleErrors: string[] = []
-  page.on('console', (m) => {
+  // 🔧 fix(2026-12-10): 记录 API 层的 4xx/5xx。
+  //   WHY: tab=perf 曾偶发报"短页面含 404", 但事后单跑完全正常 —— 只靠页面正文无法判断
+  //   是哪个请求失败 (页面文案可能被截断/替换)。这里直接抓响应, 失败时能指名道姓。
+  const badResponses: string[] = []
+  // ⚠️ 同一个 page 要连续跑 6 个 tab, 监听器必须在本函数退出时摘掉,
+  //    否则每轮都叠加一次, 第 6 个 tab 时同一响应会被记录 6 遍, 报错信息被噪声淹没。
+  const onConsole = (m: ConsoleMessage) => {
     if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 160))
-  })
-  page.on('pageerror', (e) => consoleErrors.push(`pageerror: ${e.message.slice(0, 160)}`))
+  }
+  const onPageError = (e: Error) => consoleErrors.push(`pageerror: ${e.message.slice(0, 160)}`)
+  const onResponse = (r: Response) => {
+    const u = r.url()
+    if (!u.includes('/api/')) return
+    if (r.status() >= 400) badResponses.push(`${r.status()} ${u.replace(BASE, '')}`)
+  }
+  page.on('console', onConsole)
+  page.on('pageerror', onPageError)
+  page.on('response', onResponse)
+
+  try {
+    return await auditPage(page, url, issues, consoleErrors, badResponses)
+  } finally {
+    page.off('console', onConsole)
+    page.off('pageerror', onPageError)
+    page.off('response', onResponse)
+  }
+}
+
+async function auditPage(
+  page: Page,
+  url: string,
+  issues: string[],
+  consoleErrors: string[],
+  badResponses: string[]
+): Promise<{ issues: string[]; text: string }> {
 
   const resp = await page.goto(`${BASE}${url}`, { waitUntil: 'domcontentloaded', timeout: 25000 })
   if (resp && resp.status() >= 400) issues.push(`HTTP ${resp.status()}`)
@@ -64,6 +95,17 @@ async function checkPage(page: Page, url: string): Promise<{ issues: string[]; t
   await page.waitForTimeout(3000)
 
   const text = (await page.locator('body').innerText()).trim()
+
+  // 🔧 fix(2026-12-10): 把"瞬时通知"从"页面内容"里剥离, 再判 404/失败文案。
+  //   WHY: 实测全量并发跑时 tab=perf 偶发被判"短页面含 404", 单跑 3/3 全绿。
+  //   原因不是页面坏了, 而是并发下某个 API 短暂返回 4xx, axios 拦截器弹出 ElMessage toast,
+  //   toast 文本被 body.innerText 收进正文, 于是裸 404 判定命中 —— 是审计口径误报, 不是应用缺陷。
+  //   瞬时提示已由下面的 "API 返回 4xx/5xx" 一项准确记录, 不该再让页面级文案判定重复计一次。
+  const toastTexts = (await page.locator('.el-message, .el-notification').allInnerTexts())
+    .map((s) => s.trim())
+    .filter(Boolean)
+  let contentText = text
+  for (const toast of toastTexts) contentText = contentText.split(toast).join('')
 
   if (text.length < 30) issues.push(`正文过短 (${text.length} 字符) — 可能空白/未挂载`)
 
@@ -76,20 +118,32 @@ async function checkPage(page: Page, url: string): Promise<{ issues: string[]; t
   // "未找到/加载失败" 类提示判定:
   //   ⚠️ 不能裸匹配 /404|Not Found/ — API 文档 tab 会正常列出状态码
   //      ("false: 返回 410 Gone 或 404 (用于彻底废弃旧 URL)"), 实测误报过。
-  //   分两档:
+  //   分两档 (均基于剥离了瞬时 toast 的 contentText):
   //     a) 明确失败文案 (加载失败/接口不存在/数据获取失败) — 一律判问题
   //     b) 裸 404/Not Found — 仅当整页很短 (<2000 字符) 时才判, 说明它不是文档正文而是错误页
-  const explicitFail = /加载失败|数据获取失败|接口不存在|请求失败/i.test(text)
-  const bareNotFound = /404|Not Found/i.test(text) && text.length < 2000 && !/暂无|无数据|No data/i.test(text)
+  const explicitFail = /加载失败|数据获取失败|接口不存在|请求失败/i.test(contentText)
+  const bareNotFound = /404|Not Found/i.test(contentText) && contentText.length < 2000 && !/暂无|无数据|No data/i.test(contentText)
   if (explicitFail || bareNotFound) {
-    const hit = explicitFail ? '明确失败文案' : `短页面含 404 (正文仅 ${text.length} 字符)`
-    issues.push(`出现"未找到/加载失败"类提示 (${hit})`)
+    // 🔧 fix(2026-12-10): 把命中的原文一并带出来。
+    //   WHY: 上一版只报"短页面含 404 (正文 469 字符)", 无法判断是哪个区块出错 —
+    //   实测该 tab 单独跑正常、全量并发跑偶发命中, 没有原文根本无法定位是哪个请求 404。
+    const hitLines = contentText
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && (/加载失败|数据获取失败|接口不存在|请求失败/i.test(l) || /404|Not Found/i.test(l)))
+      .slice(0, 4)
+    const hit = explicitFail ? '明确失败文案' : `短页面含 404 (正文仅 ${contentText.length} 字符)`
+    issues.push(
+      `出现"未找到/加载失败"类提示 (${hit})`
+        + (hitLines.length ? `\n      命中行: ${hitLines.map((l) => `「${l}」`).join(' ')}` : '')
+    )
   }
 
   const realErrors = consoleErrors.filter(
     (e) => !/favicon|ERR_ABORTED|net::ERR_FAILED.*meili|Download the Vue Devtools/i.test(e)
   )
   if (realErrors.length > 0) issues.push(`控制台错误 ${realErrors.length} 条: ${realErrors[0]}`)
+  if (badResponses.length > 0) issues.push(`API 返回 4xx/5xx: ${badResponses.slice(0, 4).join(' | ')}`)
 
   return { issues, text }
 }
