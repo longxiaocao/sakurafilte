@@ -13,7 +13,7 @@
 //
 // 前置条件:
 //   - 后端 API 运行在 http://localhost:5148 (BACKEND_URL 可覆盖)
-//   - 前端 dev server 运行在 http://localhost:5173 (BASE_URL 可覆盖)
+//   - 前端 dev server 运行在 http://localhost:5175 (BASE_URL 可覆盖)
 //   - Meili 容器名 meilisearch (docker), 运行在 7700 (MEILI_CONTAINER 可覆盖)
 //   - ADMIN_TOKEN 与后端 dev-admin-token 一致
 //
@@ -40,7 +40,7 @@
 // 使用:
 //   cd frontend
 //   npx playwright test tests/e2e/real-meili-failover.spec.ts
-//   BACKEND_URL=http://localhost:5148 BASE_URL=http://localhost:5173 \
+//   BACKEND_URL=http://localhost:5148 BASE_URL=http://localhost:5175 \
 //     npx playwright test tests/e2e/real-meili-failover.spec.ts --headed
 // ============================================================================
 

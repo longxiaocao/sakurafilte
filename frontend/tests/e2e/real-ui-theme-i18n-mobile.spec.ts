@@ -12,7 +12,7 @@
 //   7. 暗色主题下全部 27 个页面无样式异常 (不白屏 + 背景深色)
 //
 // 前置条件:
-//   - 前端 dev server 运行在 http://localhost:5173 (或 BASE_URL 环境变量)
+//   - 前端 dev server 运行在 http://localhost:5175 (或 BASE_URL 环境变量)
 //   - 后端 API 可用 (部分页面会调 API, 但 UI 框架始终渲染)
 //   - ADMIN_TOKEN 环境变量或使用默认 dev token (后台路由守卫要求)
 //

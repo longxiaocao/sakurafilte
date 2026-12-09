@@ -12,7 +12,7 @@
 //   - 覆盖 6 个测试用例: 表单加载 / 上传成功 / 409 ERR_DB_CONFLICT / 409 IMAGE_DETAIL_SLOT_DUPLICATE / 删除 / 新建模式
 //
 // 依赖:
-//   - 前端 dev server 跑在 http://localhost:5173 (vite dev)
+//   - 前端 dev server 跑在 http://localhost:5175 (vite dev)
 //   - ADMIN_TOKEN 与后端 dev-admin-token 一致 (本地默认 dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C)
 //   - 无需后端服务, 所有 API 用 page.route mock
 //

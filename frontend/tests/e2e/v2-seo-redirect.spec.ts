@@ -9,7 +9,7 @@
 //   5. 聚合搜索页加载 + Vue mount
 //
 // 依赖:
-//   - 前端 dev server (http://localhost:5173) 或 prod build (http://localhost:80)
+//   - 前端 dev server (http://localhost:5175) 或 prod build (http://localhost:80)
 //   - 后端 API (http://localhost:5148) 含 V2 产品数据 (Mr1/Oem2/IsPublished)
 //   - 后端 Razor Pages SSR 路由 (/products/{pn1}/{pn2}/{brand}/{oem3})
 //

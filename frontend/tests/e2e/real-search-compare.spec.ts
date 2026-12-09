@@ -11,7 +11,7 @@
 //   6. 对比页清空 → 空状态 + sessionStorage 清理
 //
 // 前置条件:
-//   - 前端 dev server 运行在 http://localhost:5173 (或 BASE_URL 环境变量)
+//   - 前端 dev server 运行在 http://localhost:5175 (或 BASE_URL 环境变量)
 //   - 后端 API 可用: /api/public/search/aggregate, /api/public/compare, /api/public/products/:oem
 //   - 数据库有 E2E_SEARCH_TERM 对应产品 (默认 SH56212), 保证真实搜索有结果
 //   - test-results/ 目录可写 (Playwright 默认 outputDir)

@@ -43,7 +43,12 @@ import { PNG } from 'pngjs'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 
-const BASE = process.env.BASE_URL || 'http://localhost:5173'
+// 默认端口与 vite.config.ts 的 server.port (5175) 对齐。
+// fix(2026-12-10): 原默认值写的是 5173, 而本地 dev server 实际起在 5175
+//   (5173 在本机被另一项目占用), 导致不带 BASE_URL 跑全量时这批用例集体
+//   ERR_CONNECTION_REFUSED, 或被 5173 上的别的应用冒充。
+//   CI 的 e2e.yml 会显式传 BASE_URL=http://localhost:5173, 不受本默认值影响。
+const BASE = process.env.BASE_URL || 'http://localhost:5175'
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C'
 const DIFF_THRESHOLD = 0.05
 
