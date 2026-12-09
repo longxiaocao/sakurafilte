@@ -65,12 +65,12 @@ jobs:
           if (Test-Path "$env:GITHUB_WORKSPACE/docker-compose.perf.yml") {
             Copy-Item "$env:GITHUB_WORKSPACE/docker-compose.perf.yml" ./docker-compose.perf.yml -Force
             Copy-Item "$env:GITHUB_WORKSPACE/prometheus.perf.yml" ./prometheus.perf.yml -Force
-            Write-Host "使用仓库内 perf overlay"
+            Write-Host "Using in-repo perf overlay"
           } else {
-            Write-Host "使用本机 perf overlay"
+            Write-Host "Using local perf overlay"
           }
           docker compose -p sakurafilter-perf -f docker-compose.yml -f docker-compose.perf.yml --env-file .env.perf up -d postgres minio meilisearch backend prometheus
-          Write-Host "等待 backend healthy ..."
+          Write-Host "Waiting for backend healthy ..."
           for ($i = 0; $i -lt 30; $i++) {
             $st = docker inspect -f '{{.State.Health.Status}}' sakurafilter-perf-backend-1 2>$null
             if ($st -eq 'healthy') { Write-Host "backend healthy"; break }
@@ -97,7 +97,7 @@ jobs:
           # FIX 2026-12-09: --force-recreate 会丢弃原容器健康状态, 新容器要先跑 EF 迁移+ warming
           # 才能应答请求。原实现重建后直接进预热, curl 打到尚未就绪的 25148 → exit 1 假失败。
           # 与「确保依赖栈运行」步骤同款等待逻辑, 超时则明确失败而非静默继续。
-          Write-Host "等待重建后的 backend healthy ..."
+          Write-Host "Waiting for rebuilt backend healthy ..."
           $ready = $false
           for ($i = 0; $i -lt 45; $i++) {
             $st = docker inspect -f '{{.State.Health.Status}}' sakurafilter-perf-backend-1 2>$null
@@ -105,16 +105,24 @@ jobs:
             if ($st -eq 'unhealthy') { throw "backend unhealthy after rebuild"; }
             Start-Sleep -Seconds 8
           }
-          if (-not $ready) { throw "backend 未在 360s 内 healthy (rebuild 后)" }
+          if (-not $ready) { throw "backend not healthy within 360s after rebuild" }
 
       - name: 预热 (触发基数缓存/连接池)
         shell: powershell
         run: |
-          # FIX 2026-12-09: 原实现用 `curl | Out-Null` 丢弃响应, 后端未就绪时静默失败,
-          # 后续压测直接打冷启动 → 假回归。改为检查 HTTP code, 非 2xx 立即明确失败。
-          $code = curl.exe -s -o NUL -w '%{http_code}' -X POST "${{ github.event.inputs.base_url || 'http://localhost:25148' }}/api/public/search/aggregate" -H "Content-Type: application/json" -d '{"page":1,"pageSize":20,"q":"oil","tolerance":5}'
-          Write-Host "预热 HTTP $code"
-          if ([int]$code -lt 200 -or [int]$code -ge 300) { throw "预热失败: HTTP $code (后端未就绪或端点异常)" }
+          # FIX 2026-12-09:
+          #   1) 原实现 `curl | Out-Null` 丢弃响应, 后端未就绪/请求畸形都静默通过,
+          #      压测打冷启动 → 假回归。改为检查 HTTP code。
+          #   2) PowerShell 5.1 向 curl.exe 传含双引号的 JSON 会吞掉引号, 实测:
+          #      -d '{"page":1,...}' 到达后端变成 {page:1,...} → 400 invalid start of 'p'。
+          #      改用 Invoke-WebRequest (原生 cmdlet, 无参数转义问题)。
+          #   3) 输出用 ASCII, 避免 GH runner 的 PowerShell 5.1 按 ANSI 解码 UTF-8 脚本时
+          #      中文字符串被破坏引号 → ParseError。
+          $body = '{"page":1,"pageSize":20,"q":"oil","tolerance":5}'
+          $url = "${{ github.event.inputs.base_url || 'http://localhost:25148' }}/api/public/search/aggregate"
+          $resp = Invoke-WebRequest -Uri $url -Method Post -Body $body -ContentType 'application/json' -UseBasicParsing
+          Write-Host "Warmup HTTP $($resp.StatusCode)"
+          if ($resp.StatusCode -lt 200 -or $resp.StatusCode -ge 300) { throw "Warmup failed: HTTP $($resp.StatusCode)" }
           Start-Sleep -Seconds 2
 
       - name: 运行回归检测
@@ -139,9 +147,10 @@ jobs:
         shell: powershell
         run: |
           # FIX 2026-12-09: 报告不存在时 (前面步骤早已失败) 原 Get-Content 会二次 exit 1,
-          # 在日志里盖掉真正的根因。改为有则打印、无则提示, 不再掩盖首个失败。
+          # 在日志里盖掉真正的根因。输出保持 ASCII (PowerShell 5.1 按 ANSI 解码 UTF-8
+          # 脚本, 中文字符串里的全角括号会破坏引号 → ParseError)。
           if (Test-Path spike-test/perf_regression_report.md) {
             Get-Content spike-test/perf_regression_report.md
           } else {
-            Write-Host "性能报告未生成 (前序步骤失败, 见上方 error)。"
+            Write-Host "Perf report not generated (earlier step failed; see errors above)."
           }
