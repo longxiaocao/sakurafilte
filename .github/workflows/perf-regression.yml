@@ -94,11 +94,27 @@ jobs:
           docker build -t sakurafilter-backend:latest -f backend/Dockerfile backend
           Set-Location "${{ github.event.inputs.perf_dir || 'F:/sakurafilter-perf' }}"
           docker compose -p sakurafilter-perf -f docker-compose.yml -f docker-compose.perf.yml --env-file .env.perf up -d --force-recreate backend
+          # FIX 2026-12-09: --force-recreate 会丢弃原容器健康状态, 新容器要先跑 EF 迁移+ warming
+          # 才能应答请求。原实现重建后直接进预热, curl 打到尚未就绪的 25148 → exit 1 假失败。
+          # 与「确保依赖栈运行」步骤同款等待逻辑, 超时则明确失败而非静默继续。
+          Write-Host "等待重建后的 backend healthy ..."
+          $ready = $false
+          for ($i = 0; $i -lt 45; $i++) {
+            $st = docker inspect -f '{{.State.Health.Status}}' sakurafilter-perf-backend-1 2>$null
+            if ($st -eq 'healthy') { Write-Host "backend healthy after $($i * 8)s"; $ready = $true; break }
+            if ($st -eq 'unhealthy') { throw "backend unhealthy after rebuild"; }
+            Start-Sleep -Seconds 8
+          }
+          if (-not $ready) { throw "backend 未在 360s 内 healthy (rebuild 后)" }
 
       - name: 预热 (触发基数缓存/连接池)
         shell: powershell
         run: |
-          curl.exe -s -X POST "${{ github.event.inputs.base_url || 'http://localhost:25148' }}/api/public/search/aggregate" -H "Content-Type: application/json" -d '{"page":1,"pageSize":20,"q":"oil","tolerance":5}' | Out-Null
+          # FIX 2026-12-09: 原实现用 `curl | Out-Null` 丢弃响应, 后端未就绪时静默失败,
+          # 后续压测直接打冷启动 → 假回归。改为检查 HTTP code, 非 2xx 立即明确失败。
+          $code = curl.exe -s -o NUL -w '%{http_code}' -X POST "${{ github.event.inputs.base_url || 'http://localhost:25148' }}/api/public/search/aggregate" -H "Content-Type: application/json" -d '{"page":1,"pageSize":20,"q":"oil","tolerance":5}'
+          Write-Host "预热 HTTP $code"
+          if ([int]$code -lt 200 -or [int]$code -ge 300) { throw "预热失败: HTTP $code (后端未就绪或端点异常)" }
           Start-Sleep -Seconds 2
 
       - name: 运行回归检测
@@ -121,4 +137,11 @@ jobs:
       - name: 结果摘要
         if: always()
         shell: powershell
-        run: Get-Content spike-test/perf_regression_report.md
+        run: |
+          # FIX 2026-12-09: 报告不存在时 (前面步骤早已失败) 原 Get-Content 会二次 exit 1,
+          # 在日志里盖掉真正的根因。改为有则打印、无则提示, 不再掩盖首个失败。
+          if (Test-Path spike-test/perf_regression_report.md) {
+            Get-Content spike-test/perf_regression_report.md
+          } else {
+            Write-Host "性能报告未生成 (前序步骤失败, 见上方 error)。"
+          }
