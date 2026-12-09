@@ -60,31 +60,44 @@ router.afterEach(() => {
 //   给 el-switch 内部的 input 加 aria-label (默认无 label, 触发 axe 'label' violation)
 //   监听动态渲染: 用 MutationObserver 兜底
 function enhanceA11yOnDom() {
+  // 注入的文案必须跟随当前语言 — 否则英文模式下屏幕阅读器读到中文
+  //   (2026-12-09 en-US 残留审计实测: /admin/products、/admin/etl 等 6 个页面命中)
+  //   直接读 i18n.global 而不接 useI18n: 这里在组件树之外执行, 拿不到 setup 上下文。
+  const t = (key: string, fallback: string) => {
+    const v = i18n.global.t(key)
+    return v === key ? fallback : v
+  }
+
   // 1) el-table 可滚动区域: tabindex=0
+  //   ⚠️ 每次都重写 aria-label (不判空): 语言切换后文字必须更新,
+  //      而这些是 EP 内部元素, 不会自带业务 label, 覆盖是安全的。
   document.querySelectorAll<HTMLElement>('.el-table__body-wrapper .el-scrollbar__wrap').forEach((el) => {
     if (el.getAttribute('tabindex') !== '0') {
       el.setAttribute('tabindex', '0')
-      el.setAttribute('aria-label', '可滚动表格区域, 使用方向键浏览')
       el.style.outline = 'none'
     }
+    const label = t('common.aria.scrollableTable', 'Scrollable table region, use arrow keys to browse')
+    if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label)
   })
 
   // 2) el-pagination 内部 el-select: 选每页条数 (默认无 label)
   //   Element Plus 渲染为 .el-pagination .el-pagination__sizes .el-select input
   document.querySelectorAll<HTMLInputElement>('.el-pagination .el-pagination__sizes .el-select input').forEach((input) => {
-    if (!input.getAttribute('aria-label')) {
-      input.setAttribute('aria-label', '每页显示条数')
+    if (!input.getAttribute('aria-label') || input.dataset.a11yAuto === '1') {
+      input.setAttribute('aria-label', t('common.aria.pageSize', 'Items per page'))
+      input.dataset.a11yAuto = '1'
     }
   })
 
   // 3) el-switch 内部 input: 默认无 label
   //   aria-label 缺省时, 沿用外层 switch 的 active-text/inactive-text 拼接
-  //   若外层也无文字, 兜底为 '开关'
+  //   若外层也无文字, 兜底为「开关 / Toggle switch」
   document.querySelectorAll<HTMLInputElement>('.el-switch__input').forEach((input) => {
-    if (!input.getAttribute('aria-label')) {
+    if (!input.getAttribute('aria-label') || input.dataset.a11yAuto === '1') {
       const wrap = input.closest('.el-switch') as HTMLElement | null
       const text = (wrap?.querySelector('.el-switch__label')?.textContent || '').trim()
-      input.setAttribute('aria-label', text || '开关')
+      input.setAttribute('aria-label', text || t('common.aria.toggleSwitch', 'Toggle switch'))
+      input.dataset.a11yAuto = '1'
     }
   })
 }

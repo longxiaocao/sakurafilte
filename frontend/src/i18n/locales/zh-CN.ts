@@ -1037,6 +1037,10 @@ export default {
         text_fields: '文本字段',
         size_range: '尺寸范围 (mm)',
         tolerance_mm: '容差 (mm):',
+        // 🔧 fix(2026-12-09 en-US 残留审计): 分页脚注原为模板字符串硬编码中文
+        //   `共 ${total} 条` / `约 ${total} 条 (估计值)`, 英文模式下直接显示中文。
+        total_exact: '共 {total} 条',
+        total_estimated: '约 {total} 条 (估计值)',
         machine_app: '车型适配',
         clear: '清空',
         apply: '应用',
@@ -1697,7 +1701,13 @@ export default {
       searchPlaceholder: '搜索产品 / OEM / 机型',
       enterAdminLogin: '登录',
       switchToLight: '切换到浅色',
-      switchToDark: '切换到深色'
+      switchToDark: '切换到深色',
+      // 🔧 fix(2026-12-09 en-US 残留审计): Element Plus 组件内部区域无自带 label,
+      //   由 main.ts 的 enhanceA11yOnDom 兜底注入, 注入文案必须跟随语言, 否则英文模式下
+      //   屏幕阅读器读到中文 (实测 /admin/products|etl|alerts|oem-catalog|oem-quality 命中)。
+      scrollableTable: '可滚动表格区域, 使用方向键浏览',
+      pageSize: '每页显示条数',
+      toggleSwitch: '开关'
     },
     dictviewcommon: {
       total_drag: '共 {total} 条 (启用 {active}, 软删 {soft}) · 拖动以排序',

@@ -6,9 +6,9 @@
 //   整体 Musk 风格 (无阴影, 1px hairline, 8px 网格)
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { FIELD_HELP } from '@/data/field-help'
+import { getFieldHelp } from '@/data/field-help'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 // 8 个字典 (P1.3 + P2.2)
 const dictList = [
@@ -51,13 +51,15 @@ const faqs = [
 ]
 
 // 字段帮助预览 (前 10 个最常用)
+//   🔧 fix(2026-12-09): 改为按当前语言解析 (原先直接用 FIELD_HELP 中文原文,
+//     英文模式下整块显示中文)。依赖 locale.value 使切换语言后立即刷新。
 const helpPreviewKeys = [
   'oem2', 'type', 'h1Mm', 'd1Mm', 'd7Thread',
   'media', 'sealingMaterial', 'collapsePressureBar',
   'cartonLengthMm', 'volumePerCartonM3'
 ]
 const helpPreview = computed(() => helpPreviewKeys
-  .map((k) => ({ key: k, ...(FIELD_HELP[k] || { label: k, description: '—' }) })))
+  .map((k) => ({ key: k, ...(getFieldHelp(k, locale.value) || { label: k, description: '—' }) })))
 </script>
 
 <template>

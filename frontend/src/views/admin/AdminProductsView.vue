@@ -713,7 +713,7 @@ onBeforeUnmount(() => {
 
     <!-- 分页 -->
     <div class="flex items-center justify-between mt-3">
-      <span class="text-xs text-muted">{{ countModeUsed === 'estimated' ? `约 ${total} 条 (估计值)` : `共 ${total} 条` }}</span>
+      <span class="text-xs text-muted">{{ countModeUsed === 'estimated' ? t('admin.productsview.string.total_estimated', { total }) : t('admin.productsview.string.total_exact', { total }) }}</span>
       <el-pagination
         :current-page="page"
         :page-size="pageSize"

@@ -58,11 +58,11 @@ export default {
       title: {
         move_left: 'Move Left',
         move_right: 'Move Right',
-        remove_columns: 'Remove 该columns',
+        remove_columns: 'Remove these columns',
       },
       warning: {
         please_enter_active_product: 'Please enter Active Product ID',
-        product_in_compare_list: '该Product in Compare List',
+        product_in_compare_list: 'This product is already in the compare list',
         compare_max_max_products: 'Compare Max {max} Products',
       },
     },
@@ -82,7 +82,7 @@ export default {
       placeholder: {
 
         e_g_cummins: 'e.g.: CUMMINS',
-        e_g_isb_l: 'e.g.: ISB 4.5 L (可Empty)',
+        e_g_isb_l: 'e.g.: ISB 4.5 L (optional)',
       },
       string: {
         add_engine: 'Add Engine',
@@ -101,7 +101,7 @@ export default {
       },
       warning: {
         engine_brand_cannot_be_empty: 'Engine Brand cannot be empty',
-        engine_brand_length: 'Engine Brand Length 不能超过 200',
+        engine_brand_length: 'Engine brand must not exceed 200 characters',
 
       },
     },
@@ -261,7 +261,7 @@ export default {
 
         file: 'File Path',
         file_v2: 'File',
-        en: '[EN] 大小',
+        en: 'Size',
         rows_count: 'Rows Count',
 
         original_json: 'Original JSON',
@@ -519,9 +519,9 @@ export default {
       },
       placeholder: {
 
-        e_g_empty: 'e.g.: 0 451 103 001 (可Empty)',
-        e_g_tractor_x: 'e.g.: Tractor X300 (可Empty)',
-        select: 'Select 4 大类之一',
+        e_g_empty: 'e.g.: 0 451 103 001 (optional)',
+        e_g_tractor_x: 'e.g.: Tractor X300 (optional)',
+        select: 'Select one of the 4 categories',
       },
       string: {
         add_machine_model: 'Add Machine Model',
@@ -539,7 +539,7 @@ export default {
       },
       warning: {
         machine_model_brand_cannot_be: 'Machine Model Brand cannot be empty',
-        machine_model_brand_length: 'Machine Model Brand Length 不能超过 200',
+        machine_model_brand_length: 'Machine model brand must not exceed 200 characters',
 
       },
       // P1 Task 3: tree + batch bind button labels
@@ -608,7 +608,7 @@ export default {
       placeholder: {
         search_media_name_or: 'Search Media Name or Model',
         e_g_cellulose_synthetic: 'e.g.: Cellulose / Synthetic / Carbon',
-        e_g_m_m: 'e.g.: 5μm / 10μm (可Empty)',
+        e_g_m_m: 'e.g.: 5μm / 10μm (optional)',
       },
       string: {
         add_media: 'Add Media',
@@ -627,7 +627,7 @@ export default {
       },
       warning: {
         media_name_cannot_be: 'Media Name cannot be empty',
-        media_name_length: 'Media Name Length 不能超过 100',
+        media_name_length: 'Media name must not exceed 100 characters',
 
       },
     },
@@ -670,8 +670,8 @@ export default {
         edit_oem_brand: 'Edit OEM Brand',
       },
       warning: {
-        brand_cannot_be_empty: 'Brand 名 cannot be empty',
-        brand_length: 'Brand 名 Length 不能超过 100',
+        brand_cannot_be_empty: 'Brand must not be empty',
+        brand_length: 'Brand must not exceed 100 characters',
       },
     },
     oemno3sview: {
@@ -703,7 +703,7 @@ export default {
       },
       warning: {
         oem_cannot_be_empty: 'OEM 3 cannot be empty',
-        oem_length: 'OEM 3 Length 不能超过 200',
+        oem_length: 'OEM 3 must not exceed 200 characters',
 
       },
     },
@@ -746,8 +746,8 @@ export default {
     perfview: {
       label: {
         pause_auto_refresh: 'Pause Auto Refresh',
-        on_auto_refresh: 'On 启Auto Refresh',
-        refresh: 'Refresh 间隔',
+        on_auto_refresh: 'Turn on auto refresh',
+        refresh: 'Refresh interval',
       },
       string: {
         total_requests: 'Total Requests',
@@ -764,7 +764,7 @@ export default {
         error_rate_pct_critical: 'Error Rate = {pct}% (≥10% Critical)',
         error_rate_pct_warning: 'Error Rate = {pct}% (≥5% Warning)',
 
-        en_v5: '[EN] Ready',
+        en_v5: 'Ready',
         downgrade: 'Downgrade',
 
         refresh_failed: 'Refresh Failed',
@@ -782,12 +782,12 @@ export default {
         pause_v2: '⏸ Pause',
         refresh_v2: 'Refresh …',
         refresh: '↻ Refresh',
-        alert: '⚠ 严重Alert',
+        alert: '⚠ Critical Alert',
         warning: '⚠ Warning',
 
-        en: '[EN] 存活',
+        en: 'Alive',
 
-        en_appsettings_json: '[EN] appsettings.json (兜底)',
+        en_appsettings_json: 'appsettings.json (fallback)',
         db_load: 'DB ( Load)',
       },
     },
@@ -925,7 +925,7 @@ export default {
         e_g_oil_filter: 'e.g.: OIL FILTER',
       },
       string: {
-        add_product: 'Add Product 名 1',
+        add_product: 'Add Product Name 1',
       },
       success: {
 
@@ -936,12 +936,12 @@ export default {
       },
       title: {
 
-        add_product: 'Add Product 名 1',
-        edit_product: 'Edit Product 名 1',
+        add_product: 'Add Product Name 1',
+        edit_product: 'Edit Product Name 1',
       },
       warning: {
         product_name_cannot_be: 'Product Name 1 cannot be empty',
-        product_name_length: 'Product Name 1 Length 不能超过 200',
+        product_name_length: 'Product Name 1 must not exceed 200 characters',
       },
     },
     productname2sview: {
@@ -960,7 +960,7 @@ export default {
         e_g_spin_on: 'e.g.: SPIN-ON',
       },
       string: {
-        add_product: 'Add Product 名 2',
+        add_product: 'Add Product Name 2',
       },
       success: {
 
@@ -970,12 +970,12 @@ export default {
 
       },
       title: {
-        add_product: 'Add Product 名 2',
-        edit_product: 'Edit Product 名 2',
+        add_product: 'Add Product Name 2',
+        edit_product: 'Edit Product Name 2',
       },
       warning: {
         product_name_cannot_be: 'Product Name 2 cannot be empty',
-        product_name_length: 'Product Name 2 Length 不能超过 200',
+        product_name_length: 'Product Name 2 must not exceed 200 characters',
 
       },
     },
@@ -997,7 +997,7 @@ export default {
         action: 'Action',
 
         field: 'Field',
-        value: '新Value',
+        value: 'New Value',
       },
       placeholder: {
 
@@ -1033,6 +1033,8 @@ export default {
         text_fields: 'Text fields',
         size_range: 'Size range (mm)',
         tolerance_mm: 'Tolerance (mm):',
+        total_exact: '{total} items in total',
+        total_estimated: 'About {total} items (estimated)',
         machine_app: 'Machine applications',
         clear: 'Clear',
         apply: 'Apply',
@@ -1071,7 +1073,7 @@ export default {
       },
       title: {
         filter: 'Advanced Filter',
-        en_v6: '[EN] 变更历史',
+        en_v6: 'Change History',
       },
       warning: {
 
@@ -1145,7 +1147,7 @@ export default {
       },
       warning: {
         type_cannot_be_empty: 'Type cannot be empty',
-        type_length: 'Type Length 不能超过 50',
+        type_length: 'Type must not exceed 50 characters',
       },
     },
     usersview: {
@@ -1158,7 +1160,7 @@ export default {
 
 
         enable_status: 'Enable Status',
-        password_v2: '新Password',
+        password_v2: 'New Password',
       },
       placeholder: {
         login_username: 'Login Username',
@@ -1169,7 +1171,7 @@ export default {
 
         password_of_user_has: 'Password of {user} has been Reset',
         admin_admin: 'Admin (admin)',
-        action_operator: 'Action 员 (operator)',
+        action_operator: 'Operator (operator)',
         read_only_viewer: 'Read-only (viewer)',
         jwt_admin_only: 'JWT auth · admin role only',
         col_username: 'Username',
@@ -1203,8 +1205,8 @@ export default {
         reset_password_user: 'Reset Password: {user}',
       },
       warning: {
-        password_at_least_pcs: 'Password At least 8 pcs 字符',
-        password_at_least_pcs_v2: '新Password At least 8 pcs 字符',
+        password_at_least_pcs: 'Password must be at least 8 characters',
+        password_at_least_pcs_v2: 'New password must be at least 8 characters',
         username_cannot_be_empty: 'Username cannot be empty',
       },
     },
@@ -1439,7 +1441,7 @@ export default {
 
     field: {
 
-      soft_delete_confirm: '吗? (软 Delete, 可in',
+      soft_delete_confirm: '? (soft delete, can be restored)',
 
       slot_must_be_1_to_6: ', must be between 1-6',
 
@@ -1451,15 +1453,15 @@ export default {
 
       invalid_slot: 'Invalid Slot:',
 
-      no_cancel: '不 Cancel',
+      no_cancel: 'Do not cancel',
 
-      unlimited: '[EN] 不限',
+      unlimited: 'Unlimited',
 
       product_name: 'Product Name',
 
       e_g_bosch: 'e.g.: BOSCH',
 
-      full_name: '[EN] 全名',
+      full_name: 'Full Name',
 
       all: 'All',
 
@@ -1477,11 +1479,11 @@ export default {
 
       performance: 'Performance',
 
-      drag_to_sort: 'Drag 以 Sort Order',
+      drag_to_sort: 'Drag to set sort order',
 
-      search_any_field: 'Search 任一Field',
+      search_any_field: 'Search any field',
 
-      fault: '[EN] 故障',
+      fault: 'Fault',
 
       ready: 'Ready',
 
@@ -1495,9 +1497,9 @@ export default {
 
       downgrade: 'Downgrade',
 
-      no_active_task_to_cancel: '无活跃Task 可 Cancel',
+      no_active_task_to_cancel: 'No active task to cancel',
 
-      detecting: '检测',
+      detecting: 'Detecting',
 
       mode: 'Mode',
 
@@ -1587,7 +1589,7 @@ export default {
       // fix(2026-12-09 走查): 原值 '> No data, Click Right 上' 末尾残留中文字符 "上",
       //   且与后续动作名拼接后语序不通 ("Click Right Add Type to start")。
       //   改为单句式插值, 由本 key 统一控制语序。
-      no_data_click_top_right: '> No data, Click Right 上',
+      no_data_click_top_right: '> No data, use the button at the top right to',
 
       empty_dict_hint: '> No data yet. Click "{action}" at the top right to start.',
 
@@ -1690,6 +1692,9 @@ export default {
       searchBox: 'Global search box, shows suggestions while typing, press Enter to open aggregate search',
       searchPlaceholder: 'Search product / OEM / model',
       enterAdminLogin: 'Login',
+      scrollableTable: 'Scrollable table region, use arrow keys to browse',
+      pageSize: 'Items per page',
+      toggleSwitch: 'Toggle switch',
       switchToLight: 'Switch to light',
       switchToDark: 'Switch to dark'
     },
@@ -1895,7 +1900,7 @@ export default {
     oemPromptEmpty: 'OEM cannot be empty',
     oemPromptPlaceholder: 'Enter the complete OEM number (e.g. P00050000 or 11427622448)',
     oemNotFound: 'OEM number not found: {kw}',
-    switchedToZh: '已切换到中文',
+    switchedToZh: 'Switched to Chinese',
     switchedToEn: 'Switched to English',
     enterSearchKeyword: 'Enter a search keyword',
     inquiryContactRequired: 'Fill in the contact name and provide at least a phone or email',
@@ -2100,9 +2105,9 @@ export default {
     retrying: 'Retrying…',
     changePassword: 'Change password',
     field: 'Field',
-    langShortZh: '中',
+    langShortZh: 'ZH',
     langShortEn: 'EN',
-    langNameZh: '中文',
+    langNameZh: 'Chinese',
     langNameEn: 'English',
     totalPrefix: 'Total',
     imageNamingHint: 'R5 naming: oem2/{oem}.jpg',
