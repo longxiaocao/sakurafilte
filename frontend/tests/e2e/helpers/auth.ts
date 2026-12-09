@@ -26,7 +26,20 @@ export async function loginAsAdmin(request: APIRequestContext): Promise<AdminAut
     timeout: 15000
   })
   if (!resp.ok()) {
-    throw new Error(`JWT 登录失败: ${resp.status()} ${await resp.text().catch(() => '')}`)
+    const body = await resp.text().catch(() => '')
+    // 🔧 fix(2026-12-09): 401 时补一句可操作的提示。
+    //   WHY: 本 helper 的兜底默认密码只对某一套环境成立; 换 checkout/换库后 admin 密码不同,
+    //   表现为所有 spec 集体 401 — 看起来像"用例全挂", 实际是凭据不对, 浪费排查时间。
+    //   这里不猜密码 (硬编码多个候选值有泄露风险), 只把当前生效值与覆盖方式点出来。
+    const hint =
+      resp.status() === 401
+        ? `\n  ↳ 当前使用密码来源: ${process.env.ADMIN_PWD ? 'ADMIN_PWD' : process.env.INITIAL_ADMIN_PASSWORD ? 'INITIAL_ADMIN_PASSWORD' : '内置兜底默认值'}`
+          + `\n  ↳ 若确知本环境密码, 用 ADMIN_PWD=<password> 覆盖后重跑, 例如:`
+          + `\n      ADMIN_PWD='***' npx playwright test <spec>`
+          + `\n  ↳ 直接验证: curl -s -X POST ${BACKEND}/api/auth/login -H 'Content-Type: application/json'`
+          + ` -d '{"username":"${ADMIN_USER}","password":"***"}'`
+        : ''
+    throw new Error(`JWT 登录失败: ${resp.status()} ${body}${hint}`)
   }
   const d = await resp.json()
   return {

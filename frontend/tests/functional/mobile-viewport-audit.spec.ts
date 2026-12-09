@@ -20,6 +20,21 @@
 //      (后台管理是密集桌面型 UI, 强推到 32 会引发大范围视觉改动, 收益不成立)
 //   5. 导航可达性 — 失败 (宽度 <1024 时必须有汉堡按钮, 点击后抽屉内能看到导航项)
 //   6. 未解析 i18n key / undefined / NaN — 失败
+//
+// ⚠️ 运行前置 (CI 不跑本用例, 只在本地/预发跑)
+//   WHY 不进 CI: 需要"有数据的活栈" — 后端 API + Postgres(含真实产品/字典数据)
+//   + admin 账号。CI 的 e2e.yml 只跑 tests/functional/smoke.spec.ts (空库友好),
+//   把本用例塞进去会在空库下大面积假失败, 反而掩盖真问题。
+//   因此本文件是"回归闸门", 改动相关区域后手动跑一次:
+//     1) 起栈: 前端 dev server (默认 http://localhost:5175) + 后端 API
+//     2) 前端根目录执行:
+//          npx playwright test tests/functional/mobile-viewport-audit.spec.ts --project=chromium --reporter=line
+//     3) 栈不在 5175 时用 BASE_URL 覆盖:
+//          BASE_URL=https://localhost npx playwright test ... --project=chromium
+//   失败即视为该区域回归, 不要靠"重跑一次看看"绕过。
+//
+// 设计约定: 每条失败信息必须自带"为什么这条结果不可信/可信"的依据,
+//   宁可显式判失败也不要静默跳过 — 空页面导致的全绿是本项目踩过的坑。
 import { test, expect, type Page } from '@playwright/test'
 import { injectAdminAuth, loginAsAdmin, type AdminAuth } from '../e2e/helpers/auth'
 
