@@ -134,7 +134,9 @@ spike-test/_app_*.txt
 Thumbs.db
 
 ## Node 依赖 (不应提交,体积大且可重建)
-frontend/node_modules/
+# WHY: 原规则只写 frontend/node_modules/, 导致 spike-test/node_modules/ 漏网
+#   (2026-12-09 发现 spike-test/node_modules/.vitest-cache/ 被误提交)。改为通用匹配。
+node_modules/
 
 ## 前端构建产物 (npm run build 生成, 可重建)
 # WHY: dist/ 含 hash 命名的 JS/CSS, 每次 build 都变, 提交会污染历史
