@@ -1584,7 +1584,12 @@ export default {
 
       sort_order: 'Sort Order',
 
+      // fix(2026-12-09 走查): 原值 '> No data, Click Right 上' 末尾残留中文字符 "上",
+      //   且与后续动作名拼接后语序不通 ("Click Right Add Type to start")。
+      //   改为单句式插值, 由本 key 统一控制语序。
       no_data_click_top_right: '> No data, Click Right 上',
+
+      empty_dict_hint: '> No data yet. Click "{action}" at the top right to start.',
 
       created: 'Add',
 

@@ -57,7 +57,11 @@ interface Props {
   }
   /** 🔧 fix(审查): 导入模板 CSV 内容 (表头 + 示例行) */
   bulkTemplate?: string
-  /** 空状态文案 (如 "新增 Type开始"), 与 i18n key common.action.no_data_click_top_right 拼接 */
+  /**
+   * 空状态中的"动作名" (如 "新增 Type"), 仅作为 empty_dict_hint 的 {action} 插值。
+   * ⚠️ 不要再自行拼接 "开始"/前后空格 — 空格与语序统一由 i18n key 控制,
+   *    历史上的三段拼接曾导致 "新增产品名 2开始" (缺空格) 与英文残留中文 "上"。
+   */
   emptyText: string
   /** 搜索框 placeholder i18n key 或纯文本 */
   searchPlaceholder?: string
@@ -315,8 +319,12 @@ function cellClass(col: DictColumn): string {
         </div>
       </div>
       <!-- 空状态 -->
+      <!-- fix(2026-12-09 走查): 原为 "前缀 + emptyText" 两段拼接, 而 emptyText 自身又是
+           "新增X" + "开始" 的拼接, 三处字符串直接相连导致排版缺陷:
+           中文 "点击右上新增产品名 2开始" (数字后无空格), 英文 "Click Right 上" (残留中文)。
+           改为单句式插值, 空格与语序由 i18n 统一控制, 页面侧只需传动作名。 -->
       <div v-if="!mgr.loading.value && mgr.items.value.length === 0" class="dict-empty">
-        {{ t('common.action.no_data_click_top_right') }}{{ emptyText }}
+        {{ t('common.action.empty_dict_hint', { action: emptyText }) }}
       </div>
     </div>
 

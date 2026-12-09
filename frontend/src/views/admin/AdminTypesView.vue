@@ -257,7 +257,7 @@ onMounted(loadFamilyObservability)
     dialog-title-edit-key="admin.typesview.title.edit_type"
     dialog-width="480px"
     dialog-label-width="100px"
-    :empty-text="t('admin.typesview.string.add_type') + t('dict.empty_start')"
+    :empty-text="t('admin.typesview.string.add_type')"
     :search-placeholder="t('admin.typesview.placeholder.search_type')"
     :create-button-text="t('admin.typesview.string.add_type')"
     :bulk-api="dictApi.types"

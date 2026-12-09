@@ -1592,6 +1592,10 @@ export default {
 
       no_data_click_top_right: '>暂无数据, 点击右上',
 
+      // fix(2026-12-09 走查): 字典页空状态单句式 (替代 three-way 字符串拼接,
+      //   原拼接在中文产生 "新增产品名 2开始" 缺空格, 英文残留中文字符 "上")
+      empty_dict_hint: '> 暂无数据, 点击右上「{action}」开始',
+
       created: '已新增',
 
       updated: '已更新',
