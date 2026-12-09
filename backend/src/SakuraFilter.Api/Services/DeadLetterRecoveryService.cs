@@ -153,7 +153,7 @@ public class DeadLetterRecoveryService : BackgroundService
         // 1) 读配置
         var settings = await db.SystemSettings
             .Where(s => s.Key.StartsWith("dead_letter.recovery_") || s.Key == "dead_letter.auto_recovery_enabled")
-            .ToDictionaryAsync(s => s.Key, s => s.Value, ct);
+            .ToDictionaryAsync(s => s.Key, s => (string?)s.Value, ct);  // fix 2026-12-09 CS8620: classifier 接受 string?
 
         var enabled = settings.GetValueOrDefault("dead_letter.auto_recovery_enabled") == "true";
         // v30-15: 配置解析提取到 DeadLetterRecoveryClassifier.ParseSettings (纯函数, 可单测)

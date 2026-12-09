@@ -75,7 +75,7 @@ public class EtlLogCleanupService : BackgroundService
             .Where(s => s.Key == "etl_log.retention_enabled"
                      || s.Key == "etl_log.retention_days"
                      || s.Key == "etl_log.cleanup_batch_size")
-            .ToDictionaryAsync(s => s.Key, s => s.Value, ct);
+            .ToDictionaryAsync(s => s.Key, s => (string?)s.Value, ct);  // fix 2026-12-09 CS8620: classifier 接受 string?
 
         if (settings.GetValueOrDefault("etl_log.retention_enabled") != "true")
         {

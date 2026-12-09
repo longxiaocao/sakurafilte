@@ -421,7 +421,9 @@ public class PublicSearchController : ControllerBase
                 .Take(5000)
                 .ToListAsync(ct);
             var fuzzyIds = ids1.Concat(normalizedProductIds).Concat(ids2).Concat(normalizedXrefIds)
-                .Concat(ids3.Where(p => p.HasValue).Select(p => p.Value)).Distinct().OrderBy(x => x).Take(5000).ToList();
+                // 🔧 fix(2026-12-09 CS8629): HasValue 过滤不改变 Select(p => p.Value) 的可空推断。
+                //   GetValueOrDefault() 语义等价 (已过滤 HasValue) 且类型非空。
+                .Concat(ids3.Where(p => p.HasValue).Select(p => p.GetValueOrDefault())).Distinct().OrderBy(x => x).Take(5000).ToList();
             // 任一来源达到上限即视为可能截断 (Take 结果最大 5000, ==5000 即命中边界; 保守标记语义 = "可能超限")
             fuzzyTruncated = ids1.Count >= 5000 || normalizedProductIds.Count >= 5000
                 || ids2.Count >= 5000 || normalizedXrefIds.Count >= 5000

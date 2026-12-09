@@ -1710,7 +1710,9 @@ public class EtlImportService
             ct.ThrowIfCancellationRequested();
             var query = db.Products.AsNoTracking();
             if (startId.HasValue || lastId.HasValue)
-                query = query.Where(p => p.Id > (lastId ?? startId.Value));
+                // 🔧 fix(2026-12-09 CS8629): 进入分支保证二者至少一个有值; 用 GetValueOrDefault()
+                //   消除编译器无法推断的 .Value (运行时短路语义不变: lastId 优先, 其次 startId)。
+                query = query.Where(p => p.Id > (lastId.HasValue ? lastId.Value : startId.GetValueOrDefault()));
             var batch = await query.OrderBy(p => p.Id).Take(batchSize).ToListAsync(ct);
             if (batch.Count == 0) break;
             lastId = batch[^1].Id;

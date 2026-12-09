@@ -34,8 +34,13 @@ public static class ProductEndpoints
         // 产品详情
         app.MapGet("/api/products/{oem}", async (string oem, ProductDbContext db, CancellationToken ct) =>
         {
+            // 🔧 fix(2026-12-09): OemNoDisplay 无唯一约束 (仅普通 btree), 若多个产品
+            //   同 display 号, 无 OrderBy 的 FirstOrDefault 会返回不确定行 (EF Core 10103 警告)。
+            //   实测当前数据零重复, 但加确定性排序消除隐患; oem_no_normalized 唯一索引仍可命中。
             var p = await db.Products.AsNoTracking()
-                .FirstOrDefaultAsync(x => x.OemNoNormalized == oem || x.OemNoDisplay == oem, ct);
+                .Where(x => x.OemNoNormalized == oem || x.OemNoDisplay == oem)
+                .OrderBy(x => x.Id)
+                .FirstOrDefaultAsync(ct);
             if (p is null) return Results.NotFound();
 
             var xrefs = await db.CrossReferences.AsNoTracking()

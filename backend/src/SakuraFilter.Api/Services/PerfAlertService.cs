@@ -126,9 +126,11 @@ public class PerfAlertService : BackgroundService
         var db = scope.ServiceProvider.GetRequiredService<ProductDbContext>();
 
         // 1) 读配置
+        // 🔧 fix(2026-12-09 CS8620): classifier 签名接受 string? (兼容 DB 历史 null),
+        //   显式转 string? 让 ToDictionary 推断类型一致; 运行时值不变。
         var settings = await db.SystemSettings
             .Where(s => s.Key.StartsWith("perf.alert."))
-            .ToDictionaryAsync(s => s.Key, s => s.Value, ct);
+            .ToDictionaryAsync(s => s.Key, s => (string?)s.Value, ct);
 
         if (!settings.TryGetValue("perf.alert.enabled", out var enabledStr) ||
             !bool.TryParse(enabledStr, out var enabled) || !enabled)

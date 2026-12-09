@@ -36,11 +36,18 @@ test.describe('P0-E2E-2 功能性 smoke (CI 空库友好)', () => {
 
   test('2. 公开产品详情页路由能匹配 (404 也算 PASS, 只验证不白屏)', async ({ page }) => {
     // 用一个不存在的 OEM, 期望 404 提示而非白屏
-    await page.goto(`${BASE}/product/nonexistent-oem-12345`, { waitUntil: 'domcontentloaded', timeout: 15000 })
+    // 🔧 fix(2026-12-09 跨浏览器白屏): Firefox 不支持 application/problem+json 作为
+    //   顶层导航响应 (报 NS_ERROR_NET_ERROR_RESPONSE, 白屏)。后端 /product/{oem}
+    //   已显式返回 application/json; 此处断言该 Content-Type 防回归。
+    const resp = await page.goto(`${BASE}/product/nonexistent-oem-12345`, { waitUntil: 'domcontentloaded', timeout: 15000 })
+    expect(resp?.status()).toBe(404)
+    expect(resp?.headers()['content-type']).toContain('application/json')
+    expect(resp?.headers()['content-type']).not.toContain('problem+json')
     await page.waitForTimeout(1000)
-    // 页面应有内容 (不是空白)
+    // 页面应有内容 (不是空白), 且带结构化 errorCode
     const bodyText = await page.locator('body').innerText()
     expect(bodyText.length).toBeGreaterThan(0)
+    expect(bodyText).toContain('PRODUCT_NOT_FOUND')
   })
 
   test('3. admin token 注入后后台产品页能加载', async ({ page }) => {

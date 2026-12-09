@@ -136,17 +136,27 @@ public class PublicProductController : ControllerBase
     public async Task<IActionResult> LegacyRedirect(string oem, CancellationToken ct)
     {
         // V2 Task 4.2: 检查配置开关
+        // 🔧 fix(2026-12-09 跨浏览器白屏): 本端点是浏览器顶层导航 (/product/{oem}),
+        //   ASP.NET Core [ApiController] 对 4xx 走内容协商 → application/problem+json。
+        //   Firefox 不支持 problem+json 作为顶层导航响应, 直接报 NS_ERROR_NET_ERROR_RESPONSE
+        //   (白屏/网络错误), Chrome 正常。此处用 JsonResult 显式锁定 application/json,
+        //   JSON 结构与 errorCode 契约保持不变; /api/public/product/* 端点不受影响。
+        const string NavJsonCt = "application/json; charset=utf-8";
+
         var redirectEnabled = _configuration.GetValue<bool?>("Seo:UrlLegacyRedirectEnabled") ?? true;
         if (!redirectEnabled)
         {
             _logger.LogInformation("LegacyRedirect: 410 Gone (disabled) oem={Oem}", oem);
-            return StatusCode(410, new { error = "旧 URL 已废弃, 请使用新 SEO URL /products/{pn1}/{pn2}/{brand}/{oem3}" });
+            return new JsonResult(new { error = "旧 URL 已废弃, 请使用新 SEO URL /products/{pn1}/{pn2}/{brand}/{oem3}" })
+            { StatusCode = StatusCodes.Status410Gone, ContentType = NavJsonCt };
         }
 
         if (string.IsNullOrWhiteSpace(oem))
-            return BadRequest(new { error = "oem 不能为空" });
+            return new JsonResult(new { error = "oem 不能为空" })
+            { StatusCode = StatusCodes.Status400BadRequest, ContentType = NavJsonCt };
         if (oem.Length > 200)
-            return BadRequest(new { error = "oem 长度不能超过 200" });
+            return new JsonResult(new { error = "oem 长度不能超过 200" })
+            { StatusCode = StatusCodes.Status400BadRequest, ContentType = NavJsonCt };
 
         // 调公共 IProductDetailService.GetByOemAsync (三级 fallback)
         var detail = await _detailService.GetByOemAsync(oem, ct);
@@ -154,13 +164,14 @@ public class PublicProductController : ControllerBase
         {
             _logger.LogInformation("LegacyRedirect: 404 oem={Oem}", oem);
             // 🔧 fix(审查): ProblemDetails 化 (同 GetBySlug)
-            return NotFound(new ProblemDetails
+            var problem = new ProblemDetails
             {
                 Title = "产品不存在",
                 Detail = $"产品不存在: {oem}",
                 Status = StatusCodes.Status404NotFound,
                 Extensions = { ["errorCode"] = "PRODUCT_NOT_FOUND" },
-            });
+            };
+            return new JsonResult(problem) { StatusCode = StatusCodes.Status404NotFound, ContentType = NavJsonCt };
         }
 
         // 🔧 fix(审查): 301 目标改 /seo/{oem} (SPA 详情页, 完整样式) —

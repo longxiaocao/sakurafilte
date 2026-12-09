@@ -229,11 +229,15 @@ public class PublicMachineBrandsController : ControllerBase
                 return new MachineCatalogCategoryDto(
                     category, brands, allBrands.Count, allBrands.Sum(brand => brand.ModelCount), types);
             })
-            .Where(category => category is not null)
-            .Select(category => category!)
+            // 🔧 fix(2026-12-09 CS8602): Where(not null)+Select(!) 不会改变 IEnumerable 元素类型的
+            //   可空注解, 下游 categories.Sum(c => c.Types.Count) 仍被判可能解引用空。
+            //   OfType<T> 在类型系统层面过滤 null, 运行时行为不变, 警告消除。
+            .OfType<MachineCatalogCategoryDto>()
             .ToList();
 
-        var result = new MachineCatalogDto(categories, categories.Sum(c => c.Types.Count));
+        // 🔧 fix(2026-12-09 CS8602): MachineCatalogCategoryDto.Types 声明为可空 (默认 null);
+        //   本处构造都传了 types, 但类型系统无法推断。用 ?? 0 兜底, 避免将来漏传时 NRE。
+        var result = new MachineCatalogDto(categories, categories.Sum(c => c.Types?.Count ?? 0));
         // 全局共享缓存配置了 SizeLimit (10000), Set 必须显式指定 Size
         _cache.Set(cacheKey, result, new MemoryCacheEntryOptions
         {

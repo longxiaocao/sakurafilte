@@ -74,7 +74,7 @@ public class DeadLetterCleanupService : BackgroundService
             .Where(s => s.Key == "dead_letter.retention_enabled"
                      || s.Key == "dead_letter.retention_days"
                      || s.Key == "dead_letter.cleanup_batch_size")
-            .ToDictionaryAsync(s => s.Key, s => s.Value, ct);
+            .ToDictionaryAsync(s => s.Key, s => (string?)s.Value, ct);  // fix 2026-12-09 CS8620: classifier 接受 string?
 
         if (settings.GetValueOrDefault("dead_letter.retention_enabled") != "true")
         {
