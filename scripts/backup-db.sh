@@ -7,12 +7,19 @@
 #   bash scripts/backup-db.sh --verify     # 备份 + pg_restore -l 校验归档可读
 #   bash scripts/backup-db.sh --upload     # 备份 + 上传 MinIO 桶 (异机/多副本)
 #   bash scripts/backup-db.sh --verify --upload  # 全开 (推荐每日任务)
+#   bash scripts/backup-db.sh --verify --upload --force  # 忽略当日去重锁, 强制再备份一次
 #
-# 调度 (Windows 生产机):
-#   用任务计划程序注册每日 03:00 运行 (沙箱内无法注册系统级计划任务,
-#   需在"任务计划程序" GUI 手动添加或使用 schtasks 提权执行):
-#     Program:  C:\Program Files\Git\bin\bash.exe
-#     Arguments: -lc "cd /f/sakurafilter-real && bash scripts/backup-db.sh --verify --upload"
+# 调度 (Windows 生产机, 2026-12-09 已注册):
+#   计划任务名: SakuraFilter-Daily-DB-Backup, 每日 03:00
+#   手工重建命令 (Git Bash, 不需 GUI):
+#     schtasks //create //tn "SakuraFilter-Daily-DB-Backup" //sc daily //st 03:00 //f \
+#       //tr "\"C:\Program Files\Git\bin\bash.exe\" -lc \"cd /f/sakurafilter-real && bash scripts/backup-db.sh --verify --upload >> _backups/daily-backup.log 2>&1\""
+#   手工触发: schtasks //run //tn "SakuraFilter-Daily-DB-Backup"
+#
+# 异机备份 (生产必配, 见 .env.prod):
+#   BACKUP_S3_ENDPOINT=https://<R2 endpoint>   BACKUP_S3_USER=<key id>   BACKUP_S3_PASS=<secret>
+#   BACKUP_MINIO_BUCKET=既有桶名                BACKUP_S3_PREFIX=db-backups/  (可选, 前缀隔离)
+#   REQUIRE_REMOTE_BACKUP=1 (默认) 时, endpoint 为本机则直接阻断发布。
 #
 # 恢复示例 (灾难恢复):
 #   docker exec -i sakura-postgres pg_restore -U postgres -d sakurafilter \
@@ -36,12 +43,26 @@ KEEP_DAYS="${KEEP_DAYS:-7}"
 
 VERIFY=""
 UPLOAD=""
+FORCE=""
 for a in "$@"; do
     [ "$a" = "--verify" ] && VERIFY=1
     # V3(2026-08-25) 上线审查: --upload 将备份上传 MinIO 桶 (异机/多副本, S3 兼容)
     [ "$a" = "--upload" ] && UPLOAD=1
+    # 2026-12-09: Windows 计划任务 + Docker cron 双调度源, 用当日锁去重
+    [ "$a" = "--force" ] && FORCE=1
 done
 [ "${1:-}" = "--verify" ] && VERIFY=1
+
+# 当日去重锁: 只在 --upload 成功后写入 (纯本地备份不影响调度)。
+# WHY: Windows 计划任务(交互式登录)与 Docker cron(常驻)是两个独立调度源,
+#   两者都可能在同一天触发; 不加锁会重复上传 223MiB 备份并污染 R2 前缀。
+TODAY=$(date +%Y%m%d)
+STAMP_FILE="${BACKUP_DIR}/.last_success_stamp"
+if [ -z "$FORCE" ] && [ -n "$UPLOAD" ] && [ -f "$STAMP_FILE" ] \
+    && [ "$(cat "$STAMP_FILE" 2>/dev/null)" = "$TODAY" ]; then
+    echo "✅ 今日 ($TODAY) 已成功备份并上传异地副本, 跳过重复执行 (--force 可强制)"
+    exit 0
+fi
 
 STAMP=$(date +%Y%m%d_%H%M%S)
 OUT_FILE="${BACKUP_DIR}/${PG_DB}_${STAMP}.dump"
@@ -88,17 +109,26 @@ echo "==> 已清理 ${KEEP_DAYS} 天前的 ${PG_DB} 备份"
 #     应急 REQUIRE_REMOTE_BACKUP=0 允许本机多副本 (仅限明确授权)
 #   - 上传失败必须返回非零退出码 (任务计划监控退出码, 不能静默成功)
 if [ -n "$UPLOAD" ]; then
-    MINIO_ALIAS="backup-src"
-    MINIO_BUCKET="${BACKUP_MINIO_BUCKET:-sakurafilter-backups}"
-    # V3(2026-08-25) codex v5: BACKUP_S3_* 必须从 .env.prod 兜底读取 —
-    #   原实现只读 shell 环境变量, 用户按文档写入 .env.prod 后脚本读不到 (阻断发布误判).
-    #   读取链: 环境变量优先 (计划任务/手动 export) → .env.prod grep 兜底
+    # V3(2026-08-25) codex v5: 备份配置必须从 .env.prod 兜底读取 —
+    #   原实现只读 shell 环境变量, 按文档写入 .env.prod 后脚本读不到 (阻断发布误判)。
+    #   读取链: 环境变量优先 (计划任务/手动 export) → .env.prod grep 兜底 → 默认值。
     # WHY: grep 在变量缺失时返回 1, 在 set -e + 命令替换下会直接终止脚本 (而非走 :- 默认值)。
-    #   用 "|| true" 包裹整个命令替换后再取默认值, 让缺省配置正确回退到本机 MinIO / .env.prod 凭据。
+    #   用 "|| true" 包裹整个命令替换后再取默认值。
+    # WHY(2026-12-09): BACKUP_MINIO_BUCKET / BACKUP_S3_PREFIX 原先漏了兜底,
+    #   导致 .env.prod 配了 R2 桶和前缀却仍用默认值 sakurafilter-backups → 上传失败。
     read_env_var() { { grep -oP "^$1=\\K.*" "$ENV_FILE" 2>/dev/null || true; } | tr -d '"'; }
+    MINIO_ALIAS="backup-src"
     BACKUP_S3_ENDPOINT="${BACKUP_S3_ENDPOINT:-$(read_env_var BACKUP_S3_ENDPOINT)}"
     BACKUP_S3_USER="${BACKUP_S3_USER:-$(read_env_var BACKUP_S3_USER)}"
     BACKUP_S3_PASS="${BACKUP_S3_PASS:-$(read_env_var BACKUP_S3_PASS)}"
+    MINIO_BUCKET="${BACKUP_MINIO_BUCKET:-$(read_env_var BACKUP_MINIO_BUCKET)}"
+    MINIO_BUCKET="${MINIO_BUCKET:-sakurafilter-backups}"
+    # 可选前缀: 当复用既有桶 (如 R2 媒体桶) 时, 用前缀把备份与业务对象隔离。
+    # 规范化为 "xxx/"; 空值表示直接放桶根。默认 sakurafilter-backups 桶无需前缀。
+    BACKUP_S3_PREFIX="${BACKUP_S3_PREFIX:-$(read_env_var BACKUP_S3_PREFIX)}"
+    if [ -n "$BACKUP_S3_PREFIX" ]; then
+        BACKUP_S3_PREFIX="$(printf '%s' "$BACKUP_S3_PREFIX" | sed -e 's|^/*||' -e 's|/*$||')/"
+    fi
     MINIO_ENDPOINT="${BACKUP_S3_ENDPOINT:-http://minio:9000}"
     MINIO_USER="${BACKUP_S3_USER:-$(read_env_var MINIO_ROOT_USER)}"
     MINIO_PASS="${BACKUP_S3_PASS:-$(read_env_var MINIO_ROOT_PASSWORD)}"
@@ -116,31 +146,44 @@ if [ -n "$UPLOAD" ]; then
     fi
 
     if docker exec sakura-minio sh -c 'command -v mc >/dev/null' 2>/dev/null; then
-        echo "==> 上传备份到 $MINIO_ENDPOINT / $MINIO_BUCKET ..."
+        REMOTE_DIR="$MINIO_ALIAS/$MINIO_BUCKET/${BACKUP_S3_PREFIX}"
+        REMOTE_OBJ="${REMOTE_DIR}$(basename "$OUT_FILE")"
+        echo "==> 上传备份到 $MINIO_ENDPOINT / $MINIO_BUCKET/${BACKUP_S3_PREFIX} ..."
         # mc cp 不支持 stdin 管道 → 先 docker cp 进 minio 容器, 再 mc cp, 最后清理
         # WHY: docker cp 的容器内目标路径不经过 MSYS 转换 (用 /tmp), 但 docker exec 的参数
         #   会被 Git Bash 改写 "/tmp/x" → "C:/Users/.../Temp/x" (用 //tmp)。两者指向容器同一文件。
         TMP_CP="/tmp/$(basename "$OUT_FILE")"
         TMP_EXEC="//tmp/$(basename "$OUT_FILE")"
+        upload_ok=0
         if docker cp "$OUT_FILE" "sakura-minio:$TMP_CP" \
-            && docker exec sakura-minio mc alias set "$MINIO_ALIAS" "$MINIO_ENDPOINT" "$MINIO_USER" "$MINIO_PASS" >/dev/null 2>&1 \
-            && docker exec sakura-minio mc mb --ignore-existing "$MINIO_ALIAS/$MINIO_BUCKET" >/dev/null 2>&1 \
-            && docker exec sakura-minio mc cp "$TMP_EXEC" "$MINIO_ALIAS/$MINIO_BUCKET/" >/dev/null; then
-            docker exec sakura-minio rm -f "$TMP_EXEC" 2>/dev/null || true
+            && docker exec sakura-minio mc alias set "$MINIO_ALIAS" "$MINIO_ENDPOINT" "$MINIO_USER" "$MINIO_PASS" >/dev/null 2>&1; then
+            # WHY(2026-12-09): 生产 R2 token 只有对象读写权限, 无 ListBuckets/CreateBucket,
+            #   mc mb --ignore-existing 对已存在桶仍会 Access Denied。
+            #   故建桶不再是上传的硬前置 — 仅在桶确实不存在且 token 有权限时才会成功;
+            #   上传成败一律以 mc cp 退出码 + mc stat 远端回读为准, 避免"同机假成功"。
+            docker exec sakura-minio mc mb --ignore-existing "$MINIO_ALIAS/$MINIO_BUCKET" >/dev/null 2>&1 || true
+            if docker exec sakura-minio mc cp "$TMP_EXEC" "$REMOTE_DIR" >/dev/null 2>&1 \
+                && docker exec sakura-minio mc stat "$REMOTE_OBJ" >/dev/null 2>&1; then
+                upload_ok=1
+            fi
+        fi
+        docker exec sakura-minio rm -f "$TMP_EXEC" 2>/dev/null || true
+        if [ "$upload_ok" -eq 1 ]; then
             if [ "$IS_LOCAL_ENDPOINT" = "1" ]; then
-                echo "✅ 已上传本机 MinIO 副本 (REQUIRE_REMOTE_BACKUP=0 应急模式): $MINIO_BUCKET/$(basename "$OUT_FILE")"
+                echo "✅ 已上传本机 MinIO 副本 (REQUIRE_REMOTE_BACKUP=0 应急模式): $MINIO_BUCKET/${BACKUP_S3_PREFIX}$(basename "$OUT_FILE")"
             else
-                echo "✅ 已上传异地副本: $MINIO_BUCKET/$(basename "$OUT_FILE")"
+                echo "✅ 已上传异地副本 (远端 stat 校验通过): $MINIO_BUCKET/${BACKUP_S3_PREFIX}$(basename "$OUT_FILE")"
             fi
         else
-            docker exec sakura-minio rm -f "$TMP_EXEC" 2>/dev/null || true
-            echo "❌ 对象存储上传失败 (endpoint=$MINIO_ENDPOINT bucket=$MINIO_BUCKET) — 本地备份仍有效, 但按失败处理" >&2
+            echo "❌ 对象存储上传失败 (endpoint=$MINIO_ENDPOINT bucket=$MINIO_BUCKET prefix=$BACKUP_S3_PREFIX) — 本地备份仍有效, 但按失败处理" >&2
             exit 1
         fi
     else
         echo "❌ MinIO 容器无 mc — 请求了 --upload 但无法上传, 按失败处理 (可手动上传 $OUT_FILE 至 R2)" >&2
         exit 1
     fi
+    # 只有备份 + 校验 + 异地上传全部成功才写当日锁; 失败不写锁, 下个调度源可重试。
+    printf '%s\n' "$TODAY" > "$STAMP_FILE"
 fi
 
 # 列出当前保留

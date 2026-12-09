@@ -1,0 +1,7 @@
+# SakuraFilter 每日数据库备份 (常驻调度, 不依赖 Windows 登录态)
+# 与 Windows 计划任务 03:00 错开到 03:20; backup-db.sh 当日锁保证只上传一次。
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+TZ=Asia/Shanghai
+
+20 3 * * * cd /workspace && bash scripts/backup-db.sh --verify --upload >> /workspace/_backups/daily-backup.log 2>&1
