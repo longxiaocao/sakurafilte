@@ -204,8 +204,15 @@ test.describe('v30-22 深度 E2E: 字典管理', () => {
     test(`3.${dicts.indexOf(dict) + 1} 字典 ${dict.name} 加载`, async ({ page }) => {
       await injectAdminToken(page)
       await page.goto(`${BASE}${dict.url}`, { waitUntil: 'domcontentloaded', timeout: 20000 })
-      // 等待字典表格或空状态
-      await page.waitForSelector('.dict-head, .el-table, .el-empty, .empty-state', { timeout: 10000 })
+      // 等待字典表头 (8 个字典页共用 DictManagerLayout, 表头 class 固定为 .dict-head)
+      //
+      // 🔧 fix(2026-12-09): 原写法是 waitForSelector('.dict-head, .el-table, .el-empty, .empty-state')。
+      //   ⚠️ 逗号选择器在 waitForSelector 里只解析"文档顺序第一个匹配元素", 然后一直等它可见 —
+      //      不会在后续兄弟选择器命中时提前返回。
+      //   types 页顶部有个隐藏的面板内含 .el-table (count=1, visible=false), 且它排在 .dict-head 之前,
+      //   于是永远等那个不可见元素 → 10s 超时。实测 .dict-head 当时 count=1/visible=true/高 32px。
+      //   改为精确选择器 (字典页必然渲染表头), 并把超时提到 15s 留出聚合面板的耗时。
+      await page.waitForSelector('.dict-head', { state: 'visible', timeout: 15000 })
       const bodyText = await page.locator('body').innerText()
       expect(bodyText.length).toBeGreaterThan(10)
       await page.screenshot({ path: `test-results/deep-dict-${dict.name}.png` })

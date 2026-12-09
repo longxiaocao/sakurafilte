@@ -23,6 +23,13 @@ export default defineConfig({
     baseURL: process.env.BASE_URL || 'http://localhost:5175',
     headless: true,
     viewport: { width: 1440, height: 900 },
+    // 🔧 fix(2026-12-09): 固定浏览器语言为 zh-CN。
+    //   WHY: i18n 的 detectLocale() 在 localStorage 无 sakura_locale 时跟随 navigator.language;
+    //   Playwright 默认发 en-US, 于是应用默认渲染英文, 而 tests/e2e/ 下大量用例按中文文案定位
+    //   (如 getByPlaceholder('输入关键词 (产品名 / OEM / 机型 / 品牌)')), 会全部"element(s) not found"。
+    //   这些用例不在 CI 的 e2e 作业里跑 (CI 只跑 smoke.spec.ts), 所以长期没人发现。
+    //   需要英文的用例自己在 localStorage 写 sakura_locale='en-US' (显式优先于本默认值)。
+    locale: 'zh-CN',
     actionTimeout: 10000,
     navigationTimeout: 15000,
     // 本地可用 BASE_URL=https://localhost (自签证书) 跑 E2E; CI 用 http dev server 不受影响
