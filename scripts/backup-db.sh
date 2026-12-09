@@ -8,6 +8,12 @@
 #   bash scripts/backup-db.sh --upload     # 备份 + 上传 MinIO 桶 (异机/多副本)
 #   bash scripts/backup-db.sh --verify --upload  # 全开 (推荐每日任务)
 #   bash scripts/backup-db.sh --verify --upload --force  # 忽略当日去重锁, 强制再备份一次
+#   bash scripts/backup-db.sh --verify --upload --cleanup-remote  # 备份+上传+预览远端过期项 (dry-run)
+#   bash scripts/backup-db.sh --verify --upload --cleanup-remote --cleanup-apply  # 备份+上传+真删过期项
+#
+# 远端保留策略 (2026-12-09 新增, 消除 R2 对象无限累积):
+#   REMOTE_KEEP_DAYS=30 (默认) — 删除远端超过 N 天的 ${PG_DB}_*.dump
+#   安全设计: 默认 dry-run; 按文件名日期判断; 前缀硬校验; 永远保留最近 MIN_REMOTE_KEEP=3 个。
 #
 # 调度 (Windows 生产机, 2026-12-09 已注册):
 #   计划任务名: SakuraFilter-Daily-DB-Backup, 每日 03:00
@@ -44,12 +50,18 @@ KEEP_DAYS="${KEEP_DAYS:-7}"
 VERIFY=""
 UPLOAD=""
 FORCE=""
+CLEANUP_REMOTE=""
+CLEANUP_APPLY=""
 for a in "$@"; do
     [ "$a" = "--verify" ] && VERIFY=1
     # V3(2026-08-25) 上线审查: --upload 将备份上传 MinIO 桶 (异机/多副本, S3 兼容)
     [ "$a" = "--upload" ] && UPLOAD=1
     # 2026-12-09: Windows 计划任务 + Docker cron 双调度源, 用当日锁去重
     [ "$a" = "--force" ] && FORCE=1
+    # 2026-12-09: 远端过期备份清理 (默认 dry-run, --cleanup-apply 才真删)
+    [ "$a" = "--cleanup-remote" ] && CLEANUP_REMOTE=1
+    [ "$a" = "--cleanup-apply" ] && CLEANUP_APPLY=1
+    # 注: 清理作为 --upload 流程的附加项 (配合 --upload 使用), 不单独跳过备份。
 done
 [ "${1:-}" = "--verify" ] && VERIFY=1
 
@@ -85,6 +97,11 @@ fi
 SIZE=$(du -h "$OUT_FILE" | cut -f1)
 echo "✅ 备份完成: $OUT_FILE ($SIZE)"
 
+# .env.prod 读取函数 (上传块与远端清理块共用; 必须定义在两者之前)
+# WHY: grep 变量缺失时返回 1, 在 set -e + 命令替换下会直接终止脚本 —
+#   用 "|| true" 包裹后再取默认值, 让缺省配置正确回退。
+read_env_var() { { grep -oP "^$1=\\K.*" "$ENV_FILE" 2>/dev/null || true; } | tr -d '"'; }
+
 if [ -n "$VERIFY" ]; then
     echo "==> 校验归档可读 (pg_restore -l)..."
     # WHY: 原实现用 docker run -v "$(pwd)/_backups:/backup:ro" 挂载, Git Bash 下 $(pwd)
@@ -116,7 +133,7 @@ if [ -n "$UPLOAD" ]; then
     #   用 "|| true" 包裹整个命令替换后再取默认值。
     # WHY(2026-12-09): BACKUP_MINIO_BUCKET / BACKUP_S3_PREFIX 原先漏了兜底,
     #   导致 .env.prod 配了 R2 桶和前缀却仍用默认值 sakurafilter-backups → 上传失败。
-    read_env_var() { { grep -oP "^$1=\\K.*" "$ENV_FILE" 2>/dev/null || true; } | tr -d '"'; }
+    # 注: read_env_var 已提到顶层 (备份完成处), 供上传块与远端清理块共用。
     MINIO_ALIAS="backup-src"
     BACKUP_S3_ENDPOINT="${BACKUP_S3_ENDPOINT:-$(read_env_var BACKUP_S3_ENDPOINT)}"
     BACKUP_S3_USER="${BACKUP_S3_USER:-$(read_env_var BACKUP_S3_USER)}"
@@ -184,6 +201,98 @@ if [ -n "$UPLOAD" ]; then
     fi
     # 只有备份 + 校验 + 异地上传全部成功才写当日锁; 失败不写锁, 下个调度源可重试。
     printf '%s\n' "$TODAY" > "$STAMP_FILE"
+fi
+
+# =============================================================
+# 远端过期备份清理 (2026-12-09)
+# 背景: 本地 KEEP_DAYS=7 已清理, 但 R2 副本无清理, 按 223MiB/次持续累积。
+# 安全设计 (防误删媒体桶业务对象):
+#   1) 默认 dry-run, 必须显式 --cleanup-apply 才真删
+#   2) 只匹配 ^${PG_DB}_YYYYmmdd_HHMMSS\.dump$ 严格文件名 (按文件名日期判断,
+#      不用 mc ls 的 UTC 时间戳 — 时区/上传延迟会误判)
+#   3) 桶名不含 backup 且无前缀隔离 → 拒绝清理 (防误删媒体桶根)
+#   4) 永远保留最近 MIN_REMOTE_KEEP 个 (即使全部超期也不删空)
+# =============================================================
+if [ -n "$CLEANUP_REMOTE" ]; then
+    # 读取链与上传块一致: 环境变量优先 → .env.prod 兜底
+    MINIO_ALIAS="backup-src"
+    _cleanup_endpoint="${BACKUP_S3_ENDPOINT:-$(read_env_var BACKUP_S3_ENDPOINT)}"
+    _cleanup_user="${BACKUP_S3_USER:-$(read_env_var BACKUP_S3_USER)}"
+    _cleanup_pass="${BACKUP_S3_PASS:-$(read_env_var BACKUP_S3_PASS)}"
+    _cleanup_bucket="${BACKUP_MINIO_BUCKET:-$(read_env_var BACKUP_MINIO_BUCKET)}"
+    _cleanup_bucket="${_cleanup_bucket:-sakurafilter-backups}"
+    _cleanup_prefix="${BACKUP_S3_PREFIX:-$(read_env_var BACKUP_S3_PREFIX)}"
+    if [ -n "$_cleanup_prefix" ]; then
+        _cleanup_prefix="$(printf '%s' "$_cleanup_prefix" | sed -e 's|^/*||' -e 's|/*$||')/"
+    fi
+
+    # 安全闸门: 非备份桶 + 无前缀隔离 = 拒绝 (宁可不清理, 不可误删业务对象)
+    _scope_safe=0
+    case "$_cleanup_bucket" in *backup*) _scope_safe=1 ;; esac
+    [ -n "$_cleanup_prefix" ] && _scope_safe=1
+    if [ "$_scope_safe" -ne 1 ]; then
+        echo "❌ 拒绝清理: 桶 '$_cleanup_bucket' 非备份桶且 BACKUP_S3_PREFIX 为空" >&2
+        echo "   — 无法确定清理范围, 为防止误删业务对象而中止" >&2
+        exit 1
+    fi
+
+    REMOTE_KEEP_DAYS="${REMOTE_KEEP_DAYS:-30}"
+    MIN_REMOTE_KEEP="${MIN_REMOTE_KEEP:-3}"
+    echo "==> 远端清理扫描: $_cleanup_bucket/$_cleanup_prefix (保留 ${REMOTE_KEEP_DAYS} 天, 至少 ${MIN_REMOTE_KEEP} 个)"
+
+    if ! docker exec sakura-minio sh -c 'command -v mc >/dev/null' 2>/dev/null; then
+        echo "❌ MinIO 容器无 mc, 无法清理" >&2
+        exit 1
+    fi
+    if ! docker exec sakura-minio mc alias set "$MINIO_ALIAS" "$_cleanup_endpoint" "$_cleanup_user" "$_cleanup_pass" >/dev/null 2>&1; then
+        echo "❌ mc alias 设置失败, 中止清理" >&2
+        exit 1
+    fi
+
+    REMOTE_DIR="$MINIO_ALIAS/$_cleanup_bucket/$_cleanup_prefix"
+    # 严格文件名过滤: 只认本库备份对象, 其它前缀/格式一律不碰
+    _list=$(docker exec sakura-minio mc ls --recursive "$REMOTE_DIR" 2>/dev/null \
+        | awk '{print $NF}' \
+        | grep -E "^${PG_DB}_[0-9]{8}_[0-9]{6}\.dump$" \
+        | sort || true)
+    _total=$(printf '%s\n' "$_list" | grep -c . || true)
+    echo "    匹配的备份对象: $_total 个"
+
+    if [ "$_total" -le "$MIN_REMOTE_KEEP" ]; then
+        echo "✅ 对象数 ($_total) ≤ MIN_REMOTE_KEEP ($MIN_REMOTE_KEEP), 无需清理"
+    else
+        _cutoff=$(date -d "-${REMOTE_KEEP_DAYS} days" +%Y%m%d)
+        _kept=0
+        _expired=0
+        _deleted=0
+        # 字典序倒序 = 时间倒序; 前 N 个无条件保留
+        for _obj in $(printf '%s\n' "$_list" | sort -r); do
+            if [ "$_kept" -lt "$MIN_REMOTE_KEEP" ]; then
+                _kept=$((_kept + 1))
+                continue
+            fi
+            _obj_date=$(printf '%s' "$_obj" | sed -E "s/^${PG_DB}_([0-9]{8})_.*/\1/")
+            # 字符串比较 YYYYMMDD, 避免 bash 算术的前导零八进制陷阱
+            if [[ "$_obj_date" < "$_cutoff" ]]; then
+                _expired=$((_expired + 1))
+                if [ -n "$CLEANUP_APPLY" ]; then
+                    if docker exec sakura-minio mc rm "$REMOTE_DIR$_obj" >/dev/null 2>&1; then
+                        echo "    🗑  已删除: $_obj (日期 $_obj_date)"
+                        _deleted=$((_deleted + 1))
+                    else
+                        echo "    ❌ 删除失败: $_obj (保留, 下次重试)" >&2
+                    fi
+                else
+                    echo "    [DRY-RUN] 将删除: $_obj (日期 $_obj_date)"
+                fi
+            fi
+        done
+        if [ -n "$CLEANUP_APPLY" ]; then
+            echo "✅ 远端清理完成: 过期 $_expired 个, 实删 $_deleted 个"
+        else
+            echo "✅ DRY-RUN 完成: 过期 $_expired 个 (未删除, 加 --cleanup-apply 执行)"
+        fi
+    fi
 fi
 
 # 列出当前保留

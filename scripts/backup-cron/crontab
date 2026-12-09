@@ -4,4 +4,6 @@ SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 TZ=Asia/Shanghai
 
-20 3 * * * cd /workspace && bash scripts/backup-db.sh --verify --upload >> /workspace/_backups/daily-backup.log 2>&1
+# 03:20: 备份+校验+R2 上传, 并顺带真删超过 30 天的远端过期备份 (安全闸门见 backup-db.sh)
+# WHY: 只在 cron 源做清理, Windows 03:00 任务不重复扫描; 当日锁保证备份只传一次。
+20 3 * * * cd /workspace && bash scripts/backup-db.sh --verify --upload --cleanup-remote --cleanup-apply >> /workspace/_backups/daily-backup.log 2>&1
