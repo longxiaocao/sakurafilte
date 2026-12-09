@@ -1603,6 +1603,14 @@ export default { components: { Loading } }
 </script>
 
 <style scoped>
+/* 🔧 fix(2026-12-09 移动端审计): 触控目标下限 — WCAG 2.5.8 AA 要求 24x24 CSS px。
+   本页机型目录树用 el-button size=small + text + !h-auto, 实际高度仅 22px,
+   平板上手指点击命中率明显偏低 (实测 Tractor/Combine harvester 等全部 22px)。
+   统一兜底最小高度, 不覆盖 h-auto 的换行行为 (长机型名仍可换行撑高)。 */
+:deep(.el-button--small.is-text) {
+  min-height: 24px;
+}
+
 /* 🔧 fix(2026-08-23 走查): 目录选中态 — 暗色底 + 主题色文字, 用户明确看到当前选中项 */
 .catalog-node.is-selected {
   background-color: var(--el-color-primary-light-9);

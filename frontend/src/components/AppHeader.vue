@@ -433,9 +433,15 @@ function doGlobalSearch() {
     class="app-header hairline-b bg-[var(--color-bg)] flex items-center px-3 h-12 gap-3"
     role="banner"
   >
-    <!-- UX P0-1: 移动端汉堡按钮 (sm 以下显示, 桌面端隐藏) -->
+    <!-- UX P0-1: 移动端汉堡按钮 (lg 以下显示, 桌面端隐藏) -->
+    <!-- 🔧 fix(2026-12-09 移动端审计): 原为 sm:hidden (640px)。
+         实测 640-843px 区间内: nav 是 flex-1 min-w-0 会被压到 w=0 (主导航完全不可见),
+         而汉堡按钮在 >=640 又已隐藏 → 该区间没有任何入口能进导航。
+         同时头部固定项(logo 81 + 搜索框 240 + 两个工具按钮 140 + 用户菜单 191 + 间距)
+         合计需 844px, 768px 平板下整页被撑宽 76px (documentElement.scrollWidth=844)。
+         统一改到 lg (1024) 后: <1024 走抽屉 (导航可达), >=1024 空间足够。 -->
     <button
-      class="sm:hidden -ml-1 p-2 hover:bg-[var(--color-bg-hover)] flex items-center"
+      class="lg:hidden -ml-1 p-2 hover:bg-[var(--color-bg-hover)] flex items-center"
       @click="mobileNavOpen = true"
       :aria-label="t('common.aria.openNav')"
       :aria-expanded="mobileNavOpen"
@@ -452,7 +458,7 @@ function doGlobalSearch() {
       :debounce="300"
       :placeholder="t('common.aria.searchPlaceholder')"
       size="small"
-      class="hidden md:block w-60 ml-3"
+      class="hidden lg:block w-60 ml-3"
       @keyup.enter="doGlobalSearch"
       @select="selectGlobalSuggestion"
       clearable
@@ -470,7 +476,7 @@ function doGlobalSearch() {
     <!--   这样 clientWidth 才是真实的"可用宽度"而非"内容宽度", 避免 v3 死循环 (nav 收窄 → 更多塞入 → nav 收窄) -->
     <nav
       ref="navContainerRef"
-      class="hidden sm:flex items-center gap-1 ml-3 flex-1 min-w-0 overflow-hidden"
+      class="hidden lg:flex items-center gap-1 ml-3 flex-1 min-w-0 overflow-hidden"
       :aria-label="t('common.aria.mainNav')"
     >
       <template v-for="item in visibleNavItems" :key="item.key">
@@ -629,15 +635,16 @@ function doGlobalSearch() {
     </button>
   </header>
 
-  <!-- UX P0-1: 移动端导航抽屉 (sm 以下显示, 桌面端不渲染) -->
+  <!-- UX P0-1: 移动端导航抽屉 (lg 以下显示, 桌面端不渲染) -->
   <!-- WHY: 9 个 nav 按钮 + 3 个工具按钮在 390px 移动端溢出 701px (1.8x 视口宽度), -->
   <!--   用 drawer 收纳全部 nav, 桌面端 <nav> 完全不受影响 -->
+  <!-- 🔧 fix(2026-12-09): sm:hidden → lg:hidden, 与汉堡按钮/nav 断点保持一致 (详见汉堡按钮处注释) -->
   <el-drawer
     v-model="mobileNavOpen"
     direction="rtl"
     size="85%"
     :with-header="false"
-    class="sm:hidden"
+    class="lg:hidden"
     :aria-label="t('common.aria.mobileNav')"
   >
     <div
