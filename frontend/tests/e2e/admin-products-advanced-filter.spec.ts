@@ -43,26 +43,39 @@ test.describe('产品管理高级筛选交互', () => {
     await expect(mediaInput).toHaveValue('Glass Fiber')
     expect(typeaheadQueries.some((query) => query.includes('field=media') && query.includes('q=Glass'))).toBe(true)
 
-    const applyRequest = page.waitForRequest((request) =>
-      request.url().includes('/product-management') && !request.url().includes('typeahead'))
+    // 🔧 fix(2026-12-10): 与 D4/H4 同因 — 防抖请求可能抢在 waitForRequest 注册前发出。
+    //   改为直接断言 route 收集到的查询串, 消除时序依赖。
     await page.getByTestId('admin-filter-apply').click()
-    const appliedQuery = new URL((await applyRequest).url()).searchParams
-    expect(appliedQuery.get('media')).toBe('Glass Fiber')
+    await expect.poll(
+      () => listQueries.some((q) => q.get('media') === 'Glass Fiber'),
+      { message: '未观察到 media=Glass Fiber 的筛选请求', timeout: 8000 }
+    ).toBe(true)
     // 应用后高级筛选面板保持展开，便于连续调整条件
     await expect(mediaInput).toBeVisible()
 
-    const clearRequest = page.waitForRequest((request) =>
-      request.url().includes('/product-management') && !request.url().includes('typeahead'))
+    const beforeClear = listQueries.length
     await page.getByTestId('admin-filter-clear').click()
-    const clearedQuery = new URL((await clearRequest).url()).searchParams
-    expect(clearedQuery.get('media')).toBeNull()
+    await expect.poll(
+      () => listQueries.slice(beforeClear).some((q) => q.get('media') === null),
+      { message: '未观察到清空 media 后的请求', timeout: 8000 }
+    ).toBe(true)
     await expect(mediaInput).toHaveValue('')
     await expect(mediaInput).toBeVisible()
     expect(listQueries.length).toBeGreaterThanOrEqual(3)
   })
 
   test('D4/H4 范围输入会作为筛选条件提交', async ({ page }) => {
+    // 🔧 fix(2026-12-10): 修掉 fill 防抖导致的 waitForRequest 竞态。
+    //   现象: 全量并发跑偶发 d4Min=null, 单跑 8/8 通过。
+    //   根因: 四个范围输入框在 fill 过程中各自触发防抖列表请求; 原写法在填完 4 个字段后
+    //         才注册 waitForRequest, 先到的防抖请求(字段尚未填全)被误当成"应用"请求,
+    //         断言自然拿到 null。
+    //   修法: 全程收集所有列表请求 URL, 点击"应用"后用 expect.poll 等待
+    //         "四个参数齐全"的那一次请求出现 — 按内容判定, 不依赖请求先后顺序。
+    const listUrls: string[] = []
     await page.route('**/api/admin/oem-catalog/**', async (route) => {
+      const url = route.request().url()
+      if (url.includes('/product-management') && !url.includes('typeahead')) listUrls.push(url)
       await route.fulfill({ json: { page: 1, pageSize: 50, total: 0, items: [] } })
     })
 
@@ -73,14 +86,16 @@ test.describe('产品管理高级筛选交互', () => {
     await page.getByPlaceholder('H4 Min').fill('55')
     await page.getByPlaceholder('H4 Max').fill('55')
 
-    const applyRequest = page.waitForRequest((request) =>
-      request.url().includes('/product-management') && !request.url().includes('typeahead'))
     await page.getByTestId('admin-filter-apply').click()
 
-    const appliedQuery = new URL((await applyRequest).url()).searchParams
-    expect(appliedQuery.get('d4Min')).toBe('42')
-    expect(appliedQuery.get('d4Max')).toBe('42')
-    expect(appliedQuery.get('h4Min')).toBe('55')
-    expect(appliedQuery.get('h4Max')).toBe('55')
+    // 只认四个参数齐全的请求; 防抖的半成品请求会被自然忽略
+    await expect.poll(() => {
+      for (const u of listUrls) {
+        const q = new URL(u).searchParams
+        if (q.get('d4Min') === '42' && q.get('d4Max') === '42'
+          && q.get('h4Min') === '55' && q.get('h4Max') === '55') return true
+      }
+      return false
+    }, { message: '未观察到含完整 D4/H4 四参数的筛选请求', timeout: 8000 }).toBe(true)
   })
 })
