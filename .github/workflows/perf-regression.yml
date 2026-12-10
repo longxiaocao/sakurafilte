@@ -5,9 +5,17 @@ name: Perf Regression
 # 阈值与判定逻辑见 spike-test/perf_regression.py。
 #
 # 运行目标: 本机 (Windows) 注册的自托管 runner, 标签 self-hosted + perf。
-#   该机常驻完整数据栈 (postgres/meili/backend, 含 1M+ ETL 与 typeahead_dict),
+#   该机常驻完整数据栈 (postgres/meili/backend + typeahead_dict),
 #   同时也承载生产检验环境与 E2E 栈, 因此 perf 栈使用独立端口段与 E2E 栈互不冲突。
 #   注册方式见本文件下方「自托管 runner 注册」一节。
+#
+# ⚠️ 数据规模口径 (2026-12-10 核实, 勿再误传):
+#   本工作流压测的库是 spike_test_v3, 当前 products≈10K / cross_references≈154K。
+#   历史上写"1M+"的说法不成立 —— 1M 合成数据文件 (synthetic_*_1000k.jsonl)
+#   已不在仓库, 且 sakurafilter_perf_tests 库并不存在。
+#   因此本工作流的绿色结论只代表 10K 规模下的回归, 不能当作百万行容量基线。
+#   若要重建 1M 基线: 先生成 synthetic_*_1000k.jsonl, 再用 spike-test/_gen_v28_3_1m_data.py
+#   灌入独立库并单独标注, 不要在未灌数时把本工作流结果说成"1M 通过"。
 #
 # 网络适配(不进仓库): 若 runner 机直连 github.com 不稳定, 在该机本地配置
 #   git config --global url."https://ghfast.top/https://github.com/".insteadOf "https://github.com/"

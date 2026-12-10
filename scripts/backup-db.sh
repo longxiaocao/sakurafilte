@@ -33,6 +33,41 @@
 # =============================================================
 set -euo pipefail
 
+# 🔧 fix(2026-12-10): --help 必须在任何副作用 (读 env / 建目录 / pg_dump) 之前处理。
+#   根因: 原脚本的参数循环只识别 --verify/--upload/--force/..., 未知参数被静默忽略,
+#         于是 `bash scripts/backup-db.sh --help` 会真的跑一次完整备份 (生产机上尤其危险 —
+#         表现为"我只是想看用法, 结果生成了一个 223MiB dump 并可能触发上传")。
+#   修法: 参数解析前先扫描 -h/--help, 打印用法后立即 exit 0, 零副作用。
+print_help() {
+    cat <<'HELP'
+用法: bash scripts/backup-db.sh [选项]
+
+  (无参数)            备份一次 (pg_dump 自定义格式, 保留 KEEP_DAYS 天)
+  --verify            备份后用 pg_restore -l 校验归档可读
+  --upload            备份后上传 MinIO/R2 桶 (异机副本)
+  --verify --upload   全开 (每日任务推荐)
+  --force             忽略当日去重锁, 强制再备份一次
+  --cleanup-remote    预览远端过期备份 (dry-run, 需配合 --upload)
+  --cleanup-apply     真正删除远端过期备份 (需配合 --cleanup-remote)
+  -h, --help          显示本帮助并退出 (不执行任何备份)
+
+环境变量 (可选, 有默认值):
+  PG_CONTAINER        默认 sakura-postgres
+  BACKUP_DIR          默认 _backups
+  KEEP_DAYS           默认 7
+  REMOTE_KEEP_DAYS    默认 30
+  MIN_REMOTE_KEEP     默认 3
+
+注意: 本脚本会连接生产数据库; 除 --help 外任何调用都会产生备份文件。
+HELP
+}
+
+for a in "$@"; do
+    case "$a" in
+        -h|--help) print_help; exit 0 ;;
+    esac
+done
+
 cd "$(dirname "$0")/.."
 
 ENV_FILE=".env.prod"

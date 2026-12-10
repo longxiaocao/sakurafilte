@@ -10,8 +10,12 @@ WHY 需要这个脚本:
 
 用法:
     python spike-test/_verify_sitemap_urls.py                      # 默认抽样 300 条
-    python spike-test/_verify_sitemap_urls.py --all                # 全量 (1 万条约 2 分钟)
+    python spike-test/_verify_sitemap_urls.py --all                # 全量 (5 万条约 3 分钟)
     python spike-test/_verify_sitemap_urls.py --base http://localhost:5148 --sample 500
+    # 生产站用自签证书 (https://localhost) 时加 --insecure:
+    python spike-test/_verify_sitemap_urls.py --all --base https://localhost --insecure
+    # 或用环境变量 (效果等同 --insecure):
+    INSECURE_SITEMAP_TLS=1 python spike-test/_verify_sitemap_urls.py --all --base https://localhost
 
 退出码:
     0  全部可访问
@@ -21,7 +25,9 @@ WHY 需要这个脚本:
 from __future__ import annotations
 
 import argparse
+import os
 import random
+import ssl
 import sys
 import urllib.error
 import urllib.request
@@ -31,11 +37,16 @@ from typing import List, Tuple
 TIMEOUT = 20
 UA = {"User-Agent": "SakuraFilter-SitemapAudit/1.0"}
 
+# 🔧 fix(2026-12-10): 生产站用自签证书 (https://localhost), urllib 默认拒绝 →
+#   之前每次全量验证都得临时写包装器注入未校验 SSL context, 用完再删, 易错且不可复现。
+#   现在用 --insecure 显式开启 (或 INSECURE_SITEMAP_TLS=1 环境变量), 不静默跳过证书校验。
+_SSL_CONTEXT: ssl.SSLContext | None = None
+
 
 def fetch(url: str) -> Tuple[int, bytes]:
     req = urllib.request.Request(url, headers=UA)
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=_SSL_CONTEXT) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as e:
         return e.code, b""
@@ -92,7 +103,17 @@ def main() -> int:
     ap.add_argument("--sample", type=int, default=300)
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--seed", type=int, default=20261209)
+    # 🔧 fix(2026-12-10): 自签证书环境 (生产 https://localhost) 显式放行
+    ap.add_argument("--insecure", action="store_true",
+                    help="跳过 TLS 证书校验 (仅用于自签证书的本地/预发验证)")
     args = ap.parse_args()
+
+    global _SSL_CONTEXT
+    if args.insecure or os.environ.get("INSECURE_SITEMAP_TLS") == "1":
+        _SSL_CONTEXT = ssl.create_default_context()
+        _SSL_CONTEXT.check_hostname = False
+        _SSL_CONTEXT.verify_mode = ssl.CERT_NONE
+        print("  [WARN] TLS 证书校验已关闭 (--insecure): 仅用于自签证书的本地/预发站")
 
     print(f"==> 抓取 sitemap: {args.base}")
     urls = collect_urls(args.base.rstrip("/"))
