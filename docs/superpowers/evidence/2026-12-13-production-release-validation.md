@@ -24,6 +24,7 @@
 | Perf Regression | 48774431244、48970877630 | 9739cc6 | success（连续两次） |
 | CI / docker / E2E | 49080787325 / 49080787386 / 49080787328 | e374dc9 | success |
 | Frontend Audit Regression | 49080787601、49080792617 | e374dc9 | success（push 触发 + 手动触发各一次） |
+| Perf Regression（含新缓存覆盖率闸门） | 49106640205 | 49f4e70 | success；48,733 产品 / 50,000 容量 = 102.6%；search c100 P95 88.5ms（红线 200ms），typeahead 最大 P95 1.3ms（红线 100ms） |
 
 ## 3. 本次现场只读复核（2026-12-13）
 
@@ -82,4 +83,15 @@ ADMIN_PWD='<perf-admin-password>' BASE_URL=http://localhost:5175 BACKEND_URL=htt
   tests/functional/mobile-viewport-audit.spec.ts \
   tests/functional/ops-tab-audit.spec.ts \
   tests/e2e/deep-flow.spec.ts --project=chromium --reporter=line
+
+# R2 孤儿对象只读审计（凭据从 R2__* 环境变量读取，不打印）
+docker exec sakura-postgres psql -U postgres -d sakurafilter -tAc \
+  "SELECT image_key FROM product_images WHERE image_key IS NOT NULL
+   UNION SELECT image_key FROM products WHERE image_key IS NOT NULL
+   UNION SELECT image_key FROM catalog.oem_product_images WHERE image_key IS NOT NULL" > /tmp/db_keys.txt
+python spike-test/r2_orphan_audit.py --db-keys /tmp/db_keys.txt --prefix products/
+
+# 轮换机制演练（隔离 perf 库，不写入）
+dotnet backend/src/SakuraFilter.Cli/bin/Release/net8.0/SakuraFilter.Cli.dll \
+  rotate-token --new '<dummy-token-32chars-up>' --old '<old-dummy>' --by audit --dry-run
 ```
