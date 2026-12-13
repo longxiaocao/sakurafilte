@@ -9,11 +9,11 @@
 // 检查项与全路由审计一致: 未解析 i18n key / undefined / NaN / [object Object] /
 //   Invalid Date / 控制台错误 / 面板空白 / 非预期 404 提示。
 //
-// ⚠️ 运行前置 (CI 不跑本用例, 只在本地/预发跑)
-//   WHY 不进 CI: 需要"有数据的活栈" — 后端 API + Postgres(含真实产品/字典数据)
-//   + admin 账号。CI 的 e2e.yml 只跑 tests/functional/smoke.spec.ts (空库友好),
-//   把本用例塞进去会在空库下大面积假失败, 反而掩盖真问题。
-//   因此本文件是"回归闸门", 改动相关区域后手动跑一次:
+// ⚠️ 运行前置 (需要"有数据的活栈")
+//   WHY 不进 e2e.yml: 需要后端 API + Postgres(含真实产品/字典数据) + admin 账号。
+//   e2e.yml 只跑 tests/functional/smoke.spec.ts (空库友好), 塞进去会大面积假失败。
+//   现由 .github/workflows/frontend-audit-regression.yml 在自托管 perf 栈上
+//   nightly + frontend/** push 自动执行; 本地改动相关区域后仍可手动跑一次:
 //     1) 起栈: 前端 dev server (默认 http://localhost:5175) + 后端 API
 //     2) 前端根目录执行:
 //          npx playwright test tests/functional/ops-tab-audit.spec.ts --project=chromium --reporter=line

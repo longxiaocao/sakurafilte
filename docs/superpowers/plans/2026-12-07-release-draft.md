@@ -2,6 +2,8 @@
 
 > 状态：**已部署（客户检验环境）**。2026-12-07 10:54 用户明确本机即生产/检验环境、授权全部权限后，执行 deploy-prod.sh 成功（EXIT=0）。API/Web 均为新镜像 revision `c6fd19b516d717f7d981a594fcde5e42f27c50df`，健康检查与业务探针通过，对外 HTTPS 200。
 > 说明：本机同时承担开发机与生产/检验机角色，正式交付客户时须替换为受信 TLS 与客户自有 R2 桶/凭据；异机备份（BACKUP_S3_*）在检验环境以 REQUIRE_REMOTE_BACKUP=0 用本机 MinIO 多副本替代。
+>
+> **状态更新（2026-12-13）**：当前生产 revision 已推进到 `2c2d3df691ba423597299002fb983d1a807f18de`；其后的 `6408a46`/`5a1c0c2`/`9739cc6` 仅含数据、测试和工具链改动，无运行时代码变更。本文第 3 节表格是 12-07 发布前快照，其中未留证的运维门槛不得视为已闭环；现行证据与口径见 `docs/superpowers/evidence/2026-12-13-production-release-validation.md`。
 
 ## 1. 候选物（已构建、可追溯）
 
@@ -61,4 +63,5 @@ docker compose -p sakurafilter-real -f docker-compose.prod.yml --env-file .env.p
 
 ## 6. 结论
 
-技术验证侧已具备发布质量，但发布前置条件（源码提交 revision、PowerShell 7、R2/TLS/网络/备份、凭据轮换、授权）未关闭。维持 **NO-GO**。建议按第 3 节顺序逐项解除；#1 与 #2 是当前最短路径上的两项。
+历史结论（2026-12-07 发布前）：技术验证侧已具备发布质量，但发布前置条件（源码提交 revision、PowerShell 7、R2/TLS/网络/备份、凭据轮换、授权）未关闭。维持 **NO-GO**。建议按第 3 节顺序逐项解除；#1 与 #2 是当前最短路径上的两项。
+**2026-12-13 更新**：#1/#2 已解除，生产已发布并复核；其余运维门槛的留证状态见 `docs/superpowers/evidence/2026-12-13-production-release-validation.md`，不以本节的旧 NO-GO 或本机健康探针替代证据。

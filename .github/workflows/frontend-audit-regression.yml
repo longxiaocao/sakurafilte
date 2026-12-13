@@ -1,0 +1,130 @@
+# 前端深度审计门禁（自托管 perf 栈）
+#
+# WHY 需要单独工作流:
+#   e2e.yml 的 Playwright 只跑 tests/functional/smoke.spec.ts（空库友好）。
+#   2026-12-09~12-10 修复的 i18n CJK 残留、平板导航不可达、lazy tab 误报、
+#   防抖竞态等缺陷，其审计用例都需要「有真实数据的活栈 + admin 账号」，
+#   放进空库 CI 会大面积假失败。因此这里绑定自托管 perf 栈（真实数据、端口固定），
+#   作为 nightly + frontend 路径 push 的回归闸门。
+#
+# 安全边界:
+#   - 只允许 [self-hosted, perf]，目标是本机 loopback 的 perf 栈，不触碰生产。
+#   - 默认只跑只读审计；写操作审计需 workflow_dispatch 显式开启。
+#   - admin 密码从 runner 本地 perf 环境文件读取并写入 GITHUB_ENV；不打印、不入仓、不硬编码。
+name: Frontend Audit Regression
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-audit-regression.yml'
+  workflow_dispatch:
+    inputs:
+      include_write_op:
+        description: '包含写操作链路审计（向 perf 库写 E2E_TMP_* 软删记录）'
+        type: boolean
+        required: false
+        default: false
+      perf_env_file:
+        description: '含 INITIAL_ADMIN_PASSWORD 的本地 env 文件（默认取仓库部署环境）'
+        type: string
+        required: false
+        default: 'F:/sakurafilter-real/.env.prod'
+  schedule:
+    # nightly 03:20 UTC = 11:20 CST，避开 perf-regression 的 02:00 UTC 窗口
+    - cron: '20 3 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-audit-regression
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: [self-hosted, perf]
+    timeout-minutes: 90
+    env:
+      BASE_URL: http://localhost:5175
+      BACKEND_URL: http://localhost:5148
+      SAKURA_API_PROXY_TARGET: http://localhost:5148
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend deps
+        shell: powershell
+        run: npm ci --prefix frontend
+
+      - name: Ensure Playwright chromium
+        shell: powershell
+        run: |
+          Set-Location frontend
+          # Windows 自托管机已有系统依赖，不加 --with-deps（那是 apt 用的）
+          npx playwright install chromium
+
+      - name: Load perf admin credential (never printed)
+        shell: powershell
+        run: |
+          $path = '${{ github.event.inputs.perf_env_file }}'
+          if ([string]::IsNullOrWhiteSpace($path)) { $path = 'F:/sakurafilter-real/.env.prod' }
+          if (-not (Test-Path -LiteralPath $path)) { throw "perf 环境文件不存在: $path" }
+          $line = Get-Content -LiteralPath $path | Where-Object { $_ -match '^\s*INITIAL_ADMIN_PASSWORD\s*=' } | Select-Object -Last 1
+          if (-not $line) { throw "perf 环境文件缺少 INITIAL_ADMIN_PASSWORD: $path" }
+          $pwd = ($line -replace '^\s*INITIAL_ADMIN_PASSWORD\s*=\s*', '').Trim()
+          if ($pwd.Length -ge 2 -and (($pwd.StartsWith('"') -and $pwd.EndsWith('"')) -or ($pwd.StartsWith("'") -and $pwd.EndsWith("'")))) {
+            $pwd = $pwd.Substring(1, $pwd.Length - 2)
+          }
+          if ([string]::IsNullOrWhiteSpace($pwd)) { throw "INITIAL_ADMIN_PASSWORD 为空: $path" }
+          Add-Content -Path $env:GITHUB_ENV -Value "ADMIN_PWD=$pwd"
+          Write-Host "perf admin credential loaded (value not logged)"
+
+      - name: Guard live perf stack
+        shell: powershell
+        run: |
+          $be = 0
+          $fe = 0
+          try { $be = [int](curl.exe -s -o NUL -w "%{http_code}" http://localhost:5148/health/ready) } catch {}
+          try { $fe = [int](curl.exe -s -o NUL -w "%{http_code}" http://localhost:5175) } catch {}
+          Write-Host "backend=$be frontend=$fe"
+          if ($be -ne 200 -or $fe -ne 200) {
+            throw "perf 栈未就绪 (backend=$be frontend=$fe)。请先启动 F:/sakurafilter-perf 的 backend + Vite 5175；本工作流不会自行改动服务。"
+          }
+
+      - name: Read-only audits (i18n / viewport / ops tabs / deep flow)
+        shell: powershell
+        working-directory: frontend
+        run: |
+          npx playwright test `
+            tests/functional/i18n-cjk-leak-audit.spec.ts `
+            tests/functional/mobile-viewport-audit.spec.ts `
+            tests/functional/ops-tab-audit.spec.ts `
+            tests/e2e/deep-flow.spec.ts `
+            --project=chromium --reporter=line
+
+      - name: Write-op audit (manual opt-in only)
+        if: github.event.inputs.include_write_op == 'true'
+        shell: powershell
+        working-directory: frontend
+        run: |
+          $env:TEST_ENV = 'isolated'
+          $env:E2E_MUTATION_TESTS = '1'
+          npx playwright test tests/functional/write-op-audit.spec.ts --project=chromium --reporter=line
+          Write-Host "::notice::写操作审计会留下软删 E2E_TMP_* 行；定期执行 DELETE FROM xref_oem_brand WHERE brand LIKE 'E2E_TMP_%';"
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-audit-report-${{ github.run_id }}
+          path: frontend/playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore

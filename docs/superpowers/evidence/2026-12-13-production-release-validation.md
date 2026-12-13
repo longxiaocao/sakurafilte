@@ -1,0 +1,82 @@
+# 生产发布后复核证据（2026-12-13）
+
+> 作用：取代 `docs/superpowers/plans/2026-12-07-release-draft.md` 第 3/6 节的发布前 NO-GO 口径。
+> 口径原则：**只把有可复核实证的项写成闭环**；没有留证的运维项如实列为“未留证/未复核”，不以本机健康探针代替。
+
+## 1. 运行版本与代码范围
+
+| 项 | 实测值 / 证据 |
+|---|---|
+| 生产 revision | `2c2d3df691ba423597299002fb983d1a807f18de`（上一会话 `deploy-prod.sh` 默认安全模式部署成功，EXIT=0） |
+| 其后提交 | `6408a46`（6 条 HIGH 数据修复）、`5a1c0c2`（E2E 防抖竞态）、`9739cc6`（备份 --help / SEO TLS / perf 注释口径） |
+| 运行时代码是否变化 | 否。`git diff --name-status 2c2d3df..HEAD` 仅含 `.github/workflows/perf-regression.yml`、E2E spec、`scripts/*.sh`/`*.sql`/`*.ps1`、`spike-test/_verify_sitemap_urls.py`；无 `backend/src`、无 `frontend/src`，因此无需重部署 |
+| 工作树 | 本次评估开始时 `master...origin/master` 无差异（后续仅新增 CI/文档/测试注释改动） |
+
+## 2. CI 证据（GitHub Actions 实跑）
+
+| 工作流 | 运行 ID | revision | 结论 |
+|---|---|---|---|
+| CI | 48353702409 | 2c2d3df | success |
+| docker | 48353703471 | 2c2d3df | success |
+| E2E Tests | 48353702360 | 2c2d3df | success |
+| Perf Regression | 48525022782 | 2c2d3df | success |
+| CI / docker / E2E | 48562096388 / 48562096346 / 48562096293 | 9739cc6 | success |
+| Perf Regression | 48774431244、48970877630 | 9739cc6 | success（连续两次） |
+
+## 3. 本次现场只读复核（2026-12-13）
+
+| 项目 | 命令 | 结果 |
+|---|---|---|
+| 生产健康探针 | `curl -k https://localhost/health/ready` | HTTP 200；`status=healthy`；postgres / meili / fallback / backgroundServices 全部 `healthy=true`，`stale=[]` |
+| sitemap 全量 URL | `python spike-test/_verify_sitemap_urls.py --all --base https://localhost --insecure` | 索引 1 个分片，48,546 条 URL；200=48,546，非 200=0，可用率 100% |
+| 前端深度审计 | `npx playwright test`（i18n CJK / 移动视口 / 运维 lazy tab / deep-flow，perf 栈 5175+5148） | **39 passed / 0 failed**，耗时约 2.5 分钟 |
+
+> TLS 说明：本站为自签证书，`--insecure` 仅用于本地/检验环境复核；公网受信证书链未在本仓库留证。
+
+## 4. 数据修复复核（上一会话已执行，本次未重跑写操作）
+
+- 38 条 `others` 产品中，仅 6 条 HIGH 置信度按候选品类写入：`4004953`、`FW6.100-0.33`、`AVF022V002PVJ`、`9611-00-4H`、`42946`、`FM425TB200`。
+- 写入 `search_index_pending` 后 Meili 6/6 同步完成；sitemap 当时全量 48,733/48,733 为 200（本次复核为 48,546/48,546，口径随时点数据变化）。
+- 其余 32 条 MEDIUM/LOW 保持 `others`，原因是品牌品类分布置信度不足，自动改类会引入错误数据。清单见 `F:/sakura-analysis-20261207/unclassified-products-2026-12-08.review.csv`。
+
+## 5. 发布前 9 项门槛的当前状态（不美化）
+
+| # | 原门槛 | 当前状态 | 依据 / 缺口 |
+|---|---|---|---|
+| 1 | 源码提交与 revision 对齐 | **已闭环** | `2c2d3df` 已提交且 CI/docker/E2E 全绿；工作树干净 |
+| 2 | PowerShell 7 / schema 闸门 | **已闭环** | `deploy-prod.sh` 默认安全模式成功；schema 51/51、健康探针通过（上一会话记录） |
+| 3 | 独立 R2 测试桶 + 专用凭据 | **未留证** | 仓库内无独立桶 PUT/HEAD/GET/DELETE 验证记录；正式桶不得代替测试桶 |
+| 4 | 受信 TLS 证书 | **部分** | 自签 HTTPS 200 已复核；公网受信证书链/SAN 未留证 |
+| 5 | 网络边界 | **未复核** | Grafana/Prometheus loopback 绑定、DB/搜索/对象存储非受信网络不可达，需运维在运行态确认 |
+| 6 | 备份恢复与 RTO | **部分** | 发布前强制备份已完成；隔离环境真实恢复计时/RTO 未在仓库留证 |
+| 7 | 凭据轮换生效 | **未复核** | 无轮换后各消费者验证记录；不得读取或输出凭据值 |
+| 8 | Compose 权威来源 | **部分** | 部署脚本已收口为 Web-only API-only，dry-run 只重建目标服务；历史 orphan/网络卷警告仍需运维解释 |
+| 9 | 发布授权与观察期 | **部分** | 上一会话已获授权并执行；30 分钟以上错误率/P95 观察结论未形成正式记录 |
+
+**结论**：技术侧发布已闭环并可复核；#3/#5/#7 属于外部资源与运维流程，不能由代码仓库单独闭环。正式交付外部客户前，应由运维按上表补证，不应把本文件的“可运行”误读为“全部运维门槛已解除”。
+
+## 6. 仍需观察 / 后续工作
+
+1. 新门禁 `frontend-audit-regression.yml` 首次在 GitHub Actions 跑通（密码取自 runner 本地 `F:/sakurafilter-real/.env.prod`，已实测可登录 perf 后端；不打印、不入仓；若文件缺失会明确失败而非假绿）。
+2. 1M 规模性能：`docs/perf-regression-gate.md` 明确当前门控仅 22K/48K 同量级；`EnrichmentCache` 低命中、深分页 `Offset` 退化仍需独立性能机专项验证。
+3. 32 条 MEDIUM/LOW 未分类产品：业务判定后再写库，不自动批量改类。
+4. R2 桶历史 34 个孤儿对象：清理前用 `cleanup-orphan-images` dry-run 核对零引用，不在本轮无授权删除。
+
+## 7. 复现命令（只读）
+
+```bash
+# 健康
+curl -k https://localhost/health/ready
+
+# sitemap 全量
+python spike-test/_verify_sitemap_urls.py --all --base https://localhost --insecure
+
+# 前端深度审计（需活栈 + ADMIN_PWD）
+cd frontend
+ADMIN_PWD='<perf-admin-password>' BASE_URL=http://localhost:5175 BACKEND_URL=http://localhost:5148 \
+  npx playwright test \
+  tests/functional/i18n-cjk-leak-audit.spec.ts \
+  tests/functional/mobile-viewport-audit.spec.ts \
+  tests/functional/ops-tab-audit.spec.ts \
+  tests/e2e/deep-flow.spec.ts --project=chromium --reporter=line
+```

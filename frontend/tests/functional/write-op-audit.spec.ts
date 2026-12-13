@@ -23,11 +23,10 @@
 //      E2E_TMP_* 行。定期用下面这条精确 SQL 物理清掉 (前缀唯一, 不会误伤真实品牌):
 //        DELETE FROM xref_oem_brand WHERE brand LIKE 'E2E_TMP_%';
 //
-// ⚠️ 运行前置 (CI 不跑本用例, 只在本地/预发跑)
-//   WHY 不进 CI: 需要"有数据的活栈" — 后端 API + Postgres(含真实产品/字典数据)
-//   + admin 账号。CI 的 e2e.yml 只跑 tests/functional/smoke.spec.ts (空库友好),
-//   把本用例塞进去会在空库下大面积假失败, 反而掩盖真问题。
-//   因此本文件是"回归闸门", 改动相关区域后手动跑一次:
+// ⚠️ 运行前置 (需要"有数据的活栈")
+//   WHY 默认不自动跑: 本用例会写字典记录, 不能进空库 PR 门禁。
+//   现由 .github/workflows/frontend-audit-regression.yml 在自托管 perf 栈上
+//   workflow_dispatch 显式勾选 include_write_op 时执行; 本地改动相关区域后也可手动跑一次:
 //     1) 起栈: 前端 dev server (默认 http://localhost:5175) + 后端 API
 //     2) 前端根目录执行:
 //          npx playwright test tests/functional/write-op-audit.spec.ts --project=chromium --reporter=line
