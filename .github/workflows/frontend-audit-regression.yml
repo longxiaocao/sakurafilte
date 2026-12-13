@@ -71,21 +71,23 @@ jobs:
           # Windows 自托管机已有系统依赖，不加 --with-deps（那是 apt 用的）
           npx playwright install chromium
 
-      - name: Load perf admin credential (never printed)
+      # PowerShell 5.1 on Windows reads UTF-8 script files as ANSI: keep inline scripts ASCII-only.
+      - name: Load perf admin credential (masked)
         shell: powershell
         run: |
           $path = '${{ github.event.inputs.perf_env_file }}'
           if ([string]::IsNullOrWhiteSpace($path)) { $path = 'F:/sakurafilter-real/.env.prod' }
-          if (-not (Test-Path -LiteralPath $path)) { throw "perf 环境文件不存在: $path" }
+          if (-not (Test-Path -LiteralPath $path)) { throw "perf env file not found: $path" }
           $line = Get-Content -LiteralPath $path | Where-Object { $_ -match '^\s*INITIAL_ADMIN_PASSWORD\s*=' } | Select-Object -Last 1
-          if (-not $line) { throw "perf 环境文件缺少 INITIAL_ADMIN_PASSWORD: $path" }
+          if (-not $line) { throw "INITIAL_ADMIN_PASSWORD missing in: $path" }
           $pwd = ($line -replace '^\s*INITIAL_ADMIN_PASSWORD\s*=\s*', '').Trim()
           if ($pwd.Length -ge 2 -and (($pwd.StartsWith('"') -and $pwd.EndsWith('"')) -or ($pwd.StartsWith("'") -and $pwd.EndsWith("'")))) {
             $pwd = $pwd.Substring(1, $pwd.Length - 2)
           }
-          if ([string]::IsNullOrWhiteSpace($pwd)) { throw "INITIAL_ADMIN_PASSWORD 为空: $path" }
+          if ([string]::IsNullOrWhiteSpace($pwd)) { throw "INITIAL_ADMIN_PASSWORD empty in: $path" }
+          Write-Host "::add-mask::$pwd"
           Add-Content -Path $env:GITHUB_ENV -Value "ADMIN_PWD=$pwd"
-          Write-Host "perf admin credential loaded (value not logged)"
+          Write-Host "perf admin credential loaded and masked"
 
       - name: Guard live perf stack
         shell: powershell
@@ -96,7 +98,7 @@ jobs:
           try { $fe = [int](curl.exe -s -o NUL -w "%{http_code}" http://localhost:5175) } catch {}
           Write-Host "backend=$be frontend=$fe"
           if ($be -ne 200 -or $fe -ne 200) {
-            throw "perf 栈未就绪 (backend=$be frontend=$fe)。请先启动 F:/sakurafilter-perf 的 backend + Vite 5175；本工作流不会自行改动服务。"
+            throw "perf stack not ready (backend=$be frontend=$fe). Start F:/sakurafilter-perf backend and Vite 5175 first."
           }
 
       - name: Read-only audits (i18n / viewport / ops tabs / deep flow)
@@ -118,7 +120,7 @@ jobs:
           $env:TEST_ENV = 'isolated'
           $env:E2E_MUTATION_TESTS = '1'
           npx playwright test tests/functional/write-op-audit.spec.ts --project=chromium --reporter=line
-          Write-Host "::notice::写操作审计会留下软删 E2E_TMP_* 行；定期执行 DELETE FROM xref_oem_brand WHERE brand LIKE 'E2E_TMP_%';"
+          Write-Host "::notice::Write-op audit leaves soft-deleted E2E_TMP_* rows. Periodic cleanup: DELETE FROM xref_oem_brand WHERE brand LIKE 'E2E_TMP_%';"
 
       - name: Upload Playwright report on failure
         if: failure()

@@ -57,7 +57,8 @@
 
 ## 6. 仍需观察 / 后续工作
 
-1. 新门禁 `frontend-audit-regression.yml` 首次在 GitHub Actions 跑通（密码取自 runner 本地 `F:/sakurafilter-real/.env.prod`，已实测可登录 perf 后端；不打印、不入仓；若文件缺失会明确失败而非假绿）。
+0. **安全事件（本轮新增，需运维处理）**：新门禁首次手动运行 `49080199653` 在 Guard 步骤失败，日志的 step env 区块曾明文显示 `ADMIN_PWD`。根因是凭据写入 `GITHUB_ENV` 时未注册 mask；已在读取步骤加入 `::add-mask::`，后续运行会显示 `***`。但旧运行日志仍保留明文，**建议轮换该 admin 密码并同步 `.env.prod` 与所有消费者**。同时该次失败还暴露 Windows PowerShell 5.1 按 ANSI 读取 UTF-8 脚本导致中文消息解析失败，已把所有内联脚本改为 ASCII。
+1. 新门禁 `frontend-audit-regression.yml` 重新跑通（密码取自 runner 本地 `F:/sakurafilter-real/.env.prod`，已实测可登录 perf 后端；入仓脚本不硬编码、不打印；若文件缺失会明确失败而非假绿）。
 2. 1M 规模性能：`docs/perf-regression-gate.md` 明确当前门控仅 22K/48K 同量级；`EnrichmentCache` 低命中、深分页 `Offset` 退化仍需独立性能机专项验证。
 3. 32 条 MEDIUM/LOW 未分类产品：业务判定后再写库，不自动批量改类。
 4. R2 桶历史 34 个孤儿对象：清理前用 `cleanup-orphan-images` dry-run 核对零引用，不在本轮无授权删除。
