@@ -94,6 +94,20 @@ jobs:
             -Container sakurafilter-perf-postgres-1 `
             -Database spike_test_v3 -User postgres
 
+      # 2026-12-13: 缓存覆盖率闸门。
+      # WHY: EnrichmentCache.SizeLimit 默认 50000, 数据量涨到百万后覆盖率只剩 5%,
+      #   高并发会因每请求回 PG 富化而静默劣化。这里在每次门禁前显式校验, 不足即失败,
+      #   避免"性能回归"被误判为机器/代码问题。PowerShell 5.1 按 ANSI 读脚本, 保持 ASCII。
+      - name: EnrichmentCache coverage gate
+        shell: powershell
+        run: |
+          $count = [int]((docker exec sakurafilter-perf-postgres-1 psql -U postgres -d spike_test_v3 -tAc "SELECT count(*) FROM catalog.oem_products" 2>$null) -as [string]).Trim()
+          $envLine = docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' sakurafilter-perf-backend-1 2>$null | Where-Object { $_ -like 'Search__EnrichmentCache__SizeLimit=*' } | Select-Object -First 1
+          if ($envLine) { $limit = [int]($envLine -replace '^Search__EnrichmentCache__SizeLimit=','') } else { $limit = 50000 }
+          $coverage = [math]::Round(100.0 * $limit / $count, 1)
+          Write-Host "products=$count cacheSize=$limit coverage=$coverage%"
+          if ($limit -lt $count) { throw "EnrichmentCache coverage below 100%. Set Search__EnrichmentCache__SizeLimit >= $count before scaling." }
+
       - name: (可选) 重建并部署最新 backend
         if: ${{ github.event.inputs.rebuild_backend == 'true' }}
         shell: powershell

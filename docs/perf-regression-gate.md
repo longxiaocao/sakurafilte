@@ -159,7 +159,7 @@ SizeLimit = 50_000 条, TTL = 3 分钟, 键 = enrich:{mr_1}
 | # | 事项 | 性质 | 触发条件 |
 |---|---|---|---|
 | 1 | 保持每日 Perf Regression 门控 | 运维 | 持续 —— 它能在逼近临界前提前发现退化 |
-| 2 | 按规模上调 `EnrichmentCache.SizeLimit` | 代码（单参数） | 数据量 >10 万前 |
+| 2 | 按规模上调 `EnrichmentCache.SizeLimit`（现由 Perf Regression 的 `EnrichmentCache coverage gate` 在每次门禁前校验，覆盖率 <100% 直接失败） | 配置（单参数） | 数据量 >10 万前 |
 | 3 | 深分页走 keyset（替代大 OFFSET） | 代码 | 用户翻页深度 >1 万时 |
 | 4 | Docker VM 内存 ≥64GB **或** 独立性能机 + 独立磁盘 | **资源/采购** | 数据量 >50 万前必须完成 |
 | 5 | 百万行专项实测（瘦身后结构） | 验证 | 需 #4 先完成 |
