@@ -124,3 +124,46 @@ test('联想选中候选后必须自动搜索，并标注候选来源字段', as
     ignoreCase: true
   })
 })
+
+// 2026-12-15 用户走查第 2 条: 「点类别进去，卡片显示 A/C Dryer In line filter，和之前显示不一样了？」
+//   实际不是 bug（卡片两行 vs 详情一行拼接），但客户无法自行判断，只能怀疑站点渲染错乱。
+//   把「卡片字段 = 详情字段」变成断言后，这类"看起来不一致"的改动会在门禁里直接暴露。
+test('结果卡片与详情页的产品字段必须一致', async ({ page, request }) => {
+  const res = await request.post(`${BASE}/api/public/oem-catalog/search`, {
+    data: { q: 'filter', page: 1, pageSize: 20 }
+  })
+  expect(res.status()).toBe(200)
+  const body = await res.json()
+  const hits: Array<{ oemNo1Display?: string; productName1?: string; productName2?: string }> =
+    (body.hits ?? []).filter((h: { productName1?: string }) => !!h.productName1).slice(0, 3)
+  expect(hits.length, '需要至少 1 条带产品名的真实数据').toBeGreaterThan(0)
+
+  await page.goto('/search/aggregate?q=filter')
+  await expect(page.locator('[data-testid="card-oem"]').first()).toBeVisible({ timeout: 25000 })
+
+  const norm = (v: string | null | undefined) => (v ?? '').replace(/\s+/g, ' ').trim()
+
+  for (const hit of hits) {
+    const code = norm(hit.oemNo1Display)
+    if (!code) continue
+    const card = page
+      .locator('[role="link"]')
+      .filter({ has: page.locator('[data-testid="card-oem"]', { hasText: code }) })
+      .first()
+    if ((await card.count()) === 0) continue // 该条不在当前页/被高亮切分，跳过而不是误判
+
+    const cardName1 = norm(await card.locator('[data-testid="card-name1"]').innerText().catch(() => ''))
+    const cardName2 = norm(await card.locator('[data-testid="card-name2"]').innerText().catch(() => ''))
+
+    await card.click()
+    await expect(page.locator('[data-testid="spec-product-name-1"]')).toBeVisible({ timeout: 25000 })
+    const detailName1 = norm(await page.locator('[data-testid="spec-product-name-1"]').innerText())
+    const detailName2 = norm(await page.locator('[data-testid="spec-product-name-2"]').innerText())
+
+    expect(cardName1, `${code}: 卡片产品名 1 与详情不一致`).toBe(detailName1 === '—' ? '' : detailName1)
+    expect(cardName2, `${code}: 卡片产品名 2 与详情不一致`).toBe(detailName2 === '—' ? '' : detailName2)
+
+    await page.goBack()
+    await expect(page.locator('[data-testid="card-oem"]').first()).toBeVisible({ timeout: 25000 })
+  }
+})

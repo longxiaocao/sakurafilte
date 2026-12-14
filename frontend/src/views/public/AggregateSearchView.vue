@@ -228,7 +228,10 @@ const _loadMoreInFlight = ref(false)
 const results = ref<AggregateSearchHit[]>([])
 const total = ref(0)
 const totalPages = ref(0)
-const hasMore = computed(() => results.value.length < total.value)
+// 2026-12-15: hasMore 增加「服务端已无更多」闩锁 —— 加载更多时若本页返回的条目全是已展示过的
+//   （分页期间后台数据重排/去重命中），results.length 会永远小于 total，只按长度判断会无限加载。
+const reachedEnd = ref(false)
+const hasMore = computed(() => !reachedEnd.value && results.value.length < total.value)
 const lastError = ref('')
 
 // 🔧 fix(2026-12-07 走查): 目录默认收起品牌, 避免 1000 机型 DOM 首次渲染卡顿
@@ -528,6 +531,7 @@ async function doSearch() {
     results.value = []
     total.value = 0
     totalPages.value = 0
+    reachedEnd.value = false
     return
   }
 
@@ -578,10 +582,17 @@ async function doSearch() {
       }
     }
     // 🔧 fix(2026-08-23 走查): 加载更多累积结果, 新搜索/筛选仍重置
+    // 2026-12-15: 累积时按 key 去重 —— 翻页期间后台 ETL 可能重排，旧偏移会重复返回同一条，
+    //   卡片出现重复产品比"少一条"更像 bug（客户会以为站内数据重复）。去重后若本页无新增，
+    //   置 reachedEnd，避免 hasMore 永远为真导致无限加载。
     if (isLoadMore) {
-      results.value = results.value.concat(resp.hits || [])
+      const seen = new Set(results.value.map((h) => h.key))
+      const fresh = (resp.hits || []).filter((h) => !seen.has(h.key))
+      results.value = results.value.concat(fresh)
+      if (fresh.length === 0) reachedEnd.value = true
     } else {
       results.value = resp.hits || []
+      reachedEnd.value = false
     }
     total.value = resp.total
     totalPages.value = resp.totalPages
@@ -592,6 +603,7 @@ async function doSearch() {
     results.value = []
     total.value = 0
     totalPages.value = 0
+    reachedEnd.value = false
   } finally {
     loading.value = false
   }
@@ -1485,11 +1497,12 @@ onBeforeUnmount(() => {
           <div class="flex-1 min-w-0 flex flex-col gap-2">
             <!-- 第一行: 物品型号主信息 -->
             <div class="flex items-baseline gap-2 flex-wrap">
-              <span class="font-mono text-sm text-gray-900 font-medium dark:text-[var(--color-text)]">{{ getPublicOemLabel(hit) }}</span>
+              <span class="font-mono text-sm text-gray-900 font-medium dark:text-[var(--color-text)]" data-testid="card-oem">{{ getPublicOemLabel(hit) }}</span>
               <!-- V2 Task 1.3.3: v-html 渲染 _formatted 高亮 (sanitizeFormatted 双保险) -->
               <span
                 v-if="getHighlighted(hit, 'product_name_1')"
                 class="text-sm text-gray-700 dark:text-[var(--color-text)]"
+                data-testid="card-name1"
                 v-html="getHighlighted(hit, 'product_name_1')"
               ></span>
               <!-- 12-07: _formatted 只在有关键词命中时才存在。纯筛选搜索 (如只点"液压滤")
@@ -1497,8 +1510,9 @@ onBeforeUnmount(() => {
               <span
                 v-else-if="hit.productName1"
                 class="text-sm text-gray-700 dark:text-[var(--color-text)]"
+                data-testid="card-name1"
               >{{ stripSearchHighlight(hit.productName1) }}</span>
-              <span v-if="hit.productName2" class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">{{ hit.productName2 }}</span>
+              <span v-if="hit.productName2" class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]" data-testid="card-name2">{{ hit.productName2 }}</span>
               <el-tag size="small" type="info">{{ typeLabel(hit.type) }}</el-tag>
             </div>
             <!-- 2026-12-14: 命中依据 —— 客户搜的品牌/编号必须在这里就能核对。

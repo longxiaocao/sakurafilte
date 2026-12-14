@@ -19,6 +19,7 @@ import SkeletonCard from '@/components/SkeletonCard.vue'
 import { useCompareStore } from '@/composables/useCompareStore'  // V3(2026-08-25): 全局对比状态
 const store = useCompareStore()
 import { buildProductUrl } from '@/utils/build-product-url'
+import { buildHeroSubtitle } from '@/utils/product-hero-subtitle'
 // 2026-12-14: 命中依据 —— 客户搜什么，详情页就要交代“你为什么看到这条”
 import {
   hasQueryContext,
@@ -241,12 +242,9 @@ const showMatchBanner = computed(() => hasQuery.value && bannerMatch.value !== n
 
 // 产品名缺失（全库约 13% 的产品没有名称候选）时用 OEM 编号兜底标题，
 // 但副标题不能再重复同一个编号 —— 否则整页看起来像渲染错误（实际已发生）。
-const heroSubtitle = computed(() => {
-  const d = data.value
-  if (!d) return '—'
-  if (d.productName1) return `${d.oem2 || '—'} · ${d.oemNoDisplay}`
-  return d.oem2 || d.type || d.oemNoDisplay || '—'
-})
+// 2026-12-15: 拼装逻辑抽到 utils/product-hero-subtitle.ts 并加单测 —— 原实现在 oem2 为空时
+//   渲染成 `— · 000312000`（生产实测命中），客户会以为字段渲染失败。
+const heroSubtitle = computed(() => buildHeroSubtitle(data.value))
 
 // 命中的交叉引用置顶（sort 稳定，命中项之间与其余项都保持原顺序），
 // 客户搜什么，表格第一行就是那一条，不需要在几十行里找。
@@ -494,8 +492,8 @@ function numOrDash(v?: number | string) {
         <div class="hairline p-6 bg-[var(--color-bg-elevated)]">
           <h3 class="text-xs uppercase tracking-wider text-muted mb-4">{{ t('pub.basicInfo') }}</h3>
           <div class="grid grid-cols-2 gap-y-3 text-sm">
-            <div class="text-muted">Product Name 1</div><div class="font-mono">{{ data.productName1 || '—' }}</div>
-            <div class="text-muted">Product Name 2</div><div class="font-mono">{{ data.productName2 || '—' }}</div>
+            <div class="text-muted">Product Name 1</div><div class="font-mono" data-testid="spec-product-name-1">{{ data.productName1 || '—' }}</div>
+            <div class="text-muted">Product Name 2</div><div class="font-mono" data-testid="spec-product-name-2">{{ data.productName2 || '—' }}</div>
             <div class="text-muted">Type</div><div class="font-mono">{{ data.type || '—' }}</div>
             <div class="text-muted">OEM 2</div><div class="font-mono">{{ data.oem2 || '—' }}</div>
             <div class="text-muted">OEM 3</div><div class="font-mono text-[var(--color-accent)]">{{ data.oemNoDisplay || '—' }}</div>

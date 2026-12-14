@@ -44,6 +44,48 @@
   - 集成测试：`PublicOemCatalogSearchIntegrationTests` 9/9（新增 `SearchReturnsMatchedCrossReferenceBrandInHit`，覆盖品牌字段/关键词/`oemNo3` 三条通路 + 非首条引用）；前端单测 366 passed（新增 `search-match.test.ts` 19 条）；新增 functional 审计 `search-match-visibility.spec.ts` 2/2 通过并加入 `frontend-audit-regression.yml` 只读清单。
 - **部署状态**：仅代码与测试就绪，**尚未重新部署生产**（生产仍为 `2102f45`）。
 
+## 0d. 夜间收口：部署落地 + 用户路径巡检 + 联搜一致性闸门（2026-12-15 凌晨）
+
+> 目标：客户视角把「随手一点就能发现的问题」一次清完，并把这类缺陷变成门禁能力，而不是每次靠用户手测。
+
+### 0d.1 部署落地（revision `4f27b05`）
+
+- 生产镜像：`sakurafilter-api:1.0.62-c0734c3` / `sakurafilter-web:1.0.70-c0734c3`，两容器 `org.opencontainers.image.revision` = `4f27b050e3c8979e6f98ce682f906397af470f52`。
+- 备份 `_backups/sakurafilter_20261215_001052.dump`（224M）+ R2 副本；EF 迁移完成、SQL 应用 0 / 跳过 51、`__sakura_migrations` 51/51、schema 闸门通过；`/health/ready` 与业务探针通过。
+- **构建阻塞与修复**：`nginx` runtime 的 `apk upgrade` 报 `Refusing to use untrusted repository indexes: I/O error`（282s/310s）。最小复现（`alpine:3.24` + 同 RUN）排除项目因素：buildkit bridge 224s 失败、`--network host` 827s 失败、清空代理变量 320s 失败；同一镜像 `docker run` 内 apk 正常，同机 `mirrors.aliyun.com` 84s 成功 → `dl-cdn.alpinelinux.org` 在本机出网链路不可用。改为官方源优先、失败回退 aliyun 源重试（提交 `4f27b05`），包仍由镜像内 Alpine 公钥验签；回退仍失败则继续中止发布，不产出缺安全更新的运行时镜像。compose 的 `build.network/entitlements` 方案未生效（buildx 仍要求 `--allow=network.host`），已回滚。
+
+### 0d.2 客户视角巡检结论（生产真实数据 + Playwright）
+
+| 检查项 | 结果 |
+|---|---|
+| 首页 / 关于 / 新闻 / 联系 / 演示 / 改密 / 404 | 无 `undefined`/`NaN`/`null`/未翻译 key，控制台 0 错误 |
+| 品牌搜索卡片命中条 | 24 条结果齐备，命中条含品牌与交叉引用数 |
+| 加载更多 | 6 → 12 张，后端 4 页 24 条 key 全不重复 |
+| 机型目录点击（`Agriculture 640`） | 6 张结果，链路可用；移动端有 `lg:hidden` 折叠目录兜底 |
+| 联想候选 → 选中即搜 | `UMWELT TECHNIK 99 / OEM Brand`，选中后自动搜索 `total=1` |
+| 加入对比 → 浮动栏 → 抽屉 | 正常（`OEM 目录对比 1/6`，字段表完整） |
+| 零交叉引用详情（`0H56617`） | 空态提示正常，无破表 |
+| 英文界面 | `html.lang=en-US`，无原始 i18n key |
+| 移动端 390×844 | 无横向溢出 |
+
+**本轮发现并修复的可见缺陷**：
+1. 详情副标题在 `oem2` 为空时渲染成 `— · 000312000`（生产实测命中）→ 抽为 `utils/product-hero-subtitle.ts` 纯函数：空白段丢弃、相邻重复段去重、全空返回单一 `—`，并补 6 条单测。
+2. 英文「查询替代」按钮显示 `All 1`（缺名词、单复数不自然）→ 改为 `Cross refs: {count}`。
+3. 加载更多按 `key` 去重 + `reachedEnd` 闩锁：翻页期间后台 ETL 重排会让旧偏移重复返回同一条，原实现会渲染重复卡片且 `results.length < total` 永远为真（无限加载）。
+
+### 0d.3 新增门禁能力：联想 ↔ 搜索一致性
+
+- 新增 `frontend/tests/functional/typeahead-search-consistency.spec.ts`：7 个可用字段（`oemNo2` 前端已禁用联想）各取真实候选，按同字段搜索断言 `total > 0`；失败信息会标出该值是否**仍在**联想结果中，便于区分数据竞态与真实口径不一致。
+- 实测：70 个候选 0 命中缺失（生产数据）；门禁套件 5/5 通过（含 `machine-type-filter-audit`、`search-match-visibility` 3 条）。
+- 扩展 `search-match-visibility.spec.ts` 第 3 条：**卡片与详情页产品字段必须一致**（新增 `card-oem/card-name1/card-name2` 与 `spec-product-name-1/2` 锚点），把用户"卡片和详情显示不一样，是不是坏了"的疑问变成断言。
+
+### 0d.4 未纳入本轮 / 需用户决策
+
+- **后台登录未验证**：生产 `admin` 凭据与已轮换状态未确认（用户明确"密码后期改"），为避免触发登录失败锁定（阈值 3 次），本轮跳过后台 UI 巡检。
+- **R2 51 个孤儿对象**：审计脚本已就绪，删除需用户显式授权。
+- **1M 行压测**：受本机内存限制未跑；`Perf Regression` 工作流在 `0e37fe4` 上为 success。
+
+
 ## 1. 运行版本与代码范围（2026-12-13 快照）
 
 | 项 | 实测值 / 证据 |

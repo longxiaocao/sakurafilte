@@ -2068,7 +2068,7 @@ export default {
     queryHitBanner: 'Your query “{query}” matched this cross reference',
     queryHitBannerField: '“{query}” matched {label}: {value} on this product',
     youSearched: 'You searched',
-    viewAllRefs: 'All {count}',
+    viewAllRefs: 'Cross refs: {count}',
     countImages: '{count} images',
     filledFields: '{filled} / 7 fields filled',
     selectedCompare: '{selected} / {max} selected',
