@@ -3,11 +3,21 @@
 > 作用：取代 `docs/superpowers/plans/2026-12-07-release-draft.md` 第 3/6 节的发布前 NO-GO 口径。
 > 口径原则：**只把有可复核实证的项写成闭环**；没有留证的运维项如实列为“未留证/未复核”，不以本机健康探针代替。
 
-## 1. 运行版本与代码范围
+## 0. 最新部署更新（2026-12-14，P0 修复）
+
+> 本文件 1–6 节是 2026-12-13 的历史快照；以下为 12-14 的最新事实，优先级更高。
+
+- **生产 revision 已升级至 `2102f459a47c7cf74015c58957664389fb3fae16`**，`deploy-prod.sh` 默认安全模式重跑成功（EXIT=0，9/9 全过）。
+- **修复内容（P0）**：公开聚合搜索按机型类型过滤时，带空格的机型类型（如 `Crawler tractor`）点击返回 0 条。根因是 `NormalizeText` 把参数去空格变成 `crawlertractor`，而 SQL 只对列做 `lower()`（保留空格 `crawler tractor`），等值比较恒不成立。450 个机型类型中 **294 个带空格**全部受影响。
+- **改动范围**：`backend/src/SakuraFilter.Api/Endpoints/PublicOemCatalogEndpoints.cs`（列归一化与参数同口径：`regexp_replace(lower(col),'[^[:alnum:]]','','g')`）+ 对应契约测试。无 DB 变更、无前端变更。
+- **验证**：Api 测试 872 passed / 5 skipped / 0 failed；生产浏览器实测 `Crawler tractor=212`、`Combine harvester=724`、`Tractor=2719`（修复前带空格类型全部为 0）；`/health/ready` 200、业务探针通过。
+- **部署插曲**：首次部署因 Alpine 源 `apk upgrade` I/O error 在 [3/9] 构建阶段失败（网络抖动，非代码问题，旧服务未受影响）；源恢复后单独重建 web 镜像并重跑部署成功。日志：`F:/sakura-analysis-20261207/deploy-p0-machine-name-20261214{,-retry}.log`。
+
+## 1. 运行版本与代码范围（2026-12-13 快照）
 
 | 项 | 实测值 / 证据 |
 |---|---|
-| 生产 revision | `2c2d3df691ba423597299002fb983d1a807f18de`（上一会话 `deploy-prod.sh` 默认安全模式部署成功，EXIT=0） |
+| 生产 revision | `2c2d3df691ba423597299002fb983d1a807f18de`（上一会话 `deploy-prod.sh` 默认安全模式部署成功，EXIT=0）；**已于 2026-12-14 升级至 `2102f45`，见第 0 节** |
 | 其后提交 | `6408a46`（6 条 HIGH 数据修复）、`5a1c0c2`（E2E 防抖竞态）、`9739cc6`（备份 --help / SEO TLS / perf 注释口径） |
 | 运行时代码是否变化 | 否。`git diff --name-status 2c2d3df..HEAD` 仅含 `.github/workflows/perf-regression.yml`、E2E spec、`scripts/*.sh`/`*.sql`/`*.ps1`、`spike-test/_verify_sitemap_urls.py`；无 `backend/src`、无 `frontend/src`，因此无需重部署 |
 | 工作树 | 本次评估开始时 `master...origin/master` 无差异（后续仅新增 CI/文档/测试注释改动） |
