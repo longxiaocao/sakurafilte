@@ -268,19 +268,31 @@ public static class PublicOemCatalogEndpoints
             while (await reader.ReadAsync(ct))
             {
                 var imageKey = reader.IsDBNull(9) ? null : reader.GetString(9);
+                var displayNo1 = reader.GetString(2);
+                var name1 = reader.GetString(3);
+                var oemList = ReadJson(reader, 7);
+                var machineList = ReadJson(reader, 8);
+                // 🔧 fix(2026-12-14 用户体验): 回填「命中依据」。
+                //   WHY: 用户按 PIUSI 搜索 → 卡片只显示产品名，命中的 PIUSI 只在详情页下方
+                //       "替代 OEM" 表格里 → 客户判定「这站没收录 PIUSI」并离开。
+                //   命中项必须在结果里可见，否则搜索结果无法被客户核对。
+                //   仅在当前页已取回的 JSON 上做字符串判断，不产生额外 SQL / 额外往返。
+                var matches = BuildMatches(filters, request, displayNo1, name1, oemList, machineList);
                 hits.Add(new
                 {
                     key = reader.GetString(1),
                     productId = reader.GetInt64(0),
-                    oemNo1Display = reader.GetString(2),
-                    productName1 = reader.GetString(3),
+                    oemNo1Display = displayNo1,
+                    productName1 = name1,
                     productName2 = reader.IsDBNull(6) ? null : reader.GetString(6),
                     type = reader.GetString(4),
                     media = reader.IsDBNull(5) ? null : reader.GetString(5),
                     primaryImageKey = imageKey,
                     primaryImageUrl = imageKey is null ? null : $"/api/public/images/{imageKey}",
-                    oemList = ReadJson(reader, 7),
-                    machineList = ReadJson(reader, 8),
+                    oemList,
+                    machineList,
+                    matches,
+                    crossReferenceCount = oemList.GetArrayLength(),
                     d1Mm = reader.IsDBNull(10) ? null : reader.GetDecimal(10).ToString(System.Globalization.CultureInfo.InvariantCulture),
                     h1Mm = reader.IsDBNull(11) ? null : reader.GetDecimal(11).ToString(System.Globalization.CultureInfo.InvariantCulture)
                 });
@@ -525,6 +537,115 @@ public static class PublicOemCatalogEndpoints
         return normalized.Length == 0 ? null : normalized;
     }
 
+    /// <summary>
+    /// 计算「这条结果为什么出现在本次搜索里」—— 命中依据（2026-12-14 用户体验修复）。
+    /// 口径与 SQL 完全一致：列值经 NormalizeLoose 后 Contains(已归一化的输入)，
+    /// 即 SQL 的 regexp_replace(lower(col),'[^[:alnum:]]','','g') LIKE '%'||@param||'%'。
+    /// 只在当前页（≤100 条）已取回的 oemList/machineList 上判断，不新增任何 SQL 或往返。
+    /// </summary>
+    internal static List<SearchMatch> BuildMatches(
+        IReadOnlyDictionary<string, string?> filters,
+        CatalogSearchRequest request,
+        string oemNo1Display,
+        string productName1,
+        JsonElement oemList,
+        JsonElement machineList)
+    {
+        const int maxMatches = 3;
+        var matches = new List<SearchMatch>(maxMatches);
+
+        void Add(string field, string label, string? value, string? originalQuery)
+        {
+            if (matches.Count >= maxMatches || string.IsNullOrWhiteSpace(value)) return;
+            if (matches.Any(m => m.Field == field && string.Equals(m.Value, value, StringComparison.OrdinalIgnoreCase))) return;
+            matches.Add(new SearchMatch(field, label, value, (originalQuery ?? string.Empty).Trim()));
+        }
+
+        static bool Contains(string? column, string? normalizedNeedle)
+            => !string.IsNullOrEmpty(normalizedNeedle)
+               && NormalizeLoose(column) is { } loose
+               && loose.Contains(normalizedNeedle, StringComparison.Ordinal);
+
+        static string? Prop(JsonElement element, string name)
+            => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value)
+               && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+        // 1) 8 字段显式筛选 —— 客户点的是哪个框，卡片就该回显哪个字段
+        var oemBrand = filters.GetValueOrDefault("oemBrand");
+        var oemNo3 = filters.GetValueOrDefault("oemNo3");
+        if (oemBrand is not null || oemNo3 is not null)
+        {
+            foreach (var xref in oemList.EnumerateArray())
+            {
+                var brand = Prop(xref, "oemBrand");
+                var no3 = Prop(xref, "oemNo3");
+                if (Contains(brand, oemBrand)) Add("oemBrand", "OEM Brand", brand, request.OemBrand);
+                if (Contains(no3, oemNo3)) Add("oemNo3", "OEM 3", no3, request.OemNo3);
+            }
+        }
+
+        var machineFilters = new (string Filter, string Property, string Label, string? Query)[]
+        {
+            ("machineBrand", "machineBrand", "Machine Brand", request.MachineBrand),
+            ("machineModel", "machineModel", "Machine Model", request.MachineModel),
+            ("modelName", "modelName", "Model Name", request.ModelName),
+            ("engineBrand", "engineBrand", "Engine Brand", request.EngineBrand),
+            ("engineType", "engineType", "Engine Type", request.EngineType)
+        };
+        foreach (var (filter, property, label, query) in machineFilters)
+        {
+            var needle = filters.GetValueOrDefault(filter);
+            if (needle is null) continue;
+            foreach (var app in machineList.EnumerateArray())
+            {
+                var value = Prop(app, property);
+                if (Contains(value, needle)) Add(filter, label, value, query);
+            }
+        }
+
+        // 2) 全局关键词 q —— 与 SQL 的 4 个 UNION 分支同序：产品 → 交叉引用 → 机型
+        var keyword = filters.GetValueOrDefault("q");
+        if (keyword is not null)
+        {
+            if (Contains(oemNo1Display, keyword)) Add("oemNo1", "OEM NO.1", oemNo1Display, request.Q);
+            if (Contains(productName1, keyword)) Add("productName1", "Product Name 1", productName1, request.Q);
+            foreach (var xref in oemList.EnumerateArray())
+            {
+                var brand = Prop(xref, "oemBrand");
+                var no3 = Prop(xref, "oemNo3");
+                if (Contains(brand, keyword)) Add("oemBrand", "OEM Brand", brand, request.Q);
+                if (Contains(no3, keyword)) Add("oemNo3", "OEM 3", no3, request.Q);
+            }
+            foreach (var app in machineList.EnumerateArray())
+            {
+                foreach (var (property, label) in new[]
+                {
+                    ("machineBrand", "Machine Brand"), ("machineModel", "Machine Model"),
+                    ("modelName", "Model Name"), ("engineBrand", "Engine Brand"), ("engineType", "Engine Type")
+                })
+                {
+                    var value = Prop(app, property);
+                    if (Contains(value, keyword)) Add(property, label, value, request.Q);
+                }
+            }
+        }
+
+        // 3) 品类 / 机型分类 —— 等值语义，命中即整个分类
+        if (filters.GetValueOrDefault("type") is { } type && NormalizeLoose(request.Type) == type)
+            Add("type", "Type", request.Type, request.Type);
+        if (filters.GetValueOrDefault("machineCategory") is { } category)
+        {
+            foreach (var app in machineList.EnumerateArray())
+            {
+                var value = Prop(app, "machineCategory");
+                if (NormalizeLoose(value) != category) continue;
+                Add("machineCategory", "Machine Category", request.MachineCategory, request.MachineCategory);
+                break;
+            }
+        }
+        return matches;
+    }
+
     private static string? ReadSpecText(JsonElement specs, string key)
     {
         if (!specs.TryGetProperty(key, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return null;
@@ -610,3 +731,11 @@ public sealed record CatalogSearchRequest(
     string? MachineName = null,
     decimal? D1 = null, decimal? D2 = null, decimal? D3 = null, decimal? D4 = null,
     decimal? H1 = null, decimal? H2 = null, decimal? H3 = null, decimal? H4 = null);
+
+/// <summary>
+/// 公开搜索结果里的单条命中依据：哪个字段、哪个原值命中了本次查询。
+/// WHY (2026-12-14): 客户搜 PIUSI 后需要在结果卡片上立刻核对「我的号被收录了」，
+///   而不是翻到详情页底部的替代 OEM 表格才发现。Field 与 8 字段 key 同名，前端可直接复用。
+/// Value 是命中列的原值（保留大小写/符号，供客户核对），Query 是客户输入的原始文本。
+/// </summary>
+public sealed record SearchMatch(string Field, string Label, string Value, string Query);

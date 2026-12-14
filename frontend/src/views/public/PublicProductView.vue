@@ -19,6 +19,14 @@ import SkeletonCard from '@/components/SkeletonCard.vue'
 import { useCompareStore } from '@/composables/useCompareStore'  // V3(2026-08-25): 全局对比状态
 const store = useCompareStore()
 import { buildProductUrl } from '@/utils/build-product-url'
+// 2026-12-14: 命中依据 —— 客户搜什么，详情页就要交代“你为什么看到这条”
+import {
+  hasQueryContext,
+  matchCrossReference,
+  matchMachineApplication,
+  normalizeQueryContext,
+  type SearchMatch
+} from '@/utils/search-match'
 
 const route = useRoute()
 const router = useRouter()
@@ -197,6 +205,57 @@ const stats = computed(() => {
   ]
 })
 
+// ===== 2026-12-14: 查询上下文与「命中依据」 =====
+// WHY: 客户从搜索结果点进来时，他搜的品牌原先只出现在页面底部的「替代 OEM」表格里，
+//   顶部一个字都没有 → “我搜 PIUSI，怎么进来是 CIMTEK？是不是进错页了？”
+// 标题不跟着查询走: 同一款滤芯会被 PIUSI / CIMTEK / LURO 等 7 个品牌搜到，
+//   标题若跟着变，分享与收藏后看到的名字就不一样，canonical / SEO 也会漂。
+//   所以: 产品身份（这是什么）保持稳定，这里单独回答「你为什么看到它」。
+const queryContext = computed(() => normalizeQueryContext(route.query as Record<string, unknown>))
+const hasQuery = computed(() => hasQueryContext(queryContext.value))
+
+const matchedCrossReferences = computed(() => {
+  const hits: Array<{ index: number; match: SearchMatch }> = []
+  ;(data.value?.crossReferences ?? []).forEach((ref, index) => {
+    const match = matchCrossReference(queryContext.value, ref)
+    if (match) hits.push({ index, match })
+  })
+  return hits
+})
+const matchedCrossReferenceIndexes = computed(
+  () => new Set(matchedCrossReferences.value.map((hit) => hit.index))
+)
+const primaryCrossMatch = computed(() => matchedCrossReferences.value[0]?.match ?? null)
+
+const primaryMachineMatch = computed(() => {
+  for (const app of data.value?.machineApplications ?? []) {
+    const match = matchMachineApplication(queryContext.value, app)
+    if (match) return match
+  }
+  return null
+})
+
+// 横幅只在「确实有了命中」时出现 —— 手动改 URL 或直接访问 SEO 链接时不该凭空提示
+const bannerMatch = computed(() => primaryCrossMatch.value ?? primaryMachineMatch.value)
+const showMatchBanner = computed(() => hasQuery.value && bannerMatch.value !== null)
+
+// 产品名缺失（全库约 13% 的产品没有名称候选）时用 OEM 编号兜底标题，
+// 但副标题不能再重复同一个编号 —— 否则整页看起来像渲染错误（实际已发生）。
+const heroSubtitle = computed(() => {
+  const d = data.value
+  if (!d) return '—'
+  if (d.productName1) return `${d.oem2 || '—'} · ${d.oemNoDisplay}`
+  return d.oem2 || d.type || d.oemNoDisplay || '—'
+})
+
+// 命中的交叉引用置顶（sort 稳定，命中项之间与其余项都保持原顺序），
+// 客户搜什么，表格第一行就是那一条，不需要在几十行里找。
+const orderedCrossReferences = computed(() =>
+  (data.value?.crossReferences ?? [])
+    .map((ref, index) => ({ ref, matched: matchedCrossReferenceIndexes.value.has(index) }))
+    .sort((a, b) => Number(b.matched) - Number(a.matched))
+)
+
 // 清理 OG meta (避免页面切换残留)
 onUnmounted(() => {
   machinePageRequestId++
@@ -364,13 +423,36 @@ function numOrDash(v?: number | string) {
       <div class="lg:col-span-7 flex flex-col justify-between">
         <div>
           <!-- 巨大标题 -->
+          <!-- 2026-12-14: 产品名缺失时回退到 OEM 编号 —— 原实现渲染成一条 “—”，
+               客户点进来完全不知道这是什么东西（全库有 6309 个产品没有名称候选）。 -->
           <h1 class="text-3xl md:text-4xl font-medium tracking-tight leading-tight">
-            {{ data.productName1 || '—' }}
-            <span class="text-[var(--color-text-muted)] font-normal">{{ data.productName2 }}</span>
+            {{ data.productName1 || data.oemNoDisplay || '—' }}
+            <span v-if="data.productName1" class="text-[var(--color-text-muted)] font-normal">{{ data.productName2 }}</span>
           </h1>
           <!-- 副标题 -->
           <div class="text-sm text-muted mt-2 font-mono tabular-nums">
-            {{ data.oem2 || '—' }} · {{ data.oemNoDisplay }}
+            {{ heroSubtitle }}
+          </div>
+
+          <!-- 2026-12-14: 来路说明 —— 客户搜的品牌为什么能到这个页面。
+               WHY: 没有这一行，客户搜 PIUSI 却在标题上看到 Product Name，会怀疑进错页/搜错。
+               标题保持不变（同一产品被多个品牌搜到，标题跟着变会让分享链接与 SEO 漂移），
+               只用一句话交代「你的哪个词命中了本条的哪个字段」。 -->
+          <div
+            v-if="showMatchBanner && bannerMatch"
+            class="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 border-l-2 border-[var(--color-accent)] pl-3 py-1.5 text-sm"
+            data-testid="detail-match-banner"
+          >
+            <span class="text-[var(--color-text)]">
+              {{ t('pub.queryHitBannerField', { query: bannerMatch.query, label: bannerMatch.label, value: bannerMatch.value }) }}
+            </span>
+            <button
+              v-if="matchedCrossReferences.length > 0"
+              class="ml-auto text-xs text-[var(--color-accent)] hover:underline"
+              @click="goToAlternatives"
+            >
+              {{ t('pub.viewAllRefs', { count: data?.crossReferences?.length ?? 0 }) }}
+            </button>
           </div>
 
           <!-- 关键规格 4 卡片 -->
@@ -477,11 +559,22 @@ function numOrDash(v?: number | string) {
         <h2 class="text-sm font-medium uppercase tracking-wider">{{ t('pub.altOem') }}</h2>
         <span class="text-xs text-muted font-mono tabular-nums">{{ t('pub.countItems', { count: data.crossReferences?.length ?? 0 }) }}</span>
       </div>
+      <!-- 2026-12-14: 命中的交叉引用置顶并打「你搜索的」标记 ——
+           客户搜 PIUSI 进来，第一行就该是他搜的那一条，而不是在几十行里翻找。 -->
       <el-table v-if="data.crossReferences && data.crossReferences.length > 0"
-        :data="data.crossReferences" size="small" max-height="400">
-        <el-table-column prop="oemBrand" label="OEM BRAND" width="180" />
-        <el-table-column prop="oemNo3" label="OEM 3 NO." width="240" />
-        <el-table-column prop="productName1" label="PRODUCT NAME 1" />
+        :data="orderedCrossReferences" size="small" max-height="400" data-testid="xref-table">
+        <el-table-column label="OEM BRAND" width="260">
+          <template #default="{ row }">
+            <span class="inline-flex items-center gap-1.5">
+              <el-tag v-if="row.matched" size="small" type="success" effect="plain" data-testid="xref-row-matched">
+                {{ t('pub.youSearched') }}
+              </el-tag>
+              <span class="font-mono">{{ row.ref.oemBrand || '—' }}</span>
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="ref.oemNo3" label="OEM 3 NO." width="240" />
+        <el-table-column prop="ref.productName1" label="PRODUCT NAME 1" />
       </el-table>
       <div v-else class="text-muted text-sm py-8 text-center">{{ t('pub.noAltOem') }}</div>
     </section>

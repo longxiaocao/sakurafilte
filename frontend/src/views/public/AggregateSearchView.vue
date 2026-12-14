@@ -27,6 +27,14 @@ import type {
 } from '@/api/types'
 import { sanitizeFormatted } from '@/utils/html-sanitizer'
 import { buildProductUrl } from '@/utils/build-product-url'
+// 2026-12-14: 命中依据（客户搜什么，结果里就要能看到什么）
+import {
+  collectLocalMatches,
+  hasQueryContext,
+  normalizeQueryContext,
+  toQueryParams,
+  type SearchMatch
+} from '@/utils/search-match'
 // W7 (2026-10-01 走查): 快捷添加复用后台 Operator 接口 → 需判断登录态 (未登录先跳登录, 不新增公开写接口)
 import { useAdminAuth } from '@/composables/useAdminAuth'
 import AdminProductFormView from '@/views/admin/AdminProductFormView.vue'
@@ -181,6 +189,37 @@ const hasCondition = computed(() =>
   !!q.value.trim() || !!advancedForm.type || !!advancedForm.machineCategory || !!advancedForm.machineName
   || hasEightField.value || hasDimension.value
 )
+
+// 2026-12-14: 当前生效条件 → 查询上下文。
+//   WHY: 命中依据在后端已回填（hit.matches）；但旧 API 降级模式没有该字段，
+//        详情页也只拿到 URL 参数、拿不到后端上下文。两处都需要同一份「客户搜了什么」，
+//        且归一化口径必须与后端一致，否则会出现「联想有、搜索无」这类口径错位。
+const currentQueryContext = computed(() =>
+  normalizeQueryContext({
+    q: q.value.trim() || undefined,
+    oemBrand: advancedForm.oemBrand.trim() || undefined,
+    oemNo3: advancedForm.oemNo3.trim() || undefined,
+    machineBrand: advancedForm.machineBrand.trim() || undefined,
+    machineModel: advancedForm.machineModel.trim() || undefined,
+    modelName: advancedForm.modelName.trim() || undefined,
+    engineBrand: advancedForm.engineBrand.trim() || undefined,
+    engineType: advancedForm.engineType.trim() || undefined
+  })
+)
+
+/**
+ * 卡片要展示的命中依据。
+ * 后端优先（/oem-catalog/search 的 matches）；降级到旧 API 时本地按同口径现算，
+ * 保证「降级」不会退化成一个没有命中提示的列表 —— 那正是客户判定「没收录」的场景。
+ */
+function hitMatches(hit: AggregateSearchHit): SearchMatch[] {
+  if (hit.matches && hit.matches.length > 0) return hit.matches
+  if (!hasQueryContext(currentQueryContext.value)) return []
+  return collectLocalMatches(currentQueryContext.value, hit)
+}
+function crossRefCount(hit: AggregateSearchHit): number {
+  return hit.crossReferenceCount ?? hit.oemList?.length ?? 0
+}
 
 // ===== 搜索结果状态 =====
 const loading = ref(false)
@@ -607,6 +646,9 @@ watch(advancedForm, () => {
     return
   }
   page.value = 1
+  // 2026-12-14: 8 字段/联想选中同样要同步 URL，否则「选中品牌 → 刷新」条件丢失，
+  //   而分享出去的高级搜索链接也只剩关键词。
+  syncUrl()
   doSearch()
 }, { deep: true })
 
@@ -718,8 +760,12 @@ function usePlaceholder(event: Event): void {
 //   router.push 同一 URL 无刷新, 详情进入感知瞬间 (URL 不变, SEO/分享不受影响)。
 function viewDetail(hit: AggregateSearchHit) {
   persistBatchState()
+  // 2026-12-14: 带上「客户搜了什么」—— 详情页据此回显「你的查询命中本条交叉引用」。
+  //   WHY 不进后端: 详情接口只按 OEM 编号取数（SEO/分享链接要保持干净），
+  //   查询上下文属于一次浏览的临时上下文，放 URL 上刷新/分享后仍能复现，且可被 E2E 断言。
+  const query = toQueryParams(currentQueryContext.value)
   if (hit.oemNo1Display) {
-    void router.push({ name: 'SeoProductDetail', params: { oem: hit.key } })
+    void router.push({ name: 'SeoProductDetail', params: { oem: hit.key }, query })
     return
   }
   const firstOem = getPrimaryOem(hit)
@@ -730,7 +776,7 @@ function viewDetail(hit: AggregateSearchHit) {
     oemNo3: firstOem?.oemNo3,
     oemNoDisplay: firstOem?.oemNo3 || hit.oem2
   })
-  router.push(url)
+  void router.push({ path: url, query })
 }
 
 // 清空搜索
@@ -823,10 +869,15 @@ const EIGHT_FIELD_TO_TYPEAHEAD: Record<EightFieldKey, string> = {
   engineType: 'engine-type'
 }
 
+// 2026-12-14: 联想候选项带上「来源字段」。
+//   WHY: 同一个词可能在不同字段下都有候选（例如 "99" 在 OEM Brand 里是 "UMWELT TECHNIK 99"），
+//        下拉里不标来源，客户不知道这个候选会被填进哪个条件、也就无法判断点了会不会有结果。
+type EightFieldSuggestion = { value: string; source: string }
+
 async function suggestEightField(
   key: EightFieldKey,
   query: string,
-  cb: (items: Array<{ value: string }>) => void
+  cb: (items: EightFieldSuggestion[]) => void
 ) {
   const keyword = query.trim()
   // 少于 2 字符不请求: 后端会做全表 ILIKE, 也是接口自身的下限约定
@@ -834,10 +885,14 @@ async function suggestEightField(
     cb([])
     return
   }
+  // 来源标签与面板上的字段名完全一致，客户看到的就是他正在填的那个框
+  const source = EIGHT_FIELDS.value.find((field) => field.key === key)?.label ?? key
+  const withSource = (items: string[]): EightFieldSuggestion[] =>
+    items.map((value) => ({ value, source }))
   const cacheKey = `${key}:${keyword.toLowerCase()}`
   const cached = typeaheadCache.get(cacheKey)
   if (cached && Date.now() - cached.at < TYPEAHEAD_CACHE_TTL_MS) {
-    cb(cached.items.map((value) => ({ value })))
+    cb(withSource(cached.items))
     return
   }
   try {
@@ -849,7 +904,7 @@ async function suggestEightField(
       const firstKey = typeaheadCache.keys().next().value
       if (firstKey) typeaheadCache.delete(firstKey)
     }
-    cb(items.map((value) => ({ value })))
+    cb(withSource(items))
   } catch {
     // 联想失败不打断搜索: 用户仍可手动输入完整值
     cb([])
@@ -858,9 +913,23 @@ async function suggestEightField(
 
 // el-autocomplete 的 fetch-suggestions 需要固定签名; 用工厂函数绑定字段名, 避免模板内联箭头函数丢类型
 function suggestionsFor(key: EightFieldKey) {
-  return (query: string, cb: (items: Array<{ value: string }>) => void) => {
+  return (query: string, cb: (items: EightFieldSuggestion[]) => void) => {
     void suggestEightField(key, query, cb)
   }
+}
+
+/**
+ * 选中联想候选 = 一次已完成的查询意图，必须立刻出结果。
+ * WHY 显式处理（2026-12-14 用户体验）:
+ *   客户输入 99 → 点联想里的 "UMWELT TECHNIK 99" → 若界面毫无反应（没搜索、卡片也没有品牌），
+ *   只会得出「联想是假的」这一种结论。选中候选与继续打字语义不同，不能让它只填框不查询。
+ * 重复点击同一候选时值不变、watch 不触发，所以这里必须显式调用（doSearch 自带 abort 去重）。
+ */
+function onPickSuggestion() {
+  if (!hasCondition.value) return
+  if (page.value !== 1) page.value = 1
+  syncUrl()
+  void doSearch()
 }
 
 // 取 _formatted 字段值 (后端高亮版本, 前端 sanitizeFormatted 双保险)
@@ -1176,7 +1245,17 @@ onBeforeUnmount(() => {
                 size="small"
                 class="!w-full"
                 :data-testid="`adv-autocomplete-${field.key}`"
-              />
+                @select="onPickSuggestion"
+              >
+                <!-- 2026-12-14: 候选右侧标出它属于哪个字段 —— 客户能确认「这个词会被填进 OEM Brand」
+                     以及选中后要查的是什么，不用先点了再猜。 -->
+                <template #default="{ item }">
+                  <div class="flex items-center justify-between gap-3" data-testid="typeahead-option">
+                    <span class="truncate">{{ item.value }}</span>
+                    <span class="shrink-0 text-xs text-muted">{{ item.source }}</span>
+                  </div>
+                </template>
+              </el-autocomplete>
               <el-input
                 v-else
                 :id="`adv-${field.key}`"
@@ -1421,6 +1500,27 @@ onBeforeUnmount(() => {
               >{{ stripSearchHighlight(hit.productName1) }}</span>
               <span v-if="hit.productName2" class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">{{ hit.productName2 }}</span>
               <el-tag size="small" type="info">{{ typeLabel(hit.type) }}</el-tag>
+            </div>
+            <!-- 2026-12-14: 命中依据 —— 客户搜的品牌/编号必须在这里就能核对。
+                 WHY: 原卡片只显示产品名，客户搜 PIUSI 时卡片上没有任何 PIUSI 字样，
+                      会判定「这站没收录」而离开，根本不会点进详情页翻下面的替代 OEM 表格。 -->
+            <div
+              v-if="hitMatches(hit).length"
+              class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+              data-testid="hit-match-evidence"
+            >
+              <span class="text-muted">{{ t('pub.matchedOn') }}</span>
+              <span
+                v-for="m in hitMatches(hit)"
+                :key="`${m.field}:${m.value}`"
+                class="inline-flex items-center gap-1 whitespace-nowrap border border-gray-300 rounded px-1.5 py-0.5 dark:border-[var(--color-border-strong)]"
+              >
+                <span class="text-gray-500 dark:text-[var(--color-text-muted)]">{{ m.label }}</span>
+                <span class="font-mono text-gray-900 dark:text-[var(--color-text)]">{{ m.value }}</span>
+              </span>
+              <span v-if="crossRefCount(hit) > 1" class="text-gray-400 dark:text-[var(--color-text-muted)]">
+                {{ t('pub.crossRefTotal', { count: crossRefCount(hit) }) }}
+              </span>
             </div>
             <!-- 第二行: 适配机型 (fix 2026-12-07: 后端一直返回 machineList, 卡片却没展示,
                  用户搜到配件看不出这配件适配什么机器, 只能点进详情) -->

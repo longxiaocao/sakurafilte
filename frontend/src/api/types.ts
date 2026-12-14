@@ -2,6 +2,9 @@
 //   这些 DTO 与后端 SakuraFilter.Core DTOs 一一对应
 //   后续可用 openapi-typescript 自动生成, 暂手写
 
+// 命中依据结构只有一处定义（search-match 无运行时依赖，类型导入不产生耦合）
+import type { SearchMatch } from '@/utils/search-match'
+
 // ===== JWT 鉴权 (commit aff3ac3 后端 JWT 体系) =====
 export interface LoginRequest {
   username: string
@@ -1041,6 +1044,12 @@ export interface AggregateSearchHit {
   h1Mm?: string | null
   oemList: AggregateOemItem[]
   machineList: AggregateMachineItem[]
+  // 2026-12-14: 命中依据 —— 本次查询命中了哪个字段的哪个原值。
+  //   WHY: 客户按 PIUSI 搜索时，若卡片上没有任何 PIUSI 字样，会判定站点没收录而离开。
+  //   后端 /oem-catalog/search 已回填；旧 API 降级时前端用 search-match 本地兜底。
+  matches?: SearchMatch[] | null
+  /** 交叉引用总数（卡片显示“共 N 条”，让客户知道还有多少替代号） */
+  crossReferenceCount?: number | null
   // _formatted 高亮字段 (后端已做 XSS 防御, 前端 sanitizeFormatted 双保险)
   formatted?: Record<string, unknown> | null
   rankingScore?: number | null

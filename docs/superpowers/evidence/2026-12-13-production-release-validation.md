@@ -25,6 +25,25 @@
 - **验证**：集成测试类 8/8 通过（隔离库 `sakurafilter_int_tests`，本地用 EF+SQL migrations 重建）；新增审计 + i18n/viewport/ops-tab 审计本地 6/6 通过；门禁 run `49226464874`（含新审计）success；CI/E2E/docker 在 `4617388` 全 success。
 - **过程说明（环境性失败，非缺陷）**：门禁 run `49222198603` 曾因 Guard 步骤失败（`backend=0`）——排查中我停掉了本机 5148 dev API（为跑 EF migration 解锁 DLL），而门禁的审计链路依赖 5148（从当前源码运行的 dev API，含最新修复，连有数据的 `spike_test_v3`）。已恢复 5148（当前 Release DLL + spike_test_v3），门禁重跑成功。注意区分：perf 容器后端在 25148（4 天前镜像，不含本轮修复），**不能**替代 5148 供此类审计使用。
 
+## 0c. 命中可见性修复（2026-12-14 续，用户走查第 3 项）
+
+> 问题不是数据缺失，而是**信息架构缺陷**：搜索命中的品牌没有在结果里出现，客户据此判定"这站没收录"。
+
+- **现象（生产实证）**：搜 `PIUSI` 返回 24 条；结果卡片只显示产品名，点进详情标题是 `CIMTEK` / `LURO`，`PIUSI` 只出现在页面最底部「替代 OEM」表格里（`DAR 12832 Z` 有 11 条交叉引用，PIUSI 排第 8）。
+- **根因**：卡片/详情只表达「产品身份」，完全缺失「命中依据」——`oemList` 后端一直返回，但前端从未渲染；详情顶部品牌取 `crossReferences[0]`（常是别的品牌）。
+- **修复（不改标题，另立一层"命中依据"）**：
+  1. 后端 `POST /api/public/oem-catalog/search` 每个 hit 新增 `matches[]`（field/label/value/query）与 `crossReferenceCount`。计算在 C# 页内对已取回的 `oemList`/`machineList` 做字符串判断（≤100 行/页），**零新增 SQL、零新增往返**；口径与 SQL 同源（`NormalizeLoose` = `regexp_replace(lower(col),'[^[:alnum:]]','','g')`）。
+  2. 结果卡片在名称下方新增命中条（`命中 OEM Brand PIUSI` + `共 N 条交叉引用`）；旧 API 降级时前端用 `utils/search-match.ts` 同口径本地兜底，降级不会退化成"没有命中提示"的列表。
+  3. 详情页 Hero 标题下方新增来路横幅「“PIUSI” 命中本条 OEM Brand：PIUSI · 全部 N 条」；跳转时把查询上下文写入 URL（`?oemBrand=PIUSI`），刷新/分享后仍可复现。标题保持不变——同一产品被 7 个品牌搜到，标题跟着变会让分享链接与 canonical/SEO 漂移。
+  4. 替代 OEM 表格：命中行置顶（稳定排序）并打「你搜索的」标记。
+  5. P1 联想：候选项右侧标出来源字段（`OEM Brand`），选中即触发搜索（`@select` 显式调用，避免重复点击同一候选时 watch 不触发导致"点了没反应"）；8 字段变化同步 URL。
+- **顺手修（同一条链路上客户可见）**：产品名缺失时详情标题回退为 OEM 编号（全库约 13% 产品无名称候选，原实现渲染成一条 `—`）；副标题在回退时不再重复同一编号。
+- **验证（真实数据，`spike_test_v3`）**：
+  - 后端实测：`oemBrand=PIUSI` → 24 条，首条 `DAR 12832 Z` 的 `matches` = `oemBrand/PIUSI`（其 `oemList[0]` 是 ALGI，证明命中的是非首条引用）；`oemBrand=UMWELT TECHNIK 99` → 1 条且回填正确。
+  - 浏览器实测（Playwright + 真实 API）：6/6 卡片显示命中条；详情横幅与表格标记齐备；联想下拉显示 `UMWELT TECHNIK 99 / OEM Brand`，选中后自动搜索（`total=1`，URL 同步 `oemBrand=UMWELT+TECHNIK+99`）；控制台零错误。
+  - 集成测试：`PublicOemCatalogSearchIntegrationTests` 9/9（新增 `SearchReturnsMatchedCrossReferenceBrandInHit`，覆盖品牌字段/关键词/`oemNo3` 三条通路 + 非首条引用）；前端单测 366 passed（新增 `search-match.test.ts` 19 条）；新增 functional 审计 `search-match-visibility.spec.ts` 2/2 通过并加入 `frontend-audit-regression.yml` 只读清单。
+- **部署状态**：仅代码与测试就绪，**尚未重新部署生产**（生产仍为 `2102f45`）。
+
 ## 1. 运行版本与代码范围（2026-12-13 快照）
 
 | 项 | 实测值 / 证据 |

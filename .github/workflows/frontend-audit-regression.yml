@@ -110,6 +110,7 @@ jobs:
             tests/functional/mobile-viewport-audit.spec.ts `
             tests/functional/ops-tab-audit.spec.ts `
             tests/functional/machine-type-filter-audit.spec.ts `
+            tests/functional/search-match-visibility.spec.ts `
             tests/e2e/deep-flow.spec.ts `
             --project=chromium --reporter=line
 

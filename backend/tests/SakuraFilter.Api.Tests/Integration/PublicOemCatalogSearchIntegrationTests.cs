@@ -514,6 +514,93 @@ public sealed class PublicOemCatalogSearchIntegrationTests
         }
     }
 
+    // 🔧 regression(2026-12-14 用户体验): 搜索命中的品牌必须能在结果里直接核对。
+    //   WHY: 用户按 PIUSI 搜索 → 结果卡片只显示产品名，命中的 PIUSI 只出现在详情页底部的
+    //         "替代 OEM" 表格里 → 客户判定「这站没收录 PIUSI」并离开。
+    //   覆盖三条通路：oemBrand 字段筛选 / 全局关键词 q / oemNo3 字段筛选，
+    //   且命中的是 oemList 的**非首条**引用（真实数据里首个引用常是别的品牌）。
+    [RequiresIsolatedOemCatalogDatabaseFact]
+    public async Task SearchReturnsMatchedCrossReferenceBrandInHit()
+    {
+        var connectionString = GetRequiredConnectionString();
+        var suffix = Guid.NewGuid().ToString("N")[..10].ToUpperInvariant();
+        var normalized = $"MATCH{suffix}";
+        var display = $"MATCH {suffix}";
+        var firstBrand = $"AAAFIRST {suffix}";
+        var searchedBrand = $"PIUSI {suffix}";
+        var searchedOem3 = $"OEM3-{suffix}";
+        long? batchId = null;
+        await using var dataSource = new NpgsqlDataSourceBuilder(connectionString).Build();
+        try
+        {
+            batchId = await CreateFixtureAsync(normalized, display);
+            // 首个引用故意放别的品牌 —— 与生产一致：详情顶部取第一条，客户搜的品牌常在后面
+            await CreateCrossReferenceFixtureAsync(normalized, batchId.Value, firstBrand, $"FIRST-{suffix}", 1);
+            await CreateCrossReferenceFixtureAsync(normalized, batchId.Value, searchedBrand, searchedOem3, 2);
+
+            using var host = await CreateHostAsync(dataSource);
+            var client = host.GetTestClient();
+            var keyword = $"piusi-{suffix.ToLowerInvariant()}";
+
+            // 1) OEM Brand 字段筛选
+            await AssertMatchAsync(client, new { oemBrand = searchedBrand, page = 1, pageSize = 10 },
+                "oemBrand", searchedBrand, searchedBrand);
+
+            // 2) 全局关键词（大小写/连字符不敏感）—— 用户直接打品牌名的主路径
+            await AssertMatchAsync(client, new { q = keyword, page = 1, pageSize = 10 },
+                "oemBrand", searchedBrand, keyword);
+
+            // 3) OEM 3 字段筛选
+            await AssertMatchAsync(client, new { oemNo3 = searchedOem3, page = 1, pageSize = 10 },
+                "oemNo3", searchedOem3, searchedOem3);
+
+            async Task AssertMatchAsync(
+                HttpClient httpClient, object payload, string expectedField, string expectedValue, string expectedQuery)
+            {
+                using var response = await httpClient.PostAsync("/api/public/oem-catalog/search",
+                    new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"));
+                response.StatusCode.Should().Be(HttpStatusCode.OK);
+                using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                var hit = body.RootElement.GetProperty("hits").EnumerateArray()
+                    .Single(item => item.GetProperty("key").GetString() == normalized);
+                hit.GetProperty("crossReferenceCount").GetInt32().Should().Be(2);
+                var matches = hit.GetProperty("matches").EnumerateArray().ToList();
+                matches.Should().NotBeEmpty($"{expectedField} 命中必须回填命中依据，否则客户无法核对");
+                var match = matches.SingleOrDefault(m => m.GetProperty("field").GetString() == expectedField);
+                match.ValueKind.Should().Be(JsonValueKind.Object, $"命中字段 {expectedField} 未出现在 matches 中");
+                match.GetProperty("value").GetString().Should().Be(expectedValue);
+                match.GetProperty("query").GetString().Should().Be(expectedQuery);
+            }
+        }
+        finally
+        {
+            if (batchId is long createdBatchId)
+                await DeleteFixtureAsync(normalized, createdBatchId);
+        }
+    }
+
+    private async Task CreateCrossReferenceFixtureAsync(
+        string normalized, long batchId, string brand, string oemNo3, int rowNo)
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO catalog.oem_cross_references
+                (oem_product_id,source_batch_id,product_name_key,product_name_1,oem_brand_key,oem_brand,
+                 oem_no_3_key,oem_no_3,source_row_nos,merged_source_row_count)
+            SELECT id,@batch_id,@brand_key,'Test Product',@brand_key,@brand,@no3_key,@oem_no_3,ARRAY[@row_no],1
+            FROM catalog.oem_products WHERE oem_no_1_normalized=@normalized
+            """, connection);
+        command.Parameters.AddWithValue("batch_id", batchId);
+        command.Parameters.AddWithValue("brand_key", brand.ToLowerInvariant());
+        command.Parameters.AddWithValue("brand", brand);
+        command.Parameters.AddWithValue("no3_key", oemNo3.ToLowerInvariant());
+        command.Parameters.AddWithValue("oem_no_3", oemNo3);
+        command.Parameters.AddWithValue("row_no", rowNo);
+        command.Parameters.AddWithValue("normalized", normalized);
+        await command.ExecuteNonQueryAsync();
+    }
+
     private async Task CreateMachineWithNameFixtureAsync(
         string normalized, long batchId, string suffix, string machineName, bool enabled)
     {
