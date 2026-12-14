@@ -13,6 +13,18 @@
 - **验证**：Api 测试 872 passed / 5 skipped / 0 failed；生产浏览器实测 `Crawler tractor=212`、`Combine harvester=724`、`Tractor=2719`（修复前带空格类型全部为 0）；`/health/ready` 200、业务探针通过。
 - **部署插曲**：首次部署因 Alpine 源 `apk upgrade` I/O error 在 [3/9] 构建阶段失败（网络抖动，非代码问题，旧服务未受影响）；源恢复后单独重建 web 镜像并重跑部署成功。日志：`F:/sakura-analysis-20261207/deploy-p0-machine-name-20261214{,-retry}.log`。
 
+## 0b. 全量复查与回归测试补全（2026-12-14 续）
+
+> 针对"逐一复查所有机型类型、补足用户随手能测出但测试漏掉的 bug"的要求。结论：**无新增遗漏**；同类缺陷已用双层测试锁定。
+
+- **全量复查（生产库实证）**：450 个启用机型类型全部有产品关联（0 个零产品）；修复后 `regexp_replace(lower(machine_name),'[^[:alnum:]]','','g')` 口径下 **450/450 全部命中**。294 个含空格、5 个含连字符类型均正常。
+- **其他过滤维度复查**：5 个 `machineCategory` 分类值全小写无空格、与前端映射一致；10 个产品类型标签（type 短码）与库归一化值一致；`machineModel`/`modelName`/`machineBrand`/`oemBrand` 等含空格/点号字段用真实存在值验证归一化口径正确。此前 2 个"0 结果"是测试值本身在库中不存在（`CASE IH`、`T 7 230` 在 `model_name` 列无记录），属正确行为非 bug。
+- **回归测试补全（提交 `4617388`）**：
+  1. 集成测试 `PublicOemCatalogSearchIntegrationTests.SearchByMachineNameWithSpacesMatchesNormalizedVariants`：真实隔离库插入带空格机型类型，断言原值/大小写变体/空格去符号变体均命中、disabled 不命中。CI 的 `Category=Integration` job 会跑到它（类级 `[Trait("Category","Integration")]`）。
+  2. Functional 审计 `machine-type-filter-audit.spec.ts`：走真实活栈，从目录取带空格类型抽样 12 个逐一搜索断言 `total>0`；已加入 `frontend-audit-regression.yml` 只读审计清单。
+- **验证**：集成测试类 8/8 通过（隔离库 `sakurafilter_int_tests`，本地用 EF+SQL migrations 重建）；新增审计 + i18n/viewport/ops-tab 审计本地 6/6 通过；门禁 run `49226464874`（含新审计）success；CI/E2E/docker 在 `4617388` 全 success。
+- **过程说明（环境性失败，非缺陷）**：门禁 run `49222198603` 曾因 Guard 步骤失败（`backend=0`）——排查中我停掉了本机 5148 dev API（为跑 EF migration 解锁 DLL），而门禁的审计链路依赖 5148（从当前源码运行的 dev API，含最新修复，连有数据的 `spike_test_v3`）。已恢复 5148（当前 Release DLL + spike_test_v3），门禁重跑成功。注意区分：perf 容器后端在 25148（4 天前镜像，不含本轮修复），**不能**替代 5148 供此类审计使用。
+
 ## 1. 运行版本与代码范围（2026-12-13 快照）
 
 | 项 | 实测值 / 证据 |
