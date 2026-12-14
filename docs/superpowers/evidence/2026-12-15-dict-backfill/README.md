@@ -69,3 +69,15 @@ COMMIT;
 
 - `backend/src/SakuraFilter.Api/Endpoints/DictionaryEndpoints.cs`：8 个字典列表接口响应新增 `activeTotal`。
 - `frontend/src/composables/useDictManager.ts`：`activeCount` 使用后端 `activeTotal`，旧接口缺失字段时回退本地统计。
+
+## 8. 生产部署与最终验证（revision `76572fb`）
+
+- 部署脚本 9/9 通过（备份含 R2 副本、API/Web 镜像 revision 校验一致、EF 迁移 0 应用 / SQL 51 跳过、schema 闸门、`/health/ready` 200、业务探针含 hits）。
+- 镜像：`sakurafilter-api:1.0.65-76572fb` / `sakurafilter-web:1.0.73-76572fb`。
+- 生产 API：`product-name2s` total=16 activeTotal=16；`engines` total=13515 activeTotal=13515；`oem-no3s` total=146320 activeTotal=146320。
+- 生产浏览器（Playwright，0 console error）：
+  - `/admin/dict/product-name2s` → 16 行，页脚「共 16 条 (启用 16, 软删 0)」；
+  - `/admin/dict/engines` → 首屏 500 条，页脚「共 13515 条 (启用 13515, 软删 0)」；
+  - `/admin/dict/oem-no3s` → 首屏 500 条，页脚「共 146320 条 (启用 146320, 软删 0)」。
+- CI（提交 `76572fb`）：CI / E2E Tests / docker / Frontend Audit Regression 四个工作流全部 success。
+- 门禁栈 5148（Release DLL，连 perf PG 25432 `spike_test_v3` + 本机 Meili 27700 / MinIO 25900）已随新代码重启，`/health/ready` healthy、5175 代理 200。
