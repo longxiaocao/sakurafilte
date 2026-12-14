@@ -460,6 +460,103 @@ public sealed class PublicOemCatalogSearchIntegrationTests
         await transaction.CommitAsync();
     }
 
+    // 🔧 regression(2026-12-14 P0): 带空格的 machine_name 必须能被按类型过滤命中。
+    //   WHY: 后端参数 NormalizeText 会把 "Crawler tractor" 归一化为 "crawlertractor"（去掉非字母数字），
+    //        若 SQL 列只做 lower()（保留空格 "crawler tractor"）则等值恒不成立 —— 450 个机型类型里
+    //        294 个含空格全部点开 0 条，而用户随手点一下就能发现。此测试锁定"列与参数同口径归一化"。
+    [RequiresIsolatedOemCatalogDatabaseFact]
+    public async Task SearchByMachineNameWithSpacesMatchesNormalizedVariants()
+    {
+        var connectionString = GetRequiredConnectionString();
+        var suffix = Guid.NewGuid().ToString("N")[..10].ToUpperInvariant();
+        var normalized = $"MNRE{suffix}";
+        var display = $"MNRE {suffix}";
+        // 含空格的机型类型名（真实生产数据如 "Crawler tractor"）
+        var machineName = $"Crawler tractor {suffix}";
+        long? batchId = null;
+        await using var dataSource = new NpgsqlDataSourceBuilder(connectionString).Build();
+        try
+        {
+            batchId = await CreateFixtureAsync(normalized, display);
+            await CreateMachineWithNameFixtureAsync(normalized, batchId.Value, suffix, machineName, enabled: true);
+            // 对照组：禁用的同类机型，验证 is_enabled 仍生效
+            var disabledName = $"Disabled Hauler {suffix}";
+            await CreateMachineWithNameFixtureAsync(normalized, batchId.Value, suffix + "D", disabledName, enabled: false);
+
+            using var host = await CreateHostAsync(dataSource);
+            var client = host.GetTestClient();
+
+            // 1) 原值（带空格）必须命中 —— 修复前这里恒 0
+            await AssertMachineNameHitsAsync(client, machineName, expected: true);
+
+            // 2) 大小写 + 空格归一化变体也应命中（与参数端 NormalizeText 同口径）
+            await AssertMachineNameHitsAsync(client, machineName.ToUpperInvariant().Replace(" ", "-"), expected: true);
+            await AssertMachineNameHitsAsync(client, machineName.Replace(" ", ""), expected: true);
+
+            // 3) 禁用的机型类型不应命中
+            await AssertMachineNameHitsAsync(client, disabledName, expected: false);
+
+            async Task AssertMachineNameHitsAsync(HttpClient httpClient, string name, bool expected)
+            {
+                using var response = await httpClient.PostAsync("/api/public/oem-catalog/search",
+                    new StringContent(JsonSerializer.Serialize(new { machineName = name, page = 1, pageSize = 10 }), Encoding.UTF8, "application/json"));
+                response.StatusCode.Should().Be(HttpStatusCode.OK);
+                using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                var hits = body.RootElement.GetProperty("hits").EnumerateArray().ToList();
+                var found = hits.Any(hit => hit.GetProperty("key").GetString() == normalized);
+                found.Should().Be(expected, $"machineName='{name}' 命中应={expected}");
+            }
+        }
+        finally
+        {
+            if (batchId is long createdBatchId)
+                await DeleteFixtureAsync(normalized, createdBatchId);
+        }
+    }
+
+    private async Task CreateMachineWithNameFixtureAsync(
+        string normalized, long batchId, string suffix, string machineName, bool enabled)
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        var brand = $"NAMEBRAND-{suffix}";
+        var model = $"NAMEMODEL-{suffix}";
+        await using (var dictionary = new NpgsqlCommand("""
+            INSERT INTO catalog.oem_machine_dictionary
+                (source_batch_id,machine_brand,machine_model,machine_name,machine_category,oem_product_count,application_row_count,
+                 first_seen_at,last_seen_at,is_enabled,disabled_at,disabled_by)
+            VALUES (@batch_id,@brand,@model,@name,'agriculture',1,1,now(),now(),@enabled,
+                    CASE WHEN @enabled THEN NULL ELSE now() END,
+                    CASE WHEN @enabled THEN NULL ELSE 'integration-test' END)
+            """, connection, transaction))
+        {
+            dictionary.Parameters.AddWithValue("batch_id", batchId);
+            dictionary.Parameters.AddWithValue("brand", brand);
+            dictionary.Parameters.AddWithValue("model", model);
+            dictionary.Parameters.AddWithValue("name", machineName);
+            dictionary.Parameters.AddWithValue("enabled", enabled);
+            await dictionary.ExecuteNonQueryAsync();
+        }
+        await using (var application = new NpgsqlCommand("""
+            INSERT INTO catalog.oem_machine_applications
+                (oem_product_id,source_batch_id,source_application_id,source_row_no,machine_brand,machine_model,
+                 product_name_2,row_hash,raw_payload)
+            SELECT id,@batch_id,@row_no,@row_no,@brand,@model,'NAMEFIXTURE',lpad(@row_no::text,64,'0'),
+                   jsonb_build_object('fixture','machine-name-regression')
+            FROM catalog.oem_products WHERE oem_no_1_normalized=@normalized
+            """, connection, transaction))
+        {
+            application.Parameters.AddWithValue("batch_id", batchId);
+            application.Parameters.AddWithValue("row_no", enabled ? 11 : 12);
+            application.Parameters.AddWithValue("brand", brand);
+            application.Parameters.AddWithValue("model", model);
+            application.Parameters.AddWithValue("normalized", normalized);
+            await application.ExecuteNonQueryAsync();
+        }
+        await transaction.CommitAsync();
+    }
+
     private async Task CreateOem3AliasFixtureAsync(string normalized, long batchId, string alias)
     {
         await using var connection = new NpgsqlConnection(_connectionString);
