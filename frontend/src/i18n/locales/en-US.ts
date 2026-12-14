@@ -203,6 +203,7 @@ export default {
         avg_duration: '24h Avg Duration',
         last_24h: 'Last 24 hours',
         success_rate: 'Success rate {rate}%',
+        no_task_24h: 'No tasks in last 24 hours',
         need_attention: 'Needs attention',
         all_ok: 'All OK',
         completed_only: 'Completed tasks only'
@@ -2212,7 +2213,7 @@ export default {
     turnstileRequired: 'Please complete the verification first',
     turnstileUnavailable: 'Captcha failed to load: add the current domain (e.g. localhost) to your Cloudflare Turnstile settings, then refresh',
     pleaseLogin: 'Please login first',
-    defaultAccount: 'Default: admin / (configured at deployment)'
+    defaultAccount: 'Use the account assigned by your administrator'
   },
   search: {
     title: 'Product Search',

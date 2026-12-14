@@ -123,7 +123,9 @@ function fmtDuration(sec: number): string {
       <div class="kpi-value kpi-value-success">{{ success.toLocaleString() }}</div>
       <div class="kpi-foot">
         <span class="kpi-foot-dot dot-success" />
-        <span class="kpi-foot-text">{{ t('admin.etlview.kpi.success_rate', { rate: successRate }) }}</span>
+        <span class="kpi-foot-text">
+          {{ total > 0 ? t('admin.etlview.kpi.success_rate', { rate: successRate }) : t('admin.etlview.kpi.no_task_24h') }}
+        </span>
       </div>
     </div>
 

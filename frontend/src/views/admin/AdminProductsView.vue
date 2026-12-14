@@ -652,7 +652,7 @@ onBeforeUnmount(() => {
             <span :title="row.oem2 ? '' : t('admin.productsview.string.no_oem2_hint')" >{{ row.oem2 || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="type" :label="t('common.action.type')" width="60" />
+        <el-table-column prop="type" :label="t('common.action.type')" width="100" show-overflow-tooltip />
         <el-table-column prop="h1Mm" label="H1" width="76" align="right">
           <template #default="{ row }">{{ formatDimensionMm(row.h1Mm) }}</template>
         </el-table-column>

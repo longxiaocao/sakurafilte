@@ -1,0 +1,60 @@
+# R2 orphan audit before cleanup — 2026-12-15 (production bucket sakurafilter-images-prod, DB=sakurafilter)
+# DB image_key rows: products=0 product_images=0 oem_product_images=0
+r2_list=OK objects=51 truncated=false
+db_keys=0 orphan_objects=51
+ORPHAN products/detail/MR00000001/MR00000001-2.jpg
+ORPHAN products/detail/MR00000001/MR00000001-3.jpg
+ORPHAN products/detail/MR00000002/MR00000002-2.jpg
+ORPHAN products/detail/MR00000003/MR00000003-2.png
+ORPHAN products/detail/MR00000004/MR00000004-2.png
+ORPHAN products/detail/MR00000005/MR00000005-2.png
+ORPHAN products/detail/MRSO7081/MRSO7081-2.jpg
+ORPHAN products/primary/06202/06202-1.jpg
+ORPHAN products/primary/330083836/330083836-1.jpg
+ORPHAN products/primary/A0000000/A0000000-1.jpg
+ORPHAN products/primary/A000001A/A000001A-1.jpg
+ORPHAN products/primary/A0000068/A0000068-1.png
+ORPHAN products/primary/A00000B6/A00000B6-1.png
+ORPHAN products/primary/A00000D0/A00000D0-1.png
+ORPHAN products/primary/A0000104/A0000104-1.png
+ORPHAN products/primary/A000011E/A000011E-1.png
+ORPHAN products/primary/A000016C/A000016C-1.png
+ORPHAN products/primary/A00001BA/A00001BA-1.png
+ORPHAN products/primary/A00001D4/A00001D4-1.png
+ORPHAN products/primary/A0000208/A0000208-1.png
+ORPHAN products/primary/A0000222/A0000222-1.png
+ORPHAN products/primary/A000023C/A000023C-1.png
+ORPHAN products/primary/A0593A86/A0593A86-1.jpg
+ORPHAN products/primary/C0000050/C0000050-1.jpg
+ORPHAN products/primary/C0000154/C0000154-1.png
+ORPHAN products/primary/E00000A0/E00000A0-1.png
+ORPHAN products/primary/E00001A4/E00001A4-1.png
+ORPHAN products/primary/G00000F0/G00000F0-1.png
+ORPHAN products/primary/G00001F4/G00001F4-1.png
+ORPHAN products/primary/I000003C/I000003C-1.jpg
+ORPHAN products/primary/I0000140/I0000140-1.png
+ORPHAN products/primary/I0000244/I0000244-1.png
+ORPHAN products/primary/J11FCF91/J11FCF91-1.jpg
+ORPHAN products/primary/K000008C/K000008C-1.png
+ORPHAN products/primary/K0000190/K0000190-1.png
+ORPHAN products/primary/K1053108/K1053108-1.jpg
+ORPHAN products/primary/M00000DC/M00000DC-1.png
+ORPHAN products/primary/M00001E0/M00001E0-1.png
+ORPHAN products/primary/MD-453/MD-453-1.jpg
+ORPHAN products/primary/O0000028/O0000028-1.jpg
+ORPHAN products/primary/O000012C/O000012C-1.png
+ORPHAN products/primary/O04E859C/O04E859C-1.jpg
+ORPHAN products/primary/P0DB5003/P0DB5003-1.jpg
+ORPHAN products/primary/Q0000078/Q0000078-1.png
+ORPHAN products/primary/Q000017C/Q000017C-1.png
+ORPHAN products/primary/R0BBD043/R0BBD043-1.jpg
+ORPHAN products/primary/U0000014/U0000014-1.jpg
+ORPHAN products/primary/U0C9D1F0/U0C9D1F0-1.jpg
+ORPHAN products/primary/V05728DB/V05728DB-1.jpg
+ORPHAN products/primary/V0B08721/V0B08721-1.jpg
+ORPHAN products/primary/V12361C7/V12361C7-1.jpg
+
+# After cleanup — 2026-12-15
+# Deleted 51/51 by explicit manifest (spike-test/r2_delete_manifest.py), failed=0
+r2_list=OK objects=0 truncated=false
+db_keys=0 orphan_objects=0

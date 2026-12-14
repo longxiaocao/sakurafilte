@@ -207,6 +207,7 @@ export default {
         avg_duration: '24h 平均耗时',
         last_24h: '最近 24 小时',
         success_rate: '成功率 {rate}%',
+        no_task_24h: '近 24 小时暂无任务',
         need_attention: '需关注',
         all_ok: '全部正常',
         completed_only: '仅统计已完成任务'
@@ -2224,7 +2225,7 @@ export default {
     turnstileRequired: '请先完成人机验证',
     turnstileUnavailable: '验证码加载失败: 请在 Cloudflare Turnstile 设置中添加当前访问域名 (如 localhost), 保存后刷新本页',
     pleaseLogin: '请先登录',
-    defaultAccount: '默认账号: admin / (部署时配置)'
+    defaultAccount: '请使用管理员分配的账号登录'
   },
   search: {
     title: '产品搜索',
