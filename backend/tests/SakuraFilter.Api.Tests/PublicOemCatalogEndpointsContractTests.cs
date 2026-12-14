@@ -198,13 +198,22 @@ public sealed class PublicOemCatalogEndpointsContractTests
     }
 
     // 🔧 fix(2026-12-07 走查): 机型类型等值匹配必须大小写不敏感。
-    //   NormalizeText 会把参数小写化 ("Tractor" -> "tractor"), 而字典 machine_name 存首字母大写
-    //   → 大小写敏感等值比较恒 0 条 (生产实测: 点目录 Tractor 类型返回 0 条, SQL 直查 2,719 条)。
+    // 🔧 fix(2026-12-14 P0): 列与参数归一化必须同口径。
+    //   NormalizeText 去掉所有非字母数字并小写 ("Crawler tractor" -> "crawlertractor"),
+    //   若列只 lower() 会保留空格 ("crawler tractor"), 等值比较恒 0 条 ——
+    //   450 个机型类型里 294 个含空格全部点开无数据 (生产实测 crawler tractor 138 机型/212 产品)。
+    //   修复: 对列也做 regexp_replace(lower(col),'[^[:alnum:]]','','g'),与参数口径对齐。
     [Fact]
-    public void MachineNameFilter_ComparesLowercased_AgainstDictionaryColumn()
+    public void MachineNameFilter_NormalizesColumnAndParameter_Consistently()
     {
         var source = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "PublicOemCatalogEndpoints.cs"));
-        source.Should().Contain("lower(d.machine_name) = @machine_name");
+
+        // 参数端: NormalizeText (去符号 + 小写)
+        source.Should().Contain("[\"machineName\"] = NormalizeText(request.MachineName)");
+        // 列端: 去符号 + 小写, 与参数同口径
+        source.Should().Contain("regexp_replace(lower(d.machine_name), '[^[:alnum:]]', '', 'g') = @machine_name");
+        // 防回归: 不允许退回裸 lower() 等值 (含空格输入会恒 0 条)
+        source.Should().NotContain("lower(d.machine_name) = @machine_name");
         source.Should().NotContain("d.machine_name=@machine_name");
     }
 
