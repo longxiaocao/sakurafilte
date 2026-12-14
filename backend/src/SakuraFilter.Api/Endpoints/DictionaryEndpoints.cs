@@ -55,7 +55,10 @@ public static class DictionaryEndpoints
         {
             var items = await svc.ListOemBrandsAsync(q, includeDeleted ?? false, limit, ct);
             var total = await svc.CountAsync(q, includeDeleted ?? false, ct);
-            return Results.Ok(new { total, count = items.Count, items });
+            // 列表仅返回前 limit 条 (默认 500), 页脚"启用/软删"计数不能由前端对已加载项 filter,
+            // 否则大字典 (如 dict_oem_no3 14 万条) 会把未加载的启用项误算成软删。
+            var activeTotal = await svc.CountAsync(q, false, ct);
+            return Results.Ok(new { total, activeTotal, count = items.Count, items });
         }).WithName("AdminListOemBrands").RequireAuthorization("ReadOnly");
 
         g.MapGet("/typeahead", async (
@@ -423,7 +426,10 @@ public static class DictionaryEndpoints
         {
             var items = await svc.ListProductName1sAsync(q, includeDeleted ?? false, limit, ct);
             var total = await svc.CountAsync(q, includeDeleted ?? false, ct);
-            return Results.Ok(new { total, count = items.Count, items });
+            // 列表仅返回前 limit 条 (默认 500), 页脚"启用/软删"计数不能由前端对已加载项 filter,
+            // 否则大字典 (如 dict_oem_no3 14 万条) 会把未加载的启用项误算成软删。
+            var activeTotal = await svc.CountAsync(q, false, ct);
+            return Results.Ok(new { total, activeTotal, count = items.Count, items });
         }).WithName("AdminListProductName1s").RequireAuthorization("ReadOnly");
 
         g.MapGet("/typeahead", async (
@@ -498,7 +504,10 @@ public static class DictionaryEndpoints
         {
             var items = await svc.ListProductName2sAsync(q, includeDeleted ?? false, limit, ct);
             var total = await svc.CountAsync(q, includeDeleted ?? false, ct);
-            return Results.Ok(new { total, count = items.Count, items });
+            // 列表仅返回前 limit 条 (默认 500), 页脚"启用/软删"计数不能由前端对已加载项 filter,
+            // 否则大字典 (如 dict_oem_no3 14 万条) 会把未加载的启用项误算成软删。
+            var activeTotal = await svc.CountAsync(q, false, ct);
+            return Results.Ok(new { total, activeTotal, count = items.Count, items });
         }).WithName("AdminListProductName2s").RequireAuthorization("ReadOnly");
 
         g.MapGet("/typeahead", async (
@@ -573,7 +582,10 @@ public static class DictionaryEndpoints
         {
             var items = await svc.ListTypesAsync(q, includeDeleted ?? false, limit, ct);
             var total = await svc.CountAsync(q, includeDeleted ?? false, ct);
-            return Results.Ok(new { total, count = items.Count, items });
+            // 列表仅返回前 limit 条 (默认 500), 页脚"启用/软删"计数不能由前端对已加载项 filter,
+            // 否则大字典 (如 dict_oem_no3 14 万条) 会把未加载的启用项误算成软删。
+            var activeTotal = await svc.CountAsync(q, false, ct);
+            return Results.Ok(new { total, activeTotal, count = items.Count, items });
         }).WithName("AdminListTypes").RequireAuthorization("ReadOnly");
 
         g.MapGet("/typeahead", async (
@@ -702,7 +714,10 @@ public static class DictionaryEndpoints
         {
             var items = await svc.ListOemNo3sAsync(q, includeDeleted ?? false, limit, ct);
             var total = await svc.CountAsync(q, includeDeleted ?? false, ct);
-            return Results.Ok(new { total, count = items.Count, items });
+            // 列表仅返回前 limit 条 (默认 500), 页脚"启用/软删"计数不能由前端对已加载项 filter,
+            // 否则大字典 (如 dict_oem_no3 14 万条) 会把未加载的启用项误算成软删。
+            var activeTotal = await svc.CountAsync(q, false, ct);
+            return Results.Ok(new { total, activeTotal, count = items.Count, items });
         }).WithName("AdminListOemNo3s").RequireAuthorization("ReadOnly");
 
         g.MapGet("/typeahead", async (
@@ -777,7 +792,10 @@ public static class DictionaryEndpoints
         {
             var items = await svc.ListMediasAsync(q, includeDeleted ?? false, limit, ct);
             var total = await svc.CountAsync(q, includeDeleted ?? false, ct);
-            return Results.Ok(new { total, count = items.Count, items });
+            // 列表仅返回前 limit 条 (默认 500), 页脚"启用/软删"计数不能由前端对已加载项 filter,
+            // 否则大字典 (如 dict_oem_no3 14 万条) 会把未加载的启用项误算成软删。
+            var activeTotal = await svc.CountAsync(q, false, ct);
+            return Results.Ok(new { total, activeTotal, count = items.Count, items });
         }).WithName("AdminListMedias").RequireAuthorization("ReadOnly");
         g.MapGet("/typeahead", async (
             [FromQuery] string? q, [FromQuery] int? limit,
@@ -854,7 +872,9 @@ public static class DictionaryEndpoints
             var include = includeDisabled ?? true;
             var items = await svc.ListMachinesAsync(q, includeDeleted ?? false, limit, ct, include);
             var total = await svc.CountMachinesAsync(q, includeDeleted ?? false, ct, include);
-            return Results.Ok(new { total, count = items.Count, items });
+            // 同其他字典: 启用数走后端统计, 不依赖前端已加载的 500 条
+            var activeTotal = await svc.CountMachinesAsync(q, false, ct, include);
+            return Results.Ok(new { total, activeTotal, count = items.Count, items });
         }).WithName("AdminListMachines").RequireAuthorization("ReadOnly");
         g.MapGet("/typeahead", async (
             [FromQuery] string? q, [FromQuery] int? limit,
@@ -954,7 +974,10 @@ public static class DictionaryEndpoints
         {
             var items = await svc.ListEnginesAsync(q, includeDeleted ?? false, limit, ct);
             var total = await svc.CountAsync(q, includeDeleted ?? false, ct);
-            return Results.Ok(new { total, count = items.Count, items });
+            // 列表仅返回前 limit 条 (默认 500), 页脚"启用/软删"计数不能由前端对已加载项 filter,
+            // 否则大字典 (如 dict_oem_no3 14 万条) 会把未加载的启用项误算成软删。
+            var activeTotal = await svc.CountAsync(q, false, ct);
+            return Results.Ok(new { total, activeTotal, count = items.Count, items });
         }).WithName("AdminListEngines").RequireAuthorization("ReadOnly");
         g.MapGet("/typeahead", async (
             [FromQuery] string? q, [FromQuery] int? limit,
