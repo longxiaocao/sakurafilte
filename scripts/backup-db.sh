@@ -76,8 +76,11 @@ if [ ! -f "$ENV_FILE" ]; then
     exit 1
 fi
 
-PG_USER=$(grep -oP '^POSTGRES_USER=\K.*' "$ENV_FILE" | tr -d '"')
-PG_DB=$(grep -oP '^POSTGRES_DB=\K.*' "$ENV_FILE" | tr -d '"')
+# fix(2026-12-16): .env.prod 是 Windows CRLF 文件, grep 取到的值带尾部 \r,
+#   会让 cron 容器的 psql/pg_dump 报 role "postgres\r" does not exist,
+#   也让 R2 alias/token 失效导致异地上传静默失败。所有 env 读取必须去掉 \r。
+PG_USER=$(grep -oP '^POSTGRES_USER=\K.*' "$ENV_FILE" | tr -d '"\r')
+PG_DB=$(grep -oP '^POSTGRES_DB=\K.*' "$ENV_FILE" | tr -d '"\r')
 CONTAINER="${PG_CONTAINER:-sakura-postgres}"
 BACKUP_DIR="${BACKUP_DIR:-_backups}"
 KEEP_DAYS="${KEEP_DAYS:-7}"
@@ -135,7 +138,7 @@ echo "✅ 备份完成: $OUT_FILE ($SIZE)"
 # .env.prod 读取函数 (上传块与远端清理块共用; 必须定义在两者之前)
 # WHY: grep 变量缺失时返回 1, 在 set -e + 命令替换下会直接终止脚本 —
 #   用 "|| true" 包裹后再取默认值, 让缺省配置正确回退。
-read_env_var() { { grep -oP "^$1=\\K.*" "$ENV_FILE" 2>/dev/null || true; } | tr -d '"'; }
+read_env_var() { { grep -oP "^$1=\\K.*" "$ENV_FILE" 2>/dev/null || true; } | tr -d '"\r'; }
 
 if [ -n "$VERIFY" ]; then
     echo "==> 校验归档可读 (pg_restore -l)..."

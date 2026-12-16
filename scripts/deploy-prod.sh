@@ -154,8 +154,9 @@ elif command -v powershell >/dev/null 2>&1; then PS_BIN=powershell
 fi
 if [ -n "$PS_BIN" ]; then
     # 库名/用户取本次实际使用的 env 文件 (兼容 .env.prod 与历史 .env)
-    PG_DB_V=$(grep -oP '^POSTGRES_DB=\K.*' "$ENV_FILE" | tr -d '"')
-    PG_USER_V=$(grep -oP '^POSTGRES_USER=\K.*' "$ENV_FILE" | tr -d '"')
+    # fix(2026-12-16): .env.prod 为 CRLF, 去尾部 \r 传给 PowerShell schema 闸门
+    PG_DB_V=$(grep -oP '^POSTGRES_DB=\K.*' "$ENV_FILE" | tr -d '"\r')
+    PG_USER_V=$(grep -oP '^POSTGRES_USER=\K.*' "$ENV_FILE" | tr -d '"\r')
     if "$PS_BIN" -NoProfile -ExecutionPolicy Bypass -File scripts/preflight-schema-check.ps1 -Database "$PG_DB_V" -User "$PG_USER_V"; then
         echo "    [OK] schema 闸门通过"
     else

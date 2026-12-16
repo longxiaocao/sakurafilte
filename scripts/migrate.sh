@@ -25,12 +25,13 @@ cd "$(dirname "$0")/.."
 # --- 读取连接信息 ---
 ENV_FILE=".env.prod"
 if [ -f "$ENV_FILE" ]; then
-    PG_USER=$(grep -oP '^POSTGRES_USER=\K.*' "$ENV_FILE" | tr -d '"')
-    PG_DB=$(grep -oP '^POSTGRES_DB=\K.*' "$ENV_FILE" | tr -d '"')
-    PG_PASS=$(grep -oP '^POSTGRES_PASSWORD=\K.*' "$ENV_FILE" | tr -d '"')
+    # fix(2026-12-16): .env.prod 为 CRLF, 必须去掉尾部 \r, 否则容器里 psql 找不到 "postgres\r" 角色
+    PG_USER=$(grep -oP '^POSTGRES_USER=\K.*' "$ENV_FILE" | tr -d '"\r')
+    PG_DB=$(grep -oP '^POSTGRES_DB=\K.*' "$ENV_FILE" | tr -d '"\r')
+    PG_PASS=$(grep -oP '^POSTGRES_PASSWORD=\K.*' "$ENV_FILE" | tr -d '"\r')
     # 2026-10-03: 镜像 tag 改为不可变标识后, docker-compose.prod.yml 里是 ${API_IMAGE_TAG} 变量,
     #   无法再用 grep 直接解析字面量 tag → 改为从 env 文件读取同一变量 (单一来源)。
-    API_IMAGE_TAG=$(grep -oP '^API_IMAGE_TAG=\K.*' "$ENV_FILE" | tr -d '"' || true)
+    API_IMAGE_TAG=$(grep -oP '^API_IMAGE_TAG=\K.*' "$ENV_FILE" | tr -d '"\r' || true)
 else
     PG_USER="${PG_USER:-sakura}"
     PG_DB="${PG_DB:-sakurafilter}"
