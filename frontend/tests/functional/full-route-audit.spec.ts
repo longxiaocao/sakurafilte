@@ -119,7 +119,11 @@ async function auditRoute(
       issues.push({ route, kind: 'REDIRECT', detail: `被重定向到 /login (鉴权/守卫异常)` })
     }
 
-    const bodyText = (await page.locator('body').innerText()).trim()
+    // fix(2026-12-16): /admin/products/:id/edit 在 Element Plus 大表单下
+    //   locator('body').innerText() 会卡在 Playwright 可操作性等待 (10s 超时),
+    //   而 DOM 早已 ready、document.body.innerText 立即可读 (实测 186 字符)。
+    //   全路由审计只需读取整页文本, 用 evaluate 直取 DOM 避免定位器等待。
+    const bodyText = (await page.evaluate(() => document.body?.innerText ?? '')).trim()
 
     // 3. 白屏
     if (bodyText.length < 10) {
