@@ -72,3 +72,22 @@ test('联想候选必须都能按其字段搜索到结果', async ({ request }) 
     `以下联想候选按同一字段搜索返回 0 条 —— 客户会认为联想是假的：\n${misses.join('\n')}`
   ).toEqual([])
 })
+
+// 脏 engine_brand 不得出现在客户联想 (2026-12-17 上游清洗回归门禁)
+//   客户源 Excel "Engine brand" 列曾混入 ISO 日期/排放标准/发动机型号错位值,
+//   经 ETL 进入 typeahead_dict 后客户输入前缀就会看到假品牌。ETL 已加 SanitizeEngineBrand
+//   拦截, 此断言确保历史脏值不会因重导/回填再次出现在 engine-brand 联想里。
+test('engine-brand 联想不得包含已知非品牌脏值', async ({ request }) => {
+  const DIRTY = ['2024-01-01', '97/68 Ec', '0Hv', '2.7T', '404J-E22T', '49 Awf', '4Jj1-Tc']
+  const leaked: string[] = []
+  for (const value of DIRTY) {
+    const res = await request.get(
+      `${BASE}/api/public/oem-catalog/typeahead?field=engine-brand&q=${encodeURIComponent(value)}&limit=50`
+    )
+    if (res.status() !== 200) continue
+    const body = await res.json()
+    const items: string[] = (body.items ?? []).filter((x: unknown) => typeof x === 'string')
+    if (items.some((x) => x.toLowerCase() === value.toLowerCase())) leaked.push(value)
+  }
+  expect(leaked, `engine-brand 联想泄露了非品牌脏值: ${leaked.join(', ')}`).toEqual([])
+})

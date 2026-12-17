@@ -2741,6 +2741,34 @@ public class EtlImportService
             ? SakuraFilter.Core.Validation.StringSanitizer.StripControlChars(v.GetString())
             : null;
 
+    /// <summary>
+    /// engine_brand 上游清洗 (2026-12-17): 客户源 Excel 机型区 "Engine brand" 列混入非品牌值
+    ///   (ISO 日期 2024-01-01 / 排放标准 97/68 Ec / 发动机型号错位 4Jj1-Tc 等),
+    ///   这些值经 ETL 进入 machine_applications → typeahead_dict(客户联想可见) → dict_engine。
+    ///   此函数在 WriteAppStageRowAsync 写库前拦截, 命中则返回 null (该字段留空, 不删记录)。
+    /// 规则经生产库全量验证: 446 个 distinct 值中精确命中 7 组 45 行, 正常品牌零误伤。
+    ///   1) ISO 日期 ^\d{4}-\d{2}-\d{2}$
+    ///   2) 排放标准 ^\d+/\d+\s*ec$
+    ///   3) 已知型号错位黑名单 (精确值)
+    /// WHY 不用宽泛正则: engine_brand 合法值含数字/斜杠 (如 "Cummins QSB6.7"), 宽泛规则会误伤。
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex IsoDateBrandRegex =
+        new(@"^\d{4}-\d{2}-\d{2}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex EmissionStdBrandRegex =
+        new(@"^\d+/\d+\s*ec$", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private static readonly HashSet<string> MisplacedEngineBrands =
+        new(StringComparer.OrdinalIgnoreCase) { "0Hv", "2.7T", "404J-E22T", "49 Awf", "4Jj1-Tc" };
+
+    private static string? SanitizeEngineBrand(string? brand)
+    {
+        if (string.IsNullOrWhiteSpace(brand)) return null;
+        var v = brand.Trim();
+        if (IsoDateBrandRegex.IsMatch(v)) return null;
+        if (EmissionStdBrandRegex.IsMatch(v)) return null;
+        if (MisplacedEngineBrands.Contains(v)) return null;
+        return v;
+    }
+
     private static string? GetRawStringOrNull(JsonElement e, string rawProp, string numericProp)
     {
         if (e.TryGetProperty(rawProp, out var raw) && raw.ValueKind is JsonValueKind.String or JsonValueKind.Number)
@@ -2871,7 +2899,7 @@ public class EtlImportService
         await writer.WriteAsync(brand, NpgsqlDbType.Varchar, ct);
         await writer.WriteAsync(model, NpgsqlDbType.Varchar, ct);
         await WriteNullableStringAsync(writer, GetStringOrNull(doc, "model_name"), ct);
-        await WriteNullableStringAsync(writer, GetStringOrNull(doc, "engine_brand"), ct);
+        await WriteNullableStringAsync(writer, SanitizeEngineBrand(GetStringOrNull(doc, "engine_brand")), ct);
         await WriteNullableStringAsync(writer, GetStringOrNull(doc, "engine_type"), ct);
         await WriteNullableStringAsync(writer, GetStringOrNull(doc, "engine_energy"), ct);
         await WriteNullableDateAsync(writer, GetDateOrNull(doc, "production_date_start"), ct);
