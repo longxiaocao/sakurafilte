@@ -880,17 +880,22 @@ public class AdminProductImageServiceTests
         var deleteCallCount = 0;
         storageMock.Setup(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("S3 永久不可用"))
-            .Callback(() => deleteCallCount++);
+            .Callback(() => Interlocked.Increment(ref deleteCallCount));
         var sut = CreateSut(db, storageMock: storageMock);
 
         // Act: 覆盖上传 (触发删旧 key)
         await sut.UploadAsync("MR000001", "detail", null, slot: 3,
             CreateImageStream(), "image/png", "tester");
 
-        // Assert: 等待 fire-and-forget 完成 (1s + 2s + 4s + 4 次调用)
-        //   WHY 等待 8s: 第 1 次失败 + Task.Delay(1000) + 第 2 次失败 + Task.Delay(2000)
-        //                + 第 3 次失败 + Task.Delay(4000) + 第 4 次失败 (最终 LogError)
-        await Task.Delay(8000);
+        // Assert: 轮询等待 fire-and-forget 完成 (退避 1s + 2s + 4s = 共 7s, 4 次调用)
+        //   WHY 不用固定 Task.Delay(8000): CI 共享 runner 负载高时定时器调度会延迟,
+        //   8s 边界处第 4 次调用可能尚未发生 → 偶发 found 3 的假失败 (2026-12-17 CI 实测)。
+        //   改为轮询: 达到 4 次立即返回 (正常 ~7s), 上限 20s 兜底, 兼顾稳定与速度。
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (deleteCallCount < 4 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100);
+        }
         deleteCallCount.Should().Be(4, "1 初次失败 + 3 次重试均失败 = 共 4 次调用");
 
         // 注: LogError 的验证需要 ILogger Mock, 此处仅验证调用次数 (核心重试逻辑)
