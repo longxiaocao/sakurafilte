@@ -101,7 +101,7 @@ jobs:
             throw "perf stack not ready (backend=$be frontend=$fe). Start F:/sakurafilter-perf backend and Vite 5175 first."
           }
 
-      - name: Read-only audits (i18n / viewport / ops tabs / machine-type filter / deep flow)
+      - name: Read-only audits (i18n / viewport / ops tabs / machine-type filter / full-route / interaction / UI walkthrough / deep flow)
         shell: powershell
         working-directory: frontend
         run: |
@@ -112,6 +112,9 @@ jobs:
             tests/functional/machine-type-filter-audit.spec.ts `
             tests/functional/search-match-visibility.spec.ts `
             tests/functional/typeahead-search-consistency.spec.ts `
+            tests/functional/full-route-audit.spec.ts `
+            tests/functional/interaction-audit.spec.ts `
+            tests/functional/ui-walkthrough.spec.ts `
             tests/e2e/deep-flow.spec.ts `
             --project=chromium --reporter=line
 
