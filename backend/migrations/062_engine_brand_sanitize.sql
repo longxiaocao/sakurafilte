@@ -1,4 +1,4 @@
--- 幂等可重跑: CREATE OR REPLACE FUNCTION + DROP/CREATE TRIGGER
+-- idempotent 幂等可重跑: CREATE OR REPLACE FUNCTION + DROP/CREATE TRIGGER
 -- 2026-12-17: engine_brand 上游清洗 (客户可见联想的脏品牌治理)
 --
 -- 背景: 客户源 Excel 机型区 "Engine brand" 列混入非品牌值
