@@ -71,7 +71,7 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
             var client = host.GetTestClient();
 
             using var d4Response = await client.GetAsync(
-                "/api/admin/oem-catalog/product-management?d4Min=42&d4Max=42&sizeTolerance=1&page=1&pageSize=50");
+                "/api/admin/oem-catalog/product-management?d4=42&sizeTolerance=1&page=1&pageSize=50");
             d4Response.StatusCode.Should().Be(HttpStatusCode.OK);
             using var d4Body = JsonDocument.Parse(await d4Response.Content.ReadAsStringAsync());
             d4Body.RootElement.GetProperty("total").GetInt64().Should().Be(1);
@@ -80,7 +80,7 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
             d4Item.GetProperty("d4Mm").GetDecimal().Should().Be(42m);
 
             using var h4Response = await client.GetAsync(
-                "/api/admin/oem-catalog/product-management?h4Min=55&h4Max=55&sizeTolerance=1&page=1&pageSize=50");
+                "/api/admin/oem-catalog/product-management?h4=55&sizeTolerance=1&page=1&pageSize=50");
             h4Response.StatusCode.Should().Be(HttpStatusCode.OK);
             using var h4Body = JsonDocument.Parse(await h4Response.Content.ReadAsStringAsync());
             h4Body.RootElement.GetProperty("total").GetInt64().Should().Be(1);
@@ -98,7 +98,7 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
             mediaModelItem.GetProperty("mediaModel").GetString().Should().Be("Element-22");
 
             using var outsideTolerance = await client.GetAsync(
-                "/api/admin/oem-catalog/product-management?d4Min=40&d4Max=40&sizeTolerance=1&page=1&pageSize=50");
+                "/api/admin/oem-catalog/product-management?d4=40&sizeTolerance=1&page=1&pageSize=50");
             using var outsideBody = JsonDocument.Parse(await outsideTolerance.Content.ReadAsStringAsync());
             outsideBody.RootElement.GetProperty("items").EnumerateArray()
                 .Should().NotContain(item => item.GetProperty("oemNoDisplay").GetString() == oemNo1);
