@@ -158,6 +158,8 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
   test('5b. 批量查询未匹配项打开完整产品新建表单', async ({ page }) => {
     await injectZhLocale(page)
     await injectAdminNavigationState(page)
+    await page.route('**/api/admin/oem-catalog/product-management**', async (route) =>
+      route.fulfill({ json: { page: 1, pageSize: 50, total: 0, items: [] } }))
     await page.route('**/api/public/search/batch-oem', async (route) => {
       await route.fulfill({
         status: 200,
@@ -173,7 +175,7 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
         })
       })
     })
-    await page.goto(`${BASE}/search/aggregate`, { waitUntil: 'domcontentloaded', timeout: 40000 })
+    await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 40000 })
     await page.getByRole('button', { name: '批量粘贴', exact: true }).click()
     await page.locator('.el-dialog textarea').fill('MATCHED-001\nUNMATCHED-001')
     await page.getByRole('button', { name: '查询', exact: true }).click()
@@ -364,32 +366,37 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await expect.poll(() => searchBodies.at(-1)?.machineBrand).toBe('JOHN DEERE')
   })
 
-  test('10. 批量粘贴 → 查询 → 点击命中行 → 跳正确详情 URL', async ({ page }) => {
-    // 🔧 fix(2026-08-23 走查回归防护): 曾踩坑 — 批量结果点击行用 row.oem2 作主键,
-    //   跳 /seo/FRA-53205 (xrefs 另一条 oem_2) → 404; 必须用 row.oem (用户查询的 OEM)。
-    //   本测试断言跳转 URL 包含 /seo/SO%201208 (用户输入的 OEM), 防止回退。
+  test('10. 后台批量粘贴 → 命中行定位 → 用用户输入的 OEM 过滤列表', async ({ page }) => {
+    // 迁移回归防护: 批量结果「定位」必须用 row.oem (用户查询的 OEM)，而不是 row.oem2 (交叉号)。
     await injectZhLocale(page)
-    await page.goto(`${BASE}/search`, { waitUntil: 'domcontentloaded', timeout: 40000 })
+    await injectAdminNavigationState(page)
+    const listUrls: string[] = []
+    await page.route('**/api/admin/oem-catalog/product-management**', async (route) => {
+      listUrls.push(route.request().url())
+      await route.fulfill({ json: { page: 1, pageSize: 50, total: 0, items: [] } })
+    })
+    await page.route('**/api/public/search/batch-oem', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          total: 1, hits: 1, miss: 0,
+          results: [{ oem: 'SO 1208', hit: true, productId: 42, oemBrand: 'TEST', productName1: 'Air Filter', oem2: 'FRA-53205' }]
+        })
+      })
+    })
+    await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 40000 })
     await page.getByRole('button', { name: '批量粘贴', exact: true }).click()
     const textarea = page.locator('.el-dialog textarea')
     await textarea.waitFor({ timeout: 5000 })
-    // 生产库当前可命中的 OEM3；U0000014 已不在现有数据集中。
     await textarea.fill('SO 1208')
     await page.getByRole('button', { name: '查询', exact: true }).click()
-    const row = page.locator('.el-dialog .el-table__row').first()
-    try {
-      await row.waitFor({ timeout: 8000 })
-    } catch {
-      // CI 空库/演示数据无此 OEM 时跳过 (与既有用例模式一致, 只验证流程不失败)
-      await page.screenshot({ path: 'test-results/e2e-batch-skip.png' })
-      return
-    }
-    await row.click()
-    // 等待详情页导航完成
-    await page.waitForURL(/\/seo\//, { timeout: 5000 })
-    const url = page.url()
-    // 关键断言: 必须落在用户查询的 OEM 上 (不能是 row.oem2 的 FRA-53205)
-    expect(decodeURIComponent(url)).toContain('/seo/SO 1208')
-    await page.screenshot({ path: 'test-results/e2e-batch-detail.png' })
+    await expect(page.getByTestId('batch-hit-cards')).toBeVisible()
+    await page.getByTestId('batch-locate-btn').first().click()
+    // 关键断言: 必须用用户输入的 SO 1208，而不是 row.oem2 的 FRA-53205
+    await expect.poll(
+      () => listUrls.some((u) => new URL(u).searchParams.get('q') === 'SO 1208'),
+      { message: '未观察到按 SO 1208 过滤的列表请求', timeout: 8000 }
+    ).toBe(true)
   })
 })

@@ -4,15 +4,25 @@ import path from 'node:path'
 
 const read = (relative: string) => fs.readFileSync(path.resolve(__dirname, '../..', relative), 'utf8')
 
-describe('批量粘贴结果与快捷新建', () => {
+describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页）', () => {
   const view = read('src/views/public/AggregateSearchView.vue')
+  const admin = read('src/views/admin/AdminProductsView.vue')
   const form = read('src/views/admin/AdminProductFormView.vue')
+
+  it('批量粘贴已从公开 Product 页移除，并迁移到后台产品管理页', () => {
+    expect(view).not.toContain('openBatchSearch')
+    expect(view).not.toContain('data-testid="batch-results-section"')
+    expect(view).not.toContain("t('pub.batchPaste')")
+    expect(admin).toContain('data-testid="admin-batch-paste-btn"')
+    expect(admin).toContain('searchApi.batchOem')
+    expect(admin).toContain("t('pub.batchPaste')")
+  })
 
   it('命中区在未匹配区之上，且共用同一结果容器', () => {
     // 覆盖: AC-8 命中在上、未匹配在下
-    const sectionIndex = view.indexOf('data-testid="batch-results-section"')
-    const hitIndex = view.indexOf('data-testid="batch-hit-section"')
-    const missIndex = view.indexOf('data-testid="batch-miss-section"')
+    const sectionIndex = admin.indexOf('data-testid="batch-results-section"')
+    const hitIndex = admin.indexOf('data-testid="batch-hit-section"')
+    const missIndex = admin.indexOf('data-testid="batch-miss-section"')
     expect(sectionIndex).toBeGreaterThan(-1)
     expect(hitIndex).toBeGreaterThan(sectionIndex)
     expect(missIndex).toBeGreaterThan(hitIndex)
@@ -20,27 +30,26 @@ describe('批量粘贴结果与快捷新建', () => {
 
   it('未匹配表格列与统计摘要稳定', () => {
     // 覆盖: AC-8 表格列稳定、摘要紧凑
-    const missBlock = view.slice(view.indexOf('data-testid="batch-miss-section"'))
+    const missBlock = admin.slice(admin.indexOf('data-testid="batch-miss-section"'))
     // 🔧 fix(i18n): 列文案改走 t(), 断言 key 而非硬编码中文
     expect(missBlock).toContain('prop="oem"')
     expect(missBlock).toContain("t('pub.oemNo')")
     expect(missBlock).toContain("t('pub.status')")
     expect(missBlock).toContain('data-testid="quick-add-btn"')
-    expect(view).toContain("t('pub.batchSummary'")
+    expect(admin).toContain("t('pub.batchSummary'")
   })
 
-  it('清空按钮清理批量上下文并移除持久化快照', () => {
-    // 覆盖: AC-8 清空后批量结果、统计与返回上下文全部清除
-    const clearBlock = view.slice(view.indexOf('function clearBatch'), view.indexOf('function persistBatchState'))
+  it('清空按钮清理批量上下文', () => {
+    // 覆盖: AC-8 清空后批量结果、统计全部清除
+    const clearBlock = admin.slice(admin.indexOf('function clearBatch'), admin.indexOf('function locateBatchHit'))
     expect(clearBlock).toContain('batchResults.value = []')
     expect(clearBlock).toContain('batchTotal.value = 0')
-    expect(clearBlock).toContain('sessionStorage.removeItem(batchStateKey)')
-    expect(view).toContain('data-testid="batch-clear-btn"')
+    expect(admin).toContain('data-testid="batch-clear-btn"')
   })
 
   it('快捷新建复用完整产品表单并保持 MR.1 为空且不可编辑', () => {
     // 覆盖: AC-9 完整字段与图片在同一流程内
-    const dialog = view.slice(view.indexOf('v-model="quickAddVisible"'))
+    const dialog = admin.slice(admin.indexOf('v-model="quickAddVisible"'))
     expect(dialog).toContain('<AdminProductFormView')
     expect(dialog).toContain('embedded')
     expect(dialog).toContain(':initial-oem="quickAddSourceOem"')
@@ -49,6 +58,15 @@ describe('批量粘贴结果与快捷新建', () => {
     // 图片槽位随完整表单一起提供，不允许另开页面
     expect(form).toContain('imageApi')
     expect(form).toContain('images.value[1]')
+  })
+
+  it('产品管理页 OEM Brand / OEM NO 3 按配对结果展示且尺寸为单值 ± 容差', () => {
+    expect(admin).toContain('usePairedOemRefs(row)')
+    expect(admin).toContain('ref.oemBrand')
+    expect(admin).toContain('ref.oemNo3')
+    expect(admin).not.toContain('advFilter.d1Min')
+    expect(admin).not.toContain('advFilter.d4Max')
+    expect(admin).toContain("['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4']")
   })
 
   it('正式数据缺少 OEM NO.2 时显示不可用说明且不提交筛选值', () => {

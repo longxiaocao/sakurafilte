@@ -379,6 +379,8 @@ export interface ProductListItem {
   oemNoDisplay: string
   oemBrand?: string
   oemNo3?: string
+  // 与本次搜索词命中的「品牌↔号码」配对（客户输入一个 OEM 号时只显示对应的一对）
+  oemRefs?: Array<{ oemBrand?: string | null; oemNo3?: string | null }>
   productName1?: string
   productName2?: string
   mr1?: string
@@ -593,22 +595,15 @@ export interface AdminSearchRequest {
   efficiency1?: string
   oem2Batch?: string
   oem3Batch?: string
-  d1Min?: number
-  d1Max?: number
-  d2Min?: number
-  d2Max?: number
-  d3Min?: number
-  d3Max?: number
-  d4Min?: number
-  d4Max?: number
-  h1Min?: number
-  h1Max?: number
-  h2Min?: number
-  h2Max?: number
-  h3Min?: number
-  h3Max?: number
-  h4Min?: number
-  h4Max?: number
+  // 统一「单值 ± sizeTolerance」模型，不再区分 MIN/MAX
+  d1?: number
+  d2?: number
+  d3?: number
+  d4?: number
+  h1?: number
+  h2?: number
+  h3?: number
+  h4?: number
   d7Thread?: string
   d8Thread?: string
   sizeTolerance?: number

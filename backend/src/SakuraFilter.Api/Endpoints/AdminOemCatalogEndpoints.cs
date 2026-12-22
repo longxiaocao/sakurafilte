@@ -216,14 +216,8 @@ public static class AdminOemCatalogEndpoints
             string? d8Thread,
             string? type,
             int? sizeTolerance,
-            decimal? d1Min, decimal? d1Max,
-            decimal? d2Min, decimal? d2Max,
-            decimal? d3Min, decimal? d3Max,
-            decimal? d4Min, decimal? d4Max,
-            decimal? h1Min, decimal? h1Max,
-            decimal? h2Min, decimal? h2Max,
-            decimal? h3Min, decimal? h3Max,
-            decimal? h4Min, decimal? h4Max,
+            decimal? d1, decimal? d2, decimal? d3, decimal? d4,
+            decimal? h1, decimal? h2, decimal? h3, decimal? h4,
             int page, int pageSize,
             NpgsqlDataSource dataSource,
             CancellationToken ct) =>
@@ -249,17 +243,7 @@ public static class AdminOemCatalogEndpoints
             var d8Filter = NormalizeManagementSearch(d8Thread);
             var category = string.IsNullOrWhiteSpace(type) ? null : type.Trim().ToLowerInvariant();
             var tolerance = sizeTolerance is 1 or 5 or 10 ? sizeTolerance.Value : 5;
-            string? invalidRange =
-                IsInvalidSizeRange(d1Min, d1Max) ? "D1" :
-                IsInvalidSizeRange(d2Min, d2Max) ? "D2" :
-                IsInvalidSizeRange(d3Min, d3Max) ? "D3" :
-                IsInvalidSizeRange(d4Min, d4Max) ? "D4" :
-                IsInvalidSizeRange(h1Min, h1Max) ? "H1" :
-                IsInvalidSizeRange(h2Min, h2Max) ? "H2" :
-                IsInvalidSizeRange(h3Min, h3Max) ? "H3" :
-                IsInvalidSizeRange(h4Min, h4Max) ? "H4" : null;
-            if (invalidRange is not null)
-                return Results.BadRequest(new { code = "SIZE_RANGE_INVALID", detail = $"尺寸范围无效：{invalidRange} 最小值不能大于最大值" });
+            // 客户统一为「单值 ± 容差」模型：不再区分 MIN/MAX，也无需 min>max 校验。
             const string whereSql = """
                 WHERE (@query IS NULL OR regexp_replace(lower(p.oem_no_1_display), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
                     OR regexp_replace(lower(p.oem_no_1_normalized), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
@@ -287,22 +271,14 @@ public static class AdminOemCatalogEndpoints
                   AND (@d7 IS NULL OR regexp_replace(lower(e.effective_spec_payload->>'d7'), '[^[:alnum:]]', '', 'g') LIKE '%' || @d7 || '%')
                   AND (@d8 IS NULL OR regexp_replace(lower(e.effective_spec_payload->>'d8'), '[^[:alnum:]]', '', 'g') LIKE '%' || @d8 || '%')
                   AND (@category IS NULL OR p.product_category = @category)
-                  AND (@d1_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd1') >= @d1_min - @tolerance)
-                  AND (@d1_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd1') <= @d1_max + @tolerance)
-                  AND (@d2_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd2') >= @d2_min - @tolerance)
-                  AND (@d2_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd2') <= @d2_max + @tolerance)
-                  AND (@d3_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd3') >= @d3_min - @tolerance)
-                  AND (@d3_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd3') <= @d3_max + @tolerance)
-                  AND (@d4_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd4') >= @d4_min - @tolerance)
-                  AND (@d4_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd4') <= @d4_max + @tolerance)
-                  AND (@h1_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h1') >= @h1_min - @tolerance)
-                  AND (@h1_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h1') <= @h1_max + @tolerance)
-                  AND (@h2_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h2') >= @h2_min - @tolerance)
-                  AND (@h2_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h2') <= @h2_max + @tolerance)
-                  AND (@h3_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h3') >= @h3_min - @tolerance)
-                  AND (@h3_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h3') <= @h3_max + @tolerance)
-                  AND (@h4_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h4') >= @h4_min - @tolerance)
-                  AND (@h4_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h4') <= @h4_max + @tolerance)
+                  AND (@d1 IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd1') BETWEEN @d1 - @tolerance AND @d1 + @tolerance)
+                  AND (@d2 IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd2') BETWEEN @d2 - @tolerance AND @d2 + @tolerance)
+                  AND (@d3 IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd3') BETWEEN @d3 - @tolerance AND @d3 + @tolerance)
+                  AND (@d4 IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd4') BETWEEN @d4 - @tolerance AND @d4 + @tolerance)
+                  AND (@h1 IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h1') BETWEEN @h1 - @tolerance AND @h1 + @tolerance)
+                  AND (@h2 IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h2') BETWEEN @h2 - @tolerance AND @h2 + @tolerance)
+                  AND (@h3 IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h3') BETWEEN @h3 - @tolerance AND @h3 + @tolerance)
+                  AND (@h4 IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h4') BETWEEN @h4 - @tolerance AND @h4 + @tolerance)
                 """;
             var fromSql = $"""
                 FROM catalog.oem_products p
@@ -327,8 +303,7 @@ public static class AdminOemCatalogEndpoints
             var countSql = "SELECT COUNT(*) " + fromSql;
             await using var countCommand = dataSource.CreateCommand(countSql);
             AddManagementFilters(countCommand, query, productName, productName2Filter, brand, no3, machineBrandFilter, machineModelFilter, modelNameFilter, engineBrandFilter, engineTypeFilter,
-                mediaFilter, mediaModelFilter, sealingMaterialFilter, efficiency1Filter, d7Filter, d8Filter, category, tolerance, d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,
-                h1Min, h1Max, h2Min, h2Max, h3Min, h3Max, h4Min, h4Max);
+                mediaFilter, mediaModelFilter, sealingMaterialFilter, efficiency1Filter, d7Filter, d8Filter, category, tolerance, d1, d2, d3, d4, h1, h2, h3, h4);
             var total = (long)(await countCommand.ExecuteScalarAsync(ct) ?? 0L);
 
             // 无筛选时先按主键取页，避免为深分页的全部产品逐行构造合并 JSON。
@@ -338,10 +313,8 @@ public static class AdminOemCatalogEndpoints
                 || modelNameFilter is not null || engineBrandFilter is not null || engineTypeFilter is not null
                 || mediaFilter is not null || mediaModelFilter is not null || sealingMaterialFilter is not null
                 || efficiency1Filter is not null || d7Filter is not null || d8Filter is not null || category is not null
-                || d1Min is not null || d1Max is not null || d2Min is not null || d2Max is not null
-                || d3Min is not null || d3Max is not null || d4Min is not null || d4Max is not null
-                || h1Min is not null || h1Max is not null || h2Min is not null || h2Max is not null
-                || h3Min is not null || h3Max is not null || h4Min is not null || h4Max is not null;
+                || d1 is not null || d2 is not null || d3 is not null || d4 is not null
+                || h1 is not null || h2 is not null || h3 is not null || h4 is not null;
             var itemsSql = hasManagementFilters
                 ? BuildProductManagementItemsSql(fromSql)
                 : BuildProductManagementItemsSqlFastPath();
@@ -349,8 +322,7 @@ public static class AdminOemCatalogEndpoints
             if (hasManagementFilters)
             {
                 AddManagementFilters(command, query, productName, productName2Filter, brand, no3, machineBrandFilter, machineModelFilter, modelNameFilter, engineBrandFilter, engineTypeFilter,
-                    mediaFilter, mediaModelFilter, sealingMaterialFilter, efficiency1Filter, d7Filter, d8Filter, category, tolerance, d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,
-                    h1Min, h1Max, h2Min, h2Max, h3Min, h3Max, h4Min, h4Max);
+                    mediaFilter, mediaModelFilter, sealingMaterialFilter, efficiency1Filter, d7Filter, d8Filter, category, tolerance, d1, d2, d3, d4, h1, h2, h3, h4);
             }
             command.Parameters.AddWithValue("limit", normalizedPageSize);
             command.Parameters.AddWithValue("offset", offset);
@@ -373,7 +345,10 @@ public static class AdminOemCatalogEndpoints
                     d8Thread = reader.IsDBNull(15) ? null : reader.GetString(15),
                     media = reader.IsDBNull(16) ? null : reader.GetString(16),
                     mediaModel = reader.IsDBNull(17) ? null : reader.GetString(17),
-                    updatedAt = reader.GetDateTime(18), isCatalog = true
+                    updatedAt = reader.GetDateTime(18), isCatalog = true,
+                    // 客户按单个 OEM 号检索时，oemRefs 仅含与本次搜索词命中的「品牌↔号码」配对，
+                    // 保证一对一的所见即所搜；无搜索词时保留全量交叉引用供管理视角查看。
+                    oemRefs = ReadJson(reader, 19)
                 });
             }
 
@@ -870,9 +845,11 @@ public static class AdminOemCatalogEndpoints
         )
         SELECT page.id, page.oem_no_1_display,
                (SELECT string_agg(DISTINCT x.oem_brand, ', ' ORDER BY x.oem_brand)
-                FROM catalog.oem_cross_references x WHERE x.oem_product_id = page.id AND x.oem_brand IS NOT NULL),
+                FROM catalog.oem_cross_references x WHERE x.oem_product_id = page.id AND x.oem_brand IS NOT NULL
+                 AND (@query IS NULL OR regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%')),
                (SELECT string_agg(DISTINCT x.oem_no_3, ', ' ORDER BY x.oem_no_3)
-                FROM catalog.oem_cross_references x WHERE x.oem_product_id = page.id AND x.oem_no_3 IS NOT NULL),
+                FROM catalog.oem_cross_references x WHERE x.oem_product_id = page.id AND x.oem_no_3 IS NOT NULL
+                 AND (@query IS NULL OR regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%')),
                page.effective_product_names->>0 AS product_name_1,
                page.product_category,
                catalog.spec_number(page.effective_spec_payload, 'd1'), catalog.spec_number(page.effective_spec_payload, 'd2'),
@@ -881,7 +858,12 @@ public static class AdminOemCatalogEndpoints
                catalog.spec_number(page.effective_spec_payload, 'h3'), catalog.spec_number(page.effective_spec_payload, 'h4'),
                page.effective_spec_payload->>'d7', page.effective_spec_payload->>'d8',
                page.effective_spec_payload->>'media', page.effective_spec_payload->>'media_model',
-               page.updated_at
+               page.updated_at,
+               (SELECT COALESCE(jsonb_agg(jsonb_build_object('oemBrand', x.oem_brand, 'oemNo3', x.oem_no_3)
+                                          ORDER BY x.oem_brand, x.oem_no_3), '[]'::jsonb)::text
+                FROM catalog.oem_cross_references x
+                WHERE x.oem_product_id = page.id
+                  AND (@query IS NULL OR regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'))
         FROM page
         ORDER BY page.oem_no_1_normalized;
         """;
@@ -926,7 +908,11 @@ public static class AdminOemCatalogEndpoints
                catalog.spec_number(page.effective_spec_payload, 'h3'), catalog.spec_number(page.effective_spec_payload, 'h4'),
                page.effective_spec_payload->>'d7', page.effective_spec_payload->>'d8',
                page.effective_spec_payload->>'media', page.effective_spec_payload->>'media_model',
-               page.updated_at
+               page.updated_at,
+               (SELECT COALESCE(jsonb_agg(jsonb_build_object('oemBrand', x.oem_brand, 'oemNo3', x.oem_no_3)
+                                          ORDER BY x.oem_brand, x.oem_no_3), '[]'::jsonb)::text
+                FROM catalog.oem_cross_references x
+                WHERE x.oem_product_id = page.id)
         FROM page
         ORDER BY page.oem_no_1_normalized;
         """;
@@ -966,9 +952,6 @@ public static class AdminOemCatalogEndpoints
     /// 仅当两端都给出且最小值大于最大值时才视为无效范围；单边范围是合法查询条件。
     /// 公开供契约测试直接验证。
     /// </summary>
-    public static bool IsInvalidSizeRange(decimal? min, decimal? max) =>
-        min.HasValue && max.HasValue && min.Value > max.Value;
-
     // 公开供契约测试直接验证：特殊字符必须在进入 LIKE 模式前被剥离。
     public static string? NormalizeManagementSearch(string? value)
     {
@@ -994,10 +977,8 @@ public static class AdminOemCatalogEndpoints
         string? machineBrand, string? machineModel, string? modelName, string? engineBrand, string? engineType,
         string? media, string? mediaModel, string? sealingMaterial, string? efficiency1, string? d7, string? d8,
         string? category, int tolerance,
-        decimal? d1Min, decimal? d1Max, decimal? d2Min, decimal? d2Max,
-        decimal? d3Min, decimal? d3Max, decimal? d4Min, decimal? d4Max,
-        decimal? h1Min, decimal? h1Max, decimal? h2Min, decimal? h2Max,
-        decimal? h3Min, decimal? h3Max, decimal? h4Min, decimal? h4Max)
+        decimal? d1, decimal? d2, decimal? d3, decimal? d4,
+        decimal? h1, decimal? h2, decimal? h3, decimal? h4)
     {
         AddTextParameter(command, "query", query);
         AddTextParameter(command, "product_name", productName);
@@ -1017,10 +998,8 @@ public static class AdminOemCatalogEndpoints
         AddTextParameter(command, "d8", d8);
         AddTextParameter(command, "category", category);
         command.Parameters.AddWithValue("tolerance", tolerance);
-        decimal?[] values = [d1Min, d1Max, d2Min, d2Max, d3Min, d3Max, d4Min, d4Max,
-            h1Min, h1Max, h2Min, h2Max, h3Min, h3Max, h4Min, h4Max];
-        string[] names = ["d1_min", "d1_max", "d2_min", "d2_max", "d3_min", "d3_max", "d4_min", "d4_max",
-            "h1_min", "h1_max", "h2_min", "h2_max", "h3_min", "h3_max", "h4_min", "h4_max"];
+        decimal?[] values = [d1, d2, d3, d4, h1, h2, h3, h4];
+        string[] names = ["d1", "d2", "d3", "d4", "h1", "h2", "h3", "h4"];
         for (var i = 0; i < names.Length; i++)
             command.Parameters.AddWithValue(names[i], NpgsqlDbType.Numeric, (object?)values[i] ?? DBNull.Value);
     }

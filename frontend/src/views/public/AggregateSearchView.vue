@@ -7,14 +7,14 @@
 //   - _formatted 高亮渲染 (sanitizeFormatted 双保险, 只允许 <mark> 标签)
 //   - 500ms 防抖 + AbortController 取消前序请求 (复用 PublicSearchView 模式)
 //   - Musk 风格极简: 纯黑白 + 1px 细线 + 8px 网格 + 无阴影
-import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 // V24-F38: 改用 searchWithFallback (封装聚合 API 404 降级逻辑)
 //   保留 publicSearchApi 导入: clearSearch 等其他函数可能用到 (此处仅类型兼容)
 // V24-F40: shouldShowLegacyFallbackWarn 5 秒去重, 避免连续搜索刷屏
-import { publicSearchApi, searchApi, searchWithFallback, wasLastSearchLegacyFallback, shouldShowLegacyFallbackWarn } from '@/api'
+import { publicSearchApi, searchWithFallback, wasLastSearchLegacyFallback, shouldShowLegacyFallbackWarn } from '@/api'
 import type {
   AggregateSearchHit,
   AggregateSearchResponse,
@@ -22,8 +22,7 @@ import type {
   MachineCatalogCategory,
   MachineCatalogResponse,
   MachineCatalogSearchResponse,
-  MachineCatalogType,
-  BatchOemResult
+  MachineCatalogType
 } from '@/api/types'
 import { sanitizeFormatted } from '@/utils/html-sanitizer'
 import { buildProductUrl } from '@/utils/build-product-url'
@@ -35,14 +34,10 @@ import {
   toQueryParams,
   type SearchMatch
 } from '@/utils/search-match'
-// W7 (2026-10-01 走查): 快捷添加复用后台 Operator 接口 → 需判断登录态 (未登录先跳登录, 不新增公开写接口)
-import { useAdminAuth } from '@/composables/useAdminAuth'
-import AdminProductFormView from '@/views/admin/AdminProductFormView.vue'
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
-const { isAuthenticated } = useAdminAuth()
 
 // ===== 搜索表单 =====
 const q = ref<string>((route.query.q as string) || '')
@@ -343,146 +338,6 @@ const catalogTotals = computed(() => {
 //   selectedCatalog 记录最近一次目录选择, 模板按钮按需高亮 (暗色底 + 主题色文字)。
 const selectedCatalog = ref<{ category: string; type?: string; brand?: string; model?: string } | null>(null)
 
-// 🔧 fix(2026-08-23 走查): 批量粘贴对话框 — 旧 SearchView 含此功能 (P3.2 Task 10),
-//   重构成 AggregateSearchView 时未迁移, /search 又重定向到 /search/aggregate → 用户报"批量查询界面没了"。
-//   修复: 顶部搜索框旁加"批量粘贴"按钮 → 弹 el-dialog, 复用 SearchView 的批量粘贴逻辑 (textarea 解析 + 进度条 + 命中表)。
-const batchDialogOpen = ref(false)
-const batchInput = ref('')
-const batchLoading = ref(false)
-const batchError = ref('')
-const batchResults = ref<BatchOemResult[]>([])
-const batchTotal = ref(0)
-const batchHits = ref(0)
-const batchMiss = ref(0)
-const batchElapsedMs = ref(0)
-const batchStateKey = 'sakurafilter:aggregate-batch-state'
-const batchParsedPreview = computed(() => {
-  const oems = batchInput.value
-    .split(/[\t\n,;]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-  const unique = [...new Set(oems)]
-  return { raw: oems.length, unique: unique.length, duplicates: oems.length - unique.length }
-})
-function openBatchSearch() {
-  batchDialogOpen.value = true
-}
-async function doBatchSearch() {
-  batchError.value = ''
-  const oems = [...new Set(
-    batchInput.value.split(/[\t\n,;]+/).map((s) => s.trim()).filter(Boolean)
-  )]
-  if (oems.length === 0) { ElMessage.warning(t('pub.batchPasteRequired')); return }
-  if (oems.length > 500) { ElMessage.error(t('pub.batchTooMany', { count: oems.length })); return }
-  batchLoading.value = true
-  const t0 = performance.now()
-  try {
-    const resp = await searchApi.batchOem({ oems })
-    batchResults.value = resp.results
-    batchTotal.value = resp.total
-    batchHits.value = resp.hits
-    batchMiss.value = resp.miss
-    batchElapsedMs.value = Math.round(performance.now() - t0)
-    batchDialogOpen.value = false
-    // 查询结果固定展示在页面主体下方；关闭输入弹窗后主动定位，避免结果已返回但用户误以为页面没有内容。
-    await nextTick()
-    // el-dialog 关闭动画期间主滚动容器仍会锁定，等待过渡结束后再定位才可靠。
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 320))
-    document.querySelector<HTMLElement>('[data-testid="batch-results-section"]')?.scrollIntoView({
-      // 使用 auto 保证结果立即可见，避免用户在滚动动画期间再次点击或误判无结果。
-      behavior: 'auto',
-      block: 'start'
-    })
-  } catch (e: any) {
-    batchError.value = e?.message || t('pub.batchQueryFailed')
-    batchResults.value = []
-    batchTotal.value = 0; batchHits.value = 0; batchMiss.value = 0
-  } finally { batchLoading.value = false }
-}
-function clearBatch() {
-  batchInput.value = ''
-  batchResults.value = []
-  batchError.value = ''
-  batchTotal.value = 0; batchHits.value = 0; batchMiss.value = 0; batchElapsedMs.value = 0
-  sessionStorage.removeItem(batchStateKey)
-  // 清空批量上下文后交还给普通高级搜索：保留既有结果，但不残留批量分区与统计。
-}
-
-function persistBatchState() {
-  if (batchTotal.value === 0 && batchResults.value.length === 0) return
-  sessionStorage.setItem(batchStateKey, JSON.stringify({
-    input: batchInput.value, results: batchResults.value, total: batchTotal.value,
-    hits: batchHits.value, miss: batchMiss.value, elapsedMs: batchElapsedMs.value,
-    scrollY: window.scrollY
-  }))
-}
-
-function restoreBatchState() {
-  try {
-    const raw = sessionStorage.getItem(batchStateKey)
-    if (!raw) return
-    const saved = JSON.parse(raw)
-    if (!Array.isArray(saved.results) || !saved.results.length) return
-    batchInput.value = saved.input || ''
-    batchResults.value = saved.results
-    batchTotal.value = Number(saved.total) || saved.results.length
-    batchHits.value = Number(saved.hits) || saved.results.filter((r: BatchOemResult) => r.hit).length
-    batchMiss.value = Number(saved.miss) || saved.results.filter((r: BatchOemResult) => !r.hit).length
-    batchElapsedMs.value = Number(saved.elapsedMs) || 0
-    nextTick(() => window.scrollTo({ top: Number(saved.scrollY) || 0, behavior: 'auto' }))
-  } catch {
-    sessionStorage.removeItem(batchStateKey)
-  }
-}
-// ===== W6 (2026-10-01 走查): 批量结果分区 (已匹配 / 未匹配) =====
-//   WHY: 用户需求 5 — 未命中的 OEM 需要单独成区, 才能对其做"快捷添加"(补录缺失数据)。
-const batchHitRows = computed(() => batchResults.value.filter((r) => r.hit))
-const batchMissRows = computed(() => batchResults.value.filter((r) => !r.hit))
-// 批量命中结果复用高级搜索的产品卡片，避免另起一套表格展示，且不改写普通搜索 results。
-const batchHitCards = computed<AggregateSearchHit[]>(() => batchHitRows.value.map((row) => ({
-  key: `batch-${row.productId ?? row.oem}`,
-  productName1: row.productName1,
-  productName2: null,
-  oem2: row.oem2,
-  type: 'product',
-  remark: null,
-  media: null,
-  primaryImageKey: null,
-  primaryImageUrl: null,
-  oemList: [{
-    oemBrand: row.oemBrand,
-    oemNo3: row.oem,
-    oem2: row.oem2,
-    sortOrder: 0,
-    machineType: null,
-    isPublished: true,
-    brandSortOrder: null
-  }],
-  machineList: [],
-  formatted: null,
-  rankingScore: null
-})))
-
-// ===== W7: 未匹配行快捷添加 (页内弹窗直接新建产品, 复用 POST /api/admin/products, 策略 Operator) =====
-const quickAddVisible = ref(false)
-const quickAddSourceOem = ref('')
-
-function openQuickAdd(row: BatchOemResult) {
-  // 复用后台写接口 → 未登录先引导登录 (回跳当前页), 不新增公开写接口
-  if (!isAuthenticated()) {
-    ElMessage.warning(t('pub.quickAddNeedLogin'))
-    router.push({ path: '/login', query: { redirect: route.fullPath } })
-    return
-  }
-  quickAddSourceOem.value = row.oem
-  quickAddVisible.value = true
-}
-async function onFullProductSaved() {
-  quickAddVisible.value = false
-  await doBatchSearch()
-  await doSearch()
-}
-
 // 🔧 fix(2026-08-23 走查): 加载更多 — page++ 后调 doSearch, 因 _loadMoreInFlight 累积结果
 async function loadMore() {
   if (!hasMore.value || loading.value) return
@@ -771,7 +626,6 @@ function usePlaceholder(event: Event): void {
 //   /seo/{oem} 是 SPA 路由 (ProductDetailView), 整页刷新会白屏重载 (用户感知"半秒多");
 //   router.push 同一 URL 无刷新, 详情进入感知瞬间 (URL 不变, SEO/分享不受影响)。
 function viewDetail(hit: AggregateSearchHit) {
-  persistBatchState()
   // 2026-12-14: 带上「客户搜了什么」—— 详情页据此回显「你的查询命中本条交叉引用」。
   //   WHY 不进后端: 详情接口只按 OEM 编号取数（SEO/分享链接要保持干净），
   //   查询上下文属于一次浏览的临时上下文，放 URL 上刷新/分享后仍能复现，且可被 E2E 断言。
@@ -804,8 +658,6 @@ function clearSearch() {
   page.value = 1
   results.value = []
   total.value = 0
-  // 清空高级搜索时同步退出批量结果模式，避免批量结果遮挡后续筛选。
-  clearBatch()
   syncUrl()
 }
 
@@ -956,20 +808,17 @@ function getHighlighted(hit: AggregateSearchHit, field: string): string {
 
 // 滚动到底自动加载下一页 (长列表连续浏览); 按钮保留作为显式入口与兜底
 function onResultsScroll() {
-  if (!hasMore.value || loading.value || batchTotal.value > 0) return
+  if (!hasMore.value || loading.value) return
   const doc = document.documentElement
   if (doc.scrollHeight - (doc.scrollTop + window.innerHeight) < 320) void loadMore()
 }
 
 onMounted(() => {
   window.addEventListener('scroll', onResultsScroll, { passive: true })
-  restoreBatchState()
   loadMachineCatalog()
   // W5: 首屏条件判断改用 hasCondition — 合并面板后 URL 可能只带 oemBrand/尺寸等条件 (原判断会漏掉不搜索)
   if (hasCondition.value) doSearch()
 })
-
-onBeforeUnmount(persistBatchState)
 
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', onResultsScroll)
@@ -1200,8 +1049,6 @@ onBeforeUnmount(() => {
           {{ t('pub.search') }}
         </el-button>
         <el-button size="large" @click="clearSearch">{{ t('pub.clear') }}</el-button>
-        <!-- 🔧 fix(2026-08-23 走查): 恢复批量粘贴入口 — 见 openBatchSearch/batchDialogOpen -->
-        <el-button size="large" @click="openBatchSearch">{{ t('pub.batchPaste') }}</el-button>
       </div>
       <div class="flex flex-wrap gap-2 mt-3" :aria-label="t('pub.typeQuickFilter')">
         <el-button
@@ -1415,28 +1262,6 @@ onBeforeUnmount(() => {
       {{ lastError }}
     </div>
 
-    <!-- 批量结果作为高级搜索主体的结果视图，命中卡片与未匹配表格保持同一屏上下分区。 -->
-    <section v-if="batchTotal > 0 || batchLoading || batchError" class="mt-3 hairline p-3" data-testid="batch-results-section">
-      <div class="flex items-center justify-between mb-1">
-        <div>
-          <h2 class="text-sm font-medium leading-tight">{{ t('pub.batchTitle') }}</h2>
-          <span v-if="batchTotal > 0" class="text-xs leading-tight text-muted">{{ t('pub.batchSummary', { total: batchTotal, hit: batchHits, miss: batchMiss, ms: batchElapsedMs }) }}</span>
-        </div>
-        <div class="flex items-center gap-2">
-          <el-button size="small" data-testid="batch-clear-btn" @click="clearBatch">{{ t('pub.clearBatch') }}</el-button>
-          <el-button size="small" @click="openBatchSearch">{{ t('pub.batchRetry') }}</el-button>
-        </div>
-      </div>
-
-      <div v-if="batchError" class="text-red-600 text-sm mb-2">{{ batchError }}</div>
-
-      <div v-if="batchLoading && batchResults.length === 0" class="py-8 text-center text-gray-500 dark:text-[var(--color-text-muted)]">
-        <el-icon class="is-loading text-2xl"><Loading /></el-icon>
-        <p class="mt-2">{{ t('pub.querying') }}</p>
-      </div>
-
-    </section>
-
     <!-- 元信息 -->
     <div v-if="total > 0" class="text-sm text-gray-600 mb-3 dark:text-[var(--color-text-muted)]">
       <span>{{ t('pub.resultTotal', { total }) }}</span>
@@ -1448,26 +1273,16 @@ onBeforeUnmount(() => {
       <p class="mt-2">{{ t('pub.searching') }}</p>
     </div>
 
-    <!-- 批量查询无命中时，命中区不显示空的产品卡片网格；未命中区在下方提供添加入口。 -->
-    <div v-else-if="batchTotal > 0 && batchHitCards.length === 0" class="py-12 text-center text-gray-500 dark:text-[var(--color-text-muted)]">
-      <p>{{ t('pub.batchNoMatched') }}</p>
-      <p class="text-xs mt-1">{{ t('pub.addBelow') }}</p>
-    </div>
-
     <!-- 空结果 -->
-    <div v-else-if="batchTotal === 0 && !loading && results.length === 0 && q.trim()" class="py-12 text-center text-gray-500 dark:text-[var(--color-text-muted)]">
+    <div v-else-if="!loading && results.length === 0 && q.trim()" class="py-12 text-center text-gray-500 dark:text-[var(--color-text-muted)]">
       <p>{{ t('pub.noMatch') }}</p>
       <p class="text-xs mt-1">{{ t('pub.tryOther') }}</p>
     </div>
 
     <!-- 搜索结果列表 (内部按 MR.1 聚合，对外展示 OEM 3) -->
-    <div v-if="batchTotal > 0" class="mb-2 flex items-center gap-2" data-testid="batch-hit-section">
-      <h2 class="text-sm font-medium">{{ t('pub.matchedCount', { count: batchHitCards.length }) }}</h2>
-      <span class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">{{ t('pub.clickDetail') }}</span>
-    </div>
-    <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" :data-testid="batchTotal > 0 ? 'batch-hit-cards' : 'aggregate-result-cards'">
+    <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="aggregate-result-cards">
       <div
-        v-for="hit in (batchTotal > 0 ? batchHitCards : results)"
+        v-for="hit in results"
         :key="hit.key"
         class="border border-gray-200 rounded p-3 hover:border-gray-400 transition-colors cursor-pointer dark:border-[var(--color-border)] dark:hover:border-[var(--color-border-strong)]"
         role="link"
@@ -1623,92 +1438,21 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 批量未匹配区紧跟命中卡片，清晰保持“上命中、下未命中”的结果顺序。 -->
-    <div v-if="batchTotal > 0" class="mt-4 mb-3" data-testid="batch-miss-section">
-      <div class="text-sm font-medium mb-2 flex items-center gap-2">
-        <span>{{ t('pub.unmatchedCount', { count: batchMissRows.length }) }}</span>
-        <span v-if="batchMissRows.length > 0" class="text-xs text-gray-500 dark:text-[var(--color-text-muted)]">
-          {{ t('pub.noMatchHover') }}
-        </span>
-      </div>
-      <el-table v-if="batchMissRows.length > 0" :data="batchMissRows" size="small" border :row-class-name="() => 'batch-miss-row'" v-loading="batchLoading" max-height="calc(100vh - 420px)">
-        <el-table-column type="index" label="#" width="50" />
-        <el-table-column prop="oem" :label="t('pub.oemNo')" min-width="220" show-overflow-tooltip />
-        <el-table-column :label="t('pub.status')" width="110"><template #default><span class="text-red-500 font-semibold">{{ t('pub.noMatchMark') }}</span></template></el-table-column>
-        <el-table-column :label="t('pub.action')" width="140">
-          <template #default="{ row }"><el-button class="quick-add-btn" type="primary" size="small" data-testid="quick-add-btn" @click.stop="openQuickAdd(row)">{{ t('pub.quickAdd') }}</el-button></template>
-        </el-table-column>
-      </el-table>
-      <div v-else class="text-xs text-gray-500 py-2 dark:text-[var(--color-text-muted)]">{{ t('pub.allHit') }}</div>
-    </div>
-
     <!-- fix(2026-12-07 走查): 分页器 + 加载更多曾经并存, 两套状态互相打架
          (分页切页会重置数组, 加载更多又追加到同一数组 → 用户看到"已显示 6 / 870"和"145 页"两种口径)。
          现在只保留连续追加: 滚到底自动加载, 按钮作为兜底入口。 -->
-    <div v-if="batchTotal === 0 && hasMore" class="mt-3 flex justify-center">
+    <div v-if="hasMore" class="mt-3 flex justify-center">
       <el-button :loading="loading" data-testid="load-more" @click="loadMore">
         {{ t('pub.loadMoreShown', { shown: results.length, total }) }}
       </el-button>
     </div>
-    <div v-else-if="batchTotal === 0 && results.length > 0" class="mt-3 text-center text-xs text-muted">
+    <div v-else-if="results.length > 0" class="mt-3 text-center text-xs text-muted">
       {{ t('pub.allShown', { total: results.length }) }}
     </div>
       </div>
     </div>
   </div>
 
-  <!-- 批量输入弹窗只负责录入和发起查询 -->
-  <el-dialog
-    v-model="batchDialogOpen"
-    :title="t('pub.batchPasteTitle')"
-    width="900px"
-    :close-on-click-modal="false"
-    destroy-on-close
-  >
-    <div class="mb-3">
-      <el-input
-        v-model="batchInput"
-        type="textarea"
-        :rows="10"
-        :placeholder="t('pub.batchPastePlaceholder')"
-        :disabled="batchLoading"
-      />
-      <div class="mt-2 text-xs text-muted flex items-center gap-3">
-        <span>{{ t('pub.parsedUnique', { count: batchParsedPreview.unique }) }}</span>
-        <span v-if="batchParsedPreview.duplicates > 0" class="text-orange-500">
-          {{ t('pub.parsedDuplicates', { count: batchParsedPreview.duplicates }) }}
-        </span>
-      </div>
-    </div>
-
-    <div class="flex items-center gap-2 mb-3">
-      <el-button type="primary" :loading="batchLoading" :disabled="batchParsedPreview.unique === 0" @click="doBatchSearch">
-        {{ t('pub.query') }}
-      </el-button>
-      <el-button :disabled="batchLoading" @click="clearBatch">{{ t('pub.clear') }}</el-button>
-      <span v-if="batchTotal > 0" class="text-xs text-muted">
-        {{ t('pub.batchSummaryComma', { total: batchTotal, hit: batchHits, miss: batchMiss, ms: batchElapsedMs }) }}
-      </span>
-    </div>
-
-  </el-dialog>
-
-  <!-- W7: 未匹配 OEM 使用后台完整七分区产品表单，保存后回到批量结果 -->
-  <el-dialog
-    v-model="quickAddVisible"
-    :title="t('pub.newProduct')"
-    width="min(1100px, 96vw)"
-    :close-on-click-modal="false"
-    destroy-on-close
-    top="3vh"
-  >
-    <AdminProductFormView
-      embedded
-      :initial-oem="quickAddSourceOem"
-      @cancel="quickAddVisible = false"
-      @saved="onFullProductSaved"
-    />
-  </el-dialog>
 </template>
 
 <script lang="ts">
@@ -1735,15 +1479,5 @@ export default { components: { Loading } }
 html.dark .catalog-node.is-selected {
   background-color: rgba(64, 158, 255, 0.15);
   color: var(--el-color-primary-light-3);
-}
-/* W7 (2026-10-01 走查): 未匹配行 — 默认隐藏「+ 快捷添加」按钮, 悬停/键盘聚焦时显示 (用户需求 5)
-   若 :deep 选择器未命中 (例如表格被 teleport 到 body), 按钮保持常显, 属可接受的降级。 */
-:deep(.batch-miss-row) .quick-add-btn {
-  opacity: 0;
-  transition: opacity 0.15s ease;
-}
-:deep(.batch-miss-row:hover) .quick-add-btn,
-:deep(.batch-miss-row:focus-within) .quick-add-btn {
-  opacity: 1;
 }
 </style>

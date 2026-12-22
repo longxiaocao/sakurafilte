@@ -4,15 +4,16 @@
 //   - 关键字段筛选 + 分页
 //   - 行操作: 编辑 / 软删 / 恢复 / 查看历史
 //   - 批量对比
-import { ref, reactive, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { adminProductApi, oemCatalogApi } from '@/api'
-import type { AdminSearchRequest, ProductListItem, ProductHistoryItem } from '@/api/types'
+import { adminProductApi, oemCatalogApi, searchApi } from '@/api'
+import type { AdminSearchRequest, ProductListItem, ProductHistoryItem, BatchOemResult } from '@/api/types'
 import { formatDimensionMm } from '@/utils/format-dimension'
 import { consumeAdminProductListState, saveAdminProductListState, clearAdminProductListState } from '@/utils/admin-product-list-state'
 import { createCatalogSuggester } from '@/utils/catalog-suggest'
+import AdminProductFormView from '@/views/admin/AdminProductFormView.vue'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -166,9 +167,8 @@ async function load() {
       d8Thread: filter.d8Thread,
       type: filter.type,
       sizeTolerance: filter.sizeTolerance,
-      ...Object.fromEntries(['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4'].flatMap((key) => [
-        [`${key}Min`, filter[`${key}Min` as keyof AdminSearchRequest]],
-        [`${key}Max`, filter[`${key}Max` as keyof AdminSearchRequest]]
+      ...Object.fromEntries(['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4'].map((key) => [
+        key, filter[key as keyof AdminSearchRequest]
       ])),
       page: page.value,
       pageSize: pageSize.value
@@ -194,6 +194,17 @@ async function load() {
 function quickSearch() {
   page.value = 1
   load()
+}
+
+// 客户在 OEM 搜索框输入单个号时，后端把 oemRefs 收敛为与搜索词命中的「品牌↔号码」配对；
+// 仅当配对数量可控（≤5）时按对分行展示，避免无搜索词的全量浏览撑爆表格。
+function usePairedOemRefs(row: ProductListItem): boolean {
+  return Boolean(
+    filter.oem2?.trim() &&
+    Array.isArray(row.oemRefs) &&
+    row.oemRefs.length > 0 &&
+    row.oemRefs.length <= 5
+  )
 }
 
 type CatalogTypeaheadField = Parameters<typeof oemCatalogApi.productManagementTypeahead>[0]
@@ -455,6 +466,80 @@ function batchCompare() {
   void router.push({ path: '/admin/oem-compare', query: { oemNo1 } })
 }
 
+// ===== 批量粘贴 OEM 查询（从公开 Product 页迁移到后台产品管理页）=====
+//   WHY: 客户在后台管理产品时批量核对 OEM 是否存在，命中可直接定位到列表，未命中可快捷补录。
+const batchDialogOpen = ref(false)
+const batchInput = ref('')
+const batchLoading = ref(false)
+const batchError = ref('')
+const batchResults = ref<BatchOemResult[]>([])
+const batchTotal = ref(0)
+const batchHits = ref(0)
+const batchMiss = ref(0)
+const batchElapsedMs = ref(0)
+const quickAddVisible = ref(false)
+const quickAddSourceOem = ref('')
+const batchParsedPreview = computed(() => {
+  const oems = batchInput.value.split(/[\t\n,;]+/).map((s) => s.trim()).filter(Boolean)
+  const unique = [...new Set(oems)]
+  return { raw: oems.length, unique: unique.length, duplicates: oems.length - unique.length }
+})
+const batchHitRows = computed(() => batchResults.value.filter((r) => r.hit))
+const batchMissRows = computed(() => batchResults.value.filter((r) => !r.hit))
+
+function openBatchPaste() {
+  batchDialogOpen.value = true
+}
+
+async function doBatchSearch() {
+  batchError.value = ''
+  const oems = [...new Set(batchInput.value.split(/[\t\n,;]+/).map((s) => s.trim()).filter(Boolean))]
+  if (oems.length === 0) { ElMessage.warning(t('pub.batchPasteRequired')); return }
+  if (oems.length > 500) { ElMessage.error(t('pub.batchTooMany', { count: oems.length })); return }
+  batchLoading.value = true
+  const t0 = performance.now()
+  try {
+    const resp = await searchApi.batchOem({ oems })
+    batchResults.value = resp.results
+    batchTotal.value = resp.total
+    batchHits.value = resp.hits
+    batchMiss.value = resp.miss
+    batchElapsedMs.value = Math.round(performance.now() - t0)
+    batchDialogOpen.value = false
+  } catch (e: any) {
+    batchError.value = e?.message || t('pub.batchQueryFailed')
+    batchResults.value = []
+    batchTotal.value = 0; batchHits.value = 0; batchMiss.value = 0
+  } finally {
+    batchLoading.value = false
+  }
+}
+
+function clearBatch() {
+  batchInput.value = ''
+  batchResults.value = []
+  batchError.value = ''
+  batchTotal.value = 0; batchHits.value = 0; batchMiss.value = 0; batchElapsedMs.value = 0
+}
+
+function locateBatchHit(row: BatchOemResult) {
+  filter.oem2 = row.oem
+  batchTotal.value = 0
+  batchResults.value = []
+  quickSearch()
+}
+
+function openQuickAdd(row: BatchOemResult) {
+  quickAddSourceOem.value = row.oem
+  quickAddVisible.value = true
+}
+
+async function onFullProductSaved() {
+  quickAddVisible.value = false
+  await doBatchSearch()
+  await load()
+}
+
 function parseChangedFields(raw?: string): { key: string; oldVal: any; newVal: any }[] {
   if (!raw) return []
   try {
@@ -542,9 +627,60 @@ onBeforeUnmount(() => {
       <div class="flex-1" />
       <!-- E2E UI.1 修复: 列设置开关 — 默认隐藏次要列, 点击显示全部 24 列 -->
       <el-switch v-model="showAllColumns" size="small" :active-text="t('admin.productsview.string.all_columns')" :inactive-text="t('admin.productsview.string.columns')" inline-prompt class="hidden sm:inline-flex" />
-      <el-button size="small" :disabled="selected.length < 2" @click="batchCompare">{{ t('dict.pageTitles.products.batch_compare') }}</el-button>
+      <el-tooltip :disabled="selected.length >= 2" :content="t('admin.productsview.string.compare_min')" placement="top">
+        <span class="inline-flex">
+          <el-button size="small" :disabled="selected.length < 2" @click="batchCompare">{{ t('dict.pageTitles.products.batch_compare') }}</el-button>
+        </span>
+      </el-tooltip>
+      <el-button size="small" data-testid="admin-batch-paste-btn" @click="openBatchPaste">{{ t('pub.batchPaste') }}</el-button>
       <el-button type="primary" size="small" @click="newProduct">{{ t('dict.pageTitles.products.new_product') }}</el-button>
     </div>
+
+    <!-- 批量粘贴 OEM 查询结果（从公开 Product 页迁移）：命中在上、未命中在下 -->
+    <section v-if="batchTotal > 0 || batchLoading || batchError" class="hairline p-3 mb-3" data-testid="batch-results-section">
+      <div class="flex items-center justify-between mb-2">
+        <div>
+          <h2 class="text-sm font-medium leading-tight">{{ t('pub.batchTitle') }}</h2>
+          <span v-if="batchTotal > 0" class="text-xs leading-tight text-muted">{{ t('pub.batchSummary', { total: batchTotal, hit: batchHits, miss: batchMiss, ms: batchElapsedMs }) }}</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <el-button size="small" data-testid="batch-clear-btn" @click="clearBatch">{{ t('pub.clearBatch') }}</el-button>
+          <el-button size="small" @click="openBatchPaste">{{ t('pub.batchRetry') }}</el-button>
+        </div>
+      </div>
+      <div v-if="batchError" class="text-red-600 text-sm mb-2">{{ batchError }}</div>
+      <div v-if="batchLoading && batchResults.length === 0" class="py-8 text-center text-muted">
+        <p>{{ t('pub.querying') }}</p>
+      </div>
+
+      <div v-if="batchTotal > 0" class="mb-2 flex items-center gap-2" data-testid="batch-hit-section">
+        <h2 class="text-sm font-medium">{{ t('pub.matchedCount', { count: batchHitRows.length }) }}</h2>
+      </div>
+      <el-table v-if="batchHitRows.length > 0" :data="batchHitRows" size="small" border data-testid="batch-hit-cards" max-height="360">
+        <el-table-column type="index" label="#" width="50" />
+        <el-table-column prop="oem" :label="t('pub.oemNo')" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="oemBrand" :label="t('common.field.oem_brand')" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="productName1" :label="t('common.field.product_name')" min-width="180" show-overflow-tooltip />
+        <el-table-column :label="t('pub.action')" width="110">
+          <template #default="{ row }">
+            <el-button size="small" data-testid="batch-locate-btn" @click.stop="locateBatchHit(row)">{{ t('common.search') }}</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div v-if="batchTotal > 0" class="mt-4 mb-2" data-testid="batch-miss-section">
+        <div class="text-sm font-medium mb-2">{{ t('pub.unmatchedCount', { count: batchMissRows.length }) }}</div>
+        <el-table v-if="batchMissRows.length > 0" :data="batchMissRows" size="small" border :row-class-name="() => 'batch-miss-row'" max-height="360">
+          <el-table-column type="index" label="#" width="50" />
+          <el-table-column prop="oem" :label="t('pub.oemNo')" min-width="220" show-overflow-tooltip />
+          <el-table-column :label="t('pub.status')" width="110"><template #default><span class="text-red-500 font-semibold">{{ t('pub.noMatchMark') }}</span></template></el-table-column>
+          <el-table-column :label="t('pub.action')" width="140">
+            <template #default="{ row }"><el-button class="quick-add-btn" type="primary" size="small" data-testid="quick-add-btn" @click.stop="openQuickAdd(row)">{{ t('pub.quickAdd') }}</el-button></template>
+          </el-table-column>
+        </el-table>
+        <div v-else class="text-xs text-muted py-2">{{ t('pub.allHit') }}</div>
+      </div>
+    </section>
 
     <!-- 🔧 fix(审查): 高级筛选页内展开区块 (原 el-drawer 侧边栏; 用户反馈: 筛选应在列表界面直接展示) -->
     <!-- V24-F105: 紧凑布局优化 - 减少留白, 更合理利用页面空间 -->
@@ -567,23 +703,11 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="text-sm font-medium">{{ t('admin.productsview.string.size_range') }}</div>
+        <!-- 客户统一为单值 ± 容差，与公开页一致；不再区分 MIN/MAX -->
         <div class="grid grid-cols-2 md:grid-cols-4 gap-1">
-          <el-input-number v-model="advFilter.d1Min" placeholder="D1 Min" size="small" :min="0" />
-          <el-input-number v-model="advFilter.d1Max" placeholder="D1 Max" size="small" :min="0" />
-          <el-input-number v-model="advFilter.d2Min" placeholder="D2 Min" size="small" :min="0" />
-          <el-input-number v-model="advFilter.d2Max" placeholder="D2 Max" size="small" :min="0" />
-          <el-input-number v-model="advFilter.d3Min" placeholder="D3 Min" size="small" :min="0" />
-          <el-input-number v-model="advFilter.d3Max" placeholder="D3 Max" size="small" :min="0" />
-          <el-input-number v-model="advFilter.d4Min" placeholder="D4 Min" size="small" :min="0" />
-          <el-input-number v-model="advFilter.d4Max" placeholder="D4 Max" size="small" :min="0" />
-          <el-input-number v-model="advFilter.h1Min" placeholder="H1 Min" size="small" :min="0" />
-          <el-input-number v-model="advFilter.h1Max" placeholder="H1 Max" size="small" :min="0" />
-          <el-input-number v-model="advFilter.h2Min" placeholder="H2 Min" size="small" :min="0" />
-          <el-input-number v-model="advFilter.h2Max" placeholder="H2 Max" size="small" :min="0" />
-          <el-input-number v-model="advFilter.h3Min" placeholder="H3 Min" size="small" :min="0" />
-          <el-input-number v-model="advFilter.h3Max" placeholder="H3 Max" size="small" :min="0" />
-          <el-input-number v-model="advFilter.h4Min" placeholder="H4 Min" size="small" :min="0" />
-          <el-input-number v-model="advFilter.h4Max" placeholder="H4 Max" size="small" :min="0" />
+          <el-input-number v-for="key in ['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4']" :key="key"
+            v-model="advFilter[key as 'd1' | 'd2' | 'd3' | 'd4' | 'h1' | 'h2' | 'h3' | 'h4']"
+            :placeholder="key.toUpperCase()" size="small" :min="0" :data-testid="`admin-size-${key}`" />
         </div>
         <div class="flex items-center gap-1">
           <span class="text-xs text-muted">{{ t('admin.productsview.string.tolerance_mm') }}</span>
@@ -641,12 +765,27 @@ onBeforeUnmount(() => {
         max-height="calc(100vh - 240px)"
       >
         <el-table-column type="selection" width="36" />
-        <el-table-column prop="oemBrand" label="OEM Brand" width="110" show-overflow-tooltip />
+        <el-table-column label="OEM Brand" width="110" show-overflow-tooltip>
+          <template #default="{ row }">
+            <!-- 客户输入单个 OEM 号时，仅展示与本次搜索命中的「品牌↔号码」配对，且两列按同一顺序对齐 -->
+            <template v-if="usePairedOemRefs(row)">
+              <div v-for="(ref, idx) in row.oemRefs" :key="idx" class="leading-tight">{{ ref.oemBrand || '—' }}</div>
+            </template>
+            <span v-else>{{ row.oemBrand || '—' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="oemNoDisplay" label="OEM NO 1" width="160" fixed />
         <el-table-column prop="mr1" label="MR.1" width="100" show-overflow-tooltip>
           <template #default="{ row }">{{ row.mr1 || '—' }}</template>
         </el-table-column>
-        <el-table-column prop="oemNo3" label="OEM NO 3" width="120" show-overflow-tooltip />
+        <el-table-column label="OEM NO 3" width="120" show-overflow-tooltip>
+          <template #default="{ row }">
+            <template v-if="usePairedOemRefs(row)">
+              <div v-for="(ref, idx) in row.oemRefs" :key="idx" class="leading-tight">{{ ref.oemNo3 || '—' }}</div>
+            </template>
+            <span v-else>{{ row.oemNo3 || '—' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="oem2" label="OEM 2" width="120" show-overflow-tooltip>
           <template #default="{ row }">
             <span :title="row.oem2 ? '' : t('admin.productsview.string.no_oem2_hint')" >{{ row.oem2 || '—' }}</span>
@@ -893,4 +1032,52 @@ onBeforeUnmount(() => {
       </div>
     </el-drawer>
   </div>
+
+  <!-- 批量粘贴输入弹窗（从公开 Product 页迁移） -->
+  <el-dialog
+    v-model="batchDialogOpen"
+    :title="t('pub.batchPasteTitle')"
+    width="900px"
+    :close-on-click-modal="false"
+    destroy-on-close
+  >
+    <div class="mb-3">
+      <el-input
+        v-model="batchInput"
+        type="textarea"
+        :rows="10"
+        :placeholder="t('pub.batchPastePlaceholder')"
+        :disabled="batchLoading"
+      />
+      <div class="mt-2 text-xs text-muted flex items-center gap-3">
+        <span>{{ t('pub.parsedUnique', { count: batchParsedPreview.unique }) }}</span>
+        <span v-if="batchParsedPreview.duplicates > 0" class="text-orange-500">
+          {{ t('pub.parsedDuplicates', { count: batchParsedPreview.duplicates }) }}
+        </span>
+      </div>
+    </div>
+    <div class="flex items-center gap-2 mb-3">
+      <el-button type="primary" :loading="batchLoading" :disabled="batchParsedPreview.unique === 0" @click="doBatchSearch">
+        {{ t('pub.query') }}
+      </el-button>
+      <el-button :disabled="batchLoading" @click="clearBatch">{{ t('pub.clear') }}</el-button>
+    </div>
+  </el-dialog>
+
+  <!-- 未匹配 OEM 快捷补录：复用后台完整产品表单 -->
+  <el-dialog
+    v-model="quickAddVisible"
+    :title="t('pub.newProduct')"
+    width="min(1100px, 96vw)"
+    :close-on-click-modal="false"
+    destroy-on-close
+    top="3vh"
+  >
+    <AdminProductFormView
+      embedded
+      :initial-oem="quickAddSourceOem"
+      @cancel="quickAddVisible = false"
+      @saved="onFullProductSaved"
+    />
+  </el-dialog>
 </template>

@@ -18,6 +18,8 @@ test.describe('批量粘贴结果', () => {
     }, auth)
 
     await page.route('**/api/machine-catalog**', (route) => route.fulfill({ json: {} }))
+    await page.route('**/api/admin/oem-catalog/product-management**', (route) =>
+      route.fulfill({ json: { page: 1, pageSize: 50, total: 0, items: [] } }))
     await page.route('**/api/public/search/batch-oem', (route) =>
       route.fulfill({
         json: {
@@ -33,7 +35,7 @@ test.describe('批量粘贴结果', () => {
   })
 
   test('命中在上、未匹配在下，未匹配项可在同一流程内快捷新建', async ({ page }) => {
-    await page.goto(`${BASE}/search/aggregate`, { waitUntil: 'domcontentloaded', timeout: 15000 })
+    await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 15000 })
     await page.getByRole('button', { name: '批量粘贴' }).click()
     const batchDialog = page.getByRole('dialog')
     await batchDialog.locator('textarea').fill('0H56617\nZZZ99999')

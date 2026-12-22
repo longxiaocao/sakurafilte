@@ -64,14 +64,7 @@ test.describe('产品管理高级筛选交互', () => {
     expect(listQueries.length).toBeGreaterThanOrEqual(3)
   })
 
-  test('D4/H4 范围输入会作为筛选条件提交', async ({ page }) => {
-    // 🔧 fix(2026-12-10): 修掉 fill 防抖导致的 waitForRequest 竞态。
-    //   现象: 全量并发跑偶发 d4Min=null, 单跑 8/8 通过。
-    //   根因: 四个范围输入框在 fill 过程中各自触发防抖列表请求; 原写法在填完 4 个字段后
-    //         才注册 waitForRequest, 先到的防抖请求(字段尚未填全)被误当成"应用"请求,
-    //         断言自然拿到 null。
-    //   修法: 全程收集所有列表请求 URL, 点击"应用"后用 expect.poll 等待
-    //         "四个参数齐全"的那一次请求出现 — 按内容判定, 不依赖请求先后顺序。
+  test('D4/H4 单值 ± 容差输入会作为筛选条件提交，不再提交 MIN/MAX', async ({ page }) => {
     const listUrls: string[] = []
     await page.route('**/api/admin/oem-catalog/**', async (route) => {
       const url = route.request().url()
@@ -81,21 +74,18 @@ test.describe('产品管理高级筛选交互', () => {
 
     await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 15000 })
     await page.getByRole('button', { name: '高级筛选' }).click()
-    await page.getByPlaceholder('D4 Min').fill('42')
-    await page.getByPlaceholder('D4 Max').fill('42')
-    await page.getByPlaceholder('H4 Min').fill('55')
-    await page.getByPlaceholder('H4 Max').fill('55')
+    await page.getByTestId('admin-size-d4').locator('input').fill('42')
+    await page.getByTestId('admin-size-h4').locator('input').fill('55')
 
     await page.getByTestId('admin-filter-apply').click()
 
-    // 只认四个参数齐全的请求; 防抖的半成品请求会被自然忽略
     await expect.poll(() => {
       for (const u of listUrls) {
         const q = new URL(u).searchParams
-        if (q.get('d4Min') === '42' && q.get('d4Max') === '42'
-          && q.get('h4Min') === '55' && q.get('h4Max') === '55') return true
+        if (q.get('d4') === '42' && q.get('h4') === '55'
+          && q.get('d4Min') === null && q.get('d4Max') === null) return true
       }
       return false
-    }, { message: '未观察到含完整 D4/H4 四参数的筛选请求', timeout: 8000 }).toBe(true)
+    }, { message: '未观察到含 D4/H4 单值参数的筛选请求', timeout: 8000 }).toBe(true)
   })
 })

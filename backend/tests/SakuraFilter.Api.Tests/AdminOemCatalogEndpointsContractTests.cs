@@ -39,8 +39,7 @@ public class AdminOemCatalogEndpointsContractTests
         managementRoute.Should().Contain("string? engineType");
         foreach (var field in new[] { "d1", "d2", "d3", "d4", "h1", "h2", "h3", "h4" })
         {
-            managementRoute.Should().Contain($"catalog.spec_number(e.effective_spec_payload, '{field}') >= @{field}_min - @tolerance");
-            managementRoute.Should().Contain($"catalog.spec_number(e.effective_spec_payload, '{field}') <= @{field}_max + @tolerance");
+            managementRoute.Should().Contain($"catalog.spec_number(e.effective_spec_payload, '{field}') BETWEEN @{field} - @tolerance AND @{field} + @tolerance");
         }
         managementRoute.Should().Contain("Math.Clamp(pageSize == 0 ? 50 : pageSize, 1, 200)");
         foreach (var field in new[] { "productName2", "machineBrand", "machineModel", "modelName", "engineBrand", "engineType", "media", "mediaModel", "sealingMaterial", "efficiency1" })
@@ -131,7 +130,8 @@ public class AdminOemCatalogEndpointsContractTests
             "d8Thread = reader.IsDBNull(15)",
             "media = reader.IsDBNull(16)",
             "mediaModel = reader.IsDBNull(17)",
-            "updatedAt = reader.GetDateTime(18), isCatalog = true"
+            "updatedAt = reader.GetDateTime(18), isCatalog = true",
+            "oemRefs = ReadJson(reader, 19)"
         };
         var lastIndex = -1;
         foreach (var field in fieldOrder)
@@ -176,18 +176,6 @@ public class AdminOemCatalogEndpointsContractTests
     }
 
     [Theory]
-    [InlineData(null, null, false)]
-    [InlineData(10d, null, false)]
-    [InlineData(null, 10d, false)]
-    [InlineData(10d, 10d, false)]
-    [InlineData(10d, 5d, true)]
-    public void SizeRange_IsInvalidOnlyWhenMinExceedsMax(double? min, double? max, bool expected)
-    {
-        // 覆盖: AC-6 尺寸范围最小值大于最大值时返回可读错误，单边范围照常放行
-        AdminOemCatalogEndpoints.IsInvalidSizeRange((decimal?)min, (decimal?)max).Should().Be(expected);
-    }
-
-    [Theory]
     [InlineData("A/B 100%", "ab100")]
     [InlineData("  %_/ - ", null)]
     [InlineData("", null)]
@@ -199,32 +187,36 @@ public class AdminOemCatalogEndpointsContractTests
     }
 
     [Fact]
-    public void ProductManagement_RejectsInvertedSizeRangeBeforeQuerying()
+    public void ProductManagement_UsesSingleValuePlusToleranceSizeModel()
     {
         var endpoint = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));
         var route = endpoint.Substring(endpoint.IndexOf("MapGet(\"/product-management\"", StringComparison.Ordinal));
         route = route[..route.IndexOf("MapGet(\"/quality/conflicts\"", StringComparison.Ordinal)];
 
-        route.Should().Contain("SIZE_RANGE_INVALID");
-        route.Should().Contain("IsInvalidSizeRange(d1Min, d1Max)");
-        route.Should().Contain("IsInvalidSizeRange(h4Min, h4Max)");
+        // 客户统一为「单值 ± 容差」模型，不再有 MIN/MAX 区分与 min>max 校验。
+        route.Should().NotContain("SIZE_RANGE_INVALID");
+        route.Should().NotContain("IsInvalidSizeRange");
+        route.Should().NotContain("_min");
+        route.Should().NotContain("_max");
+        foreach (var field in new[] { "d1", "d4", "h1", "h4" })
+            route.Should().Contain($"(@{field} IS NULL OR catalog.spec_number(e.effective_spec_payload, '{field}') BETWEEN @{field} - @tolerance AND @{field} + @tolerance)");
+        // 容差仅接受 1/5/10，其余回退 5，避免异常容差放大查询范围。
+        route.Should().Contain("sizeTolerance is 1 or 5 or 10 ? sizeTolerance.Value : 5");
     }
 
     [Fact]
-    public void ProductManagement_SizeRangeSqlHandlesOneSidedNullAndTolerance()
+    public void ProductManagement_ConvergesOemRefsToSearchQueryWithPairedBrandAndNo3()
     {
         var endpoint = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));
-        var route = endpoint.Substring(endpoint.IndexOf("MapGet(\"/product-management\"", StringComparison.Ordinal));
-        route = route[..route.IndexOf("MapGet(\"/quality/conflicts\"", StringComparison.Ordinal)];
+        var builder = endpoint.Substring(endpoint.IndexOf("private static string BuildProductManagementItemsSql", StringComparison.Ordinal));
+        builder = builder[..builder.IndexOf("private static void AddSearchParameter", StringComparison.Ordinal)];
 
-        // 覆盖: AC-6 最小值/最大值/仅一侧/空值语义
-        // 仅一侧有值时另一侧条件必须为 NULL 短路，缺失尺寸的记录不参与范围过滤。
-        route.Should().Contain("(@d1_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd1') >= @d1_min - @tolerance)");
-        route.Should().Contain("(@d1_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'd1') <= @d1_max + @tolerance)");
-        route.Should().Contain("(@h4_min IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h4') >= @h4_min - @tolerance)");
-        route.Should().Contain("(@h4_max IS NULL OR catalog.spec_number(e.effective_spec_payload, 'h4') <= @h4_max + @tolerance)");
-        // 容差仅接受 1/5/10，其余回退 5，避免异常容差放大查询范围。
-        route.Should().Contain("sizeTolerance is 1 or 5 or 10 ? sizeTolerance.Value : 5");
+        // 客户输入一个 OEM 号时，OEM Brand / OEM NO 3 只聚合与本次搜索词命中的交叉引用，
+        // 且以 oemRefs 成对返回「品牌↔号码」，避免摊开全部别名并造成两列错位。
+        builder.Should().Contain("jsonb_build_object('oemBrand', x.oem_brand, 'oemNo3', x.oem_no_3)");
+        builder.Should().Contain("regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'");
+        builder.Split("AND (@query IS NULL OR regexp_replace(lower(x.oem_no_3)").Length.Should().Be(4,
+            "oemBrand、oemNo3、oemRefs 三处子查询都应按搜索词收敛（含 SQL 构造串本身）");
     }
 
     private static string FindRepoFile(params string[] parts)
