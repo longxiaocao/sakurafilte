@@ -95,6 +95,32 @@ HTTP 500 Internal Server Error
 
 ## 3. 公开端点
 
+### 3.0 主路径 vs 兼容 / Perf 基准端点（2026-12-23 收敛标注）
+
+当前前台主路径（聚合搜索页、联想、详情页）统一走 `catalog.oem_products` + `/api/public/oem-catalog/*`，**纯 PG trigram、查 catalog 明细、与搜索同源同可见性**：
+
+| 主路径端点 | 用途 |
+|---|---|
+| `POST /api/public/oem-catalog/search` | 聚合搜索（8 字段 + 6 尺寸单值 + 容差） |
+| `GET /api/public/oem-catalog/typeahead?field=` | 8 字段联想（与搜索同源同可见性） |
+| `GET /api/public/oem-catalog/compare?oemNo1=` | 详情/目录对比（OEM NO 1 为键） |
+| `GET /api/public/products/{**oemNo1}` / `GET /api/public/applications/{**oemNo1}` | 产品详情 / 适配应用分页 |
+
+以下端点为 **兼容 / Perf 基准端点，非前台主路径**——保留但不得作为新功能的接入点：
+
+| 遗留端点 | 实际用途（为何保留） | 暴露范围 |
+|---|---|---|
+| `POST /api/public/search/aggregate`（Meili 主 + PG 兜底） | **Perf Regression 门禁压测靶子**（`spike-test/_bench_aggregate.py`，Meili P95<200ms 基线）；E2E `real-meili-failover.spec.ts` / `real-search-compare.spec.ts` | `[AllowAnonymous]` + `search` 限流 300/min/IP（XFF 分区） |
+| `GET /api/public/typeahead/{field}`（`typeahead_dict` + 基数守卫） | **Perf 门禁 typeahead 红线靶子**（`spike-test/_bench_typeahead.py`）；E2E `typeahead.spec.ts` | `[AllowAnonymous]` + `search` 限流 |
+| `GET /api/public/compare`、`/product/{slug}`、`/by-type`、`/products/{oem3}/sibling-oem3`、`/product-applications/{oem}` | 旧 `public.products` 表只读投影；E2E `real-search-compare.spec.ts` 与本文档契约依赖；`/public/search` 页 legacy 分支（featured 明细表、搜索行对比）仍消费 | `[AllowAnonymous]` + `public` 限流 120/min/IP |
+
+**暴露与风险**：全部只读、无限权写操作、受分区限流，攻击面可控。主要风险是**双轨语义分叉**——旧 typeahead 的基数守卫对 `oem-no3`/`engine-type` 短路返回空，新端点不短路；旧搜索走 Meili + PG、主路径走纯 PG catalog。外部调用方误用会拿到不同候选/口径。
+
+**收敛规则**（由 `frontend/tests/unit/legacy-public-endpoint-guard.test.ts` 锁死）：
+1. **不得关闭**：遗留端点是性能测量基准，关闭会直接打断每日 Perf Regression 门禁与多个 E2E；下线前必须先迁移门禁靶子与对应 E2E。
+2. **不得回连**：前台主路径与新功能一律只用 `oem-catalog/*`；仅 `/public/search` 页已标注的 legacy 分支（featured 明细表、搜索行对比）暂留旧表，待该页整体退役时一并清理。
+3. **注释与契约同步**：端点注释、`api-contract.md`、契约测试三者口径保持一致，防止"改字段时对着注释改错端点"复发。
+
 ### 3.1 产品搜索
 
 ```
