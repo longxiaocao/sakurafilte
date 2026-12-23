@@ -109,6 +109,14 @@ jobs:
         working-directory: backend
         run: dotnet test tests/SakuraFilter.Api.Tests/SakuraFilter.Api.Tests.csproj --no-build -c Release --logger "trx;LogFileName=test-results.trx" --collect:"XPlat Code Coverage"
 
+      # 2026-12-23: 纳管 SakuraFilter.Etl.Tests (97 条单元 + 1 条 PG 集成)。
+      #   WHY: 此前 CI 只跑 Api.Tests, ETL 测试项目 (含 EtlSanitizeEngineBrandTests 脏值防复发、
+      #        ReindexAllMutexTests 并发互斥) 仅在本地 scripts/test-integration.ps1 手动跑,
+      #        上游清洗防线无 CI 门禁。单元测试无需 PG, 与 Api.Tests 并行纳入快门禁。
+      - name: Run ETL unit tests
+        working-directory: backend
+        run: dotnet test tests/SakuraFilter.Etl.Tests/SakuraFilter.Etl.Tests.csproj --no-build -c Release --filter "Category!=Integration" --logger "trx;LogFileName=etl-test-results.trx" --collect:"XPlat Code Coverage"
+
       # V24-F88 (v27-4, spec 27.1): PG 集成测试 CI 化
       #   WHY: V24-F81/F82/F83 写了 22 个 PG 集成测试 (advisory lock / 23505 / xmin 乐观锁),
       #        但 CI 未注入 PG_TEST_CONNECTION_STRING, 这些测试在 CI 全部 Skip (本地才跑)
@@ -165,6 +173,14 @@ jobs:
           PG_TEST_CONNECTION_STRING: "Host=localhost;Port=5432;Database=sakurafilter_int_tests;Username=postgres;Password=784533"
         run: dotnet test tests/SakuraFilter.Api.Tests/SakuraFilter.Api.Tests.csproj --no-build -c Release --filter "Category=Integration" --logger "trx;LogFileName=integration-test-results.trx"
 
+      # 2026-12-23: ETL 集成测试同库执行 (StagingImportServiceIntegrationTests, 需 PG_TEST_CONNECTION_STRING,
+      #   只允许连接 sakurafilter_int_tests 隔离库; 依赖上述 SQL 迁移已应用 staging.import_batches)。
+      - name: Run ETL PG integration tests
+        working-directory: backend
+        env:
+          PG_TEST_CONNECTION_STRING: "Host=localhost;Port=5432;Database=sakurafilter_int_tests;Username=postgres;Password=784533"
+        run: dotnet test tests/SakuraFilter.Etl.Tests/SakuraFilter.Etl.Tests.csproj --no-build -c Release --filter "Category=Integration" --logger "trx;LogFileName=etl-integration-test-results.trx"
+
       # V24-F70: 上传后端覆盖率报告 (供 reportgenerator 合并/Codecov 上传, 当前仅归档)
       - name: Upload backend coverage
         if: always()
@@ -185,11 +201,12 @@ jobs:
 
       # P2-7.1: EF Core 迁移冲突检测 — 验证 idempotent SQL 可生成 + 一次性 SQL 脚本头注释完整
       #   WHY: EF 迁移链与 backend/migrations/*.sql 共存, 迁移语法错误/手动脚本误标会导致生产启动失败
-      #   容错策略: continue-on-error=true, 失败仅警告不阻塞构建 (避免环境/工具问题误伤)
+      #   2026-12-23: 去掉 continue-on-error=true 改为阻塞门禁。此前因容错吞掉失败,
+      #     059/060/061 的 idempotent 标注在第 2 行而 head -1 只读第 1 行, 实际长期静默失败。
+      #     现改为 head -3 覆盖多行注释头 + 阻塞, 让迁移冲突真正阻断合入。
       #   注: dotnet-ef 工具已在 Apply EF migrations 之前安装 (见上方 Install dotnet-ef tool step)
       - name: Detect EF Core migration conflicts
         working-directory: backend/src/SakuraFilter.Api
-        continue-on-error: true
         run: |
           echo "===== EF Core 迁移冲突检测 ====="
           export PATH="$HOME/.dotnet/tools:$PATH"
@@ -221,7 +238,7 @@ jobs:
           MISSING_HEADER=""
           for f in ../../migrations/*.sql; do
             if [ -f "$f" ]; then
-              if ! head -1 "$f" | grep -qE "一次性脚本,不可重跑|idempotent"; then
+              if ! head -3 "$f" | grep -qE "一次性脚本,不可重跑|idempotent"; then
                 echo "::warning::$f 缺少 '-- 一次性脚本,不可重跑' 或 'idempotent 可重跑' 头注释"
                 MISSING_HEADER="$MISSING_HEADER $f"
               fi
