@@ -53,7 +53,9 @@ const page = ref(1)
 const pageSize = ref(20)
 
 // 字段定义 — 集中维护 label / placeholder / key / typeaheadField, 模板循环用
-//   typeaheadField: 后端 /api/public/typeahead/{field} 的 field 名 (kebab-case)
+//   typeaheadField: 后端 /api/public/oem-catalog/typeahead?field= 的 field 名 (kebab-case)
+//     ⚠️ 端点订正(2026-12-23): 实际调 publicSearchApi.typeahead → /oem-catalog/typeahead (查 catalog 明细,
+//        与搜索同源同可见性); 旧 /api/public/typeahead/{field} 走 typeahead_dict + 基数守卫, 仅 perf 门禁/兼容保留。
 // placeholder 走 i18n: 用 computed 保证语言切换后即时更新 (模块级常量会冻结)
 const fields = computed(() => [
   { key: 'oemBrand',     label: 'OEM Brand',      placeholder: 'e.g. MANN, Bosch, CAT',  typeaheadField: 'oem-brand' },

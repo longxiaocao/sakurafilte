@@ -493,10 +493,12 @@ export const publicSearchApi = {
     return http.get('/public/featured', { params: { limit } }).then((r) => r.data)
   },
 
-  // V2 Task 1.3.6: 聚合搜索 (POST /api/public/search/aggregate)
-  //   文档级返回: 公开键 + OEM3 嵌套数组 + _formatted 高亮
+  // V2 Task 1.3.6: 聚合搜索 (实际 POST /api/public/oem-catalog/search; catalog.oem_products 精确过滤)
+  //   ⚠️ 端点订正(2026-12-23): 历史注释写 POST /api/public/search/aggregate (Meili 主 + PG 兜底,
+  //     含 provider 字段), 但前端早已改打目录端点 /public/oem-catalog/search (纯 PG、无 provider 字段)。
+  //     旧端点仅在服务端保留(兼容 + perf 门禁压测目标), 详见 types.ts:968 与 search-endpoint-contract.test.ts。
+  //   返回: 文档级聚合键 + oemList/machineList 嵌套 + matches/crossReferenceCount 命中依据
   //   支持 AbortSignal: 500ms 防抖 + 取消前序请求
-  //   provider 字段: "meilisearch" / "postgres" (Meili 离线时降级)
   aggregate(
     req: import('./types').AggregateSearchRequest,
     config?: { signal?: AbortSignal }

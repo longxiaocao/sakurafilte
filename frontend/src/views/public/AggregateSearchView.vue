@@ -2,7 +2,7 @@
 /* eslint-disable vue/no-v-html -- _formatted 内容统一经过 sanitizeFormatted 白名单过滤，仅允许 mark 标签 */
 // V2 Task 1.3.2: 聚合搜索页 (需求 5)
 //   URL: /search/aggregate?q=CAT 320D&page=1
-//   - 调 POST /api/public/search/aggregate (Meili 主 + PG 兜底)
+//   - 调 POST /api/public/oem-catalog/search (PG trigram 精确过滤; 历史端点 POST /api/public/search/aggregate 的 Meili 主 + PG 兜底仅兼容/perf 门禁保留)
 //   - 文档级聚合、OEM 3 对外展示 + 可展开 oemList (每个 OEM 3 一行)
 //   - _formatted 高亮渲染 (sanitizeFormatted 双保险, 只允许 <mark> 标签)
 //   - 500ms 防抖 + AbortController 取消前序请求 (复用 PublicSearchView 模式)
