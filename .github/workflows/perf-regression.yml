@@ -14,6 +14,8 @@ name: Perf Regression
 #   历史上写"1M+"的说法不成立 —— 1M 合成数据文件 (synthetic_*_1000k.jsonl)
 #   已不在仓库, 且 sakurafilter_perf_tests 库并不存在。
 #   因此本工作流的绿色结论只代表 10K 规模下的回归, 不能当作百万行容量基线。
+#   2026-12-23 补充: 定时触发不重建后端(rebuild_backend 默认 false), 测的是 standing 栈现有镜像;
+#   代码变更后需手动 workflow_dispatch 勾选 rebuild_backend=true 以测最新后端。
 #   若要重建 1M 基线: 先生成 synthetic_*_1000k.jsonl, 再用 spike-test/_gen_v28_3_1m_data.py
 #   灌入独立库并单独标注, 不要在未灌数时把本工作流结果说成"1M 通过"。
 #
@@ -108,6 +110,11 @@ jobs:
           Write-Host "products=$count cacheSize=$limit coverage=$coverage%"
           if ($limit -lt $count) { throw "EnrichmentCache coverage below 100%. Set Search__EnrichmentCache__SizeLimit >= $count before scaling." }
 
+      # 2026-12-23 口径提示: 定时(schedule)触发时 github.event.inputs.rebuild_backend 恒为空,
+      #   本步骤不执行 → 每日门禁测的是 standing 栈上当前运行的后端镜像, 而非最新 master 代码。
+      #   代码变更后请手动 workflow_dispatch 并勾选 rebuild_backend=true 更新基线, 再观察次日定时结果。
+      #   未改为定时自动 rebuild 的原因: Windows runner 上 docker build + --force-recreate 引入新失败面,
+      #   避免把刚恢复稳定的每日门禁重新变脆。
       - name: (可选) 重建并部署最新 backend
         if: ${{ github.event.inputs.rebuild_backend == 'true' }}
         shell: powershell
