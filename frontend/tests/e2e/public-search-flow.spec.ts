@@ -160,7 +160,7 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await injectAdminNavigationState(page)
     await page.route('**/api/admin/oem-catalog/product-management**', async (route) =>
       route.fulfill({ json: { page: 1, pageSize: 50, total: 0, items: [] } }))
-    await page.route('**/api/public/search/batch-oem', async (route) => {
+    await page.route('**/api/admin/oem-catalog/batch-lookup', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -168,9 +168,13 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
           total: 2,
           hits: 1,
           miss: 1,
-          results: [
-            { oem: 'MATCHED-001', hit: true, productId: 42, oemBrand: 'TEST', productName1: 'Air Filter', oem2: 'ALT-001' },
-            { oem: 'UNMATCHED-001', hit: false }
+          rows: [
+            {
+              order: 1, firstOfOrder: true, inputOem: 'MATCHED-001', hit: true, fuzzy: false,
+              oemNo1: 'MATCHED-001', oemBrand: 'TEST', oemNo3: 'MATCHED-001', productName1: 'Air Filter',
+              type: 'oil', isCatalog: true
+            },
+            { order: 2, firstOfOrder: true, inputOem: 'UNMATCHED-001', hit: false, fuzzy: false, isCatalog: false }
           ]
         })
       })
@@ -179,23 +183,13 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await page.getByRole('button', { name: '批量粘贴', exact: true }).click()
     await page.locator('.el-dialog textarea').fill('MATCHED-001\nUNMATCHED-001')
     await page.getByRole('button', { name: '查询', exact: true }).click()
-    await page.getByTestId('batch-miss-section').waitFor({ timeout: 10000 })
+    await expect(page.getByTestId('batch-rows-table')).toBeVisible({ timeout: 10000 })
     await expect(page.getByTestId('batch-results-section')).toBeVisible()
     await expect(page.getByTestId('batch-hit-section')).toBeVisible()
-    await expect(page.getByTestId('batch-hit-cards')).toBeVisible()
     await expect(page.getByTestId('batch-results-section').locator('.el-progress')).toHaveCount(0)
-    await expect.poll(() => page.evaluate(() => {
-      const batch = document.querySelector('[data-testid="batch-results-section"]')?.getBoundingClientRect()
-      const hits = document.querySelector('[data-testid="batch-hit-cards"]')?.getBoundingClientRect()
-      return batch && hits ? batch.top <= hits.top : false
-    })).toBe(true)
-    // 断言范围必须限定在命中卡片内: 页头快捷分类按钮也叫 "Air Filter",
-    //   直接用 page.getByText('Air Filter') 会同时命中按钮与卡片名 (strict mode 冲突)。
-    await expect(page.getByTestId('batch-hit-cards').getByText('Air Filter')).toBeVisible()
-    await expect.poll(() => page.evaluate(() => {
-      const rect = document.querySelector('[data-testid="batch-results-section"]')?.getBoundingClientRect()
-      return rect ? rect.bottom : Number.POSITIVE_INFINITY
-    })).toBeLessThan(900)
+    // 断言范围限定在逐行结果表内: 页头快捷分类按钮也叫 "Air Filter"
+    await expect(page.getByTestId('batch-rows-table').getByText('TEST')).toBeVisible()
+    await expect(page.getByTestId('batch-rows-table').getByText('UNMATCHED-001').first()).toBeVisible()
     await page.getByTestId('quick-add-btn').click()
     await expect(page.getByText('完整产品信息')).toBeVisible()
     await expect(page.getByRole('tab', { name: /交叉引用/ })).toBeVisible()
@@ -375,13 +369,17 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
       listUrls.push(route.request().url())
       await route.fulfill({ json: { page: 1, pageSize: 50, total: 0, items: [] } })
     })
-    await page.route('**/api/public/search/batch-oem', async (route) => {
+    await page.route('**/api/admin/oem-catalog/batch-lookup', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
           total: 1, hits: 1, miss: 0,
-          results: [{ oem: 'SO 1208', hit: true, productId: 42, oemBrand: 'TEST', productName1: 'Air Filter', oem2: 'FRA-53205' }]
+          rows: [{
+            order: 1, firstOfOrder: true, inputOem: 'SO 1208', hit: true, fuzzy: false,
+            oemNo1: 'SO 1208', oemBrand: 'TEST', oemNo3: 'FRA-53205', productName1: 'Air Filter',
+            type: 'oil', isCatalog: true
+          }]
         })
       })
     })
@@ -391,7 +389,7 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await textarea.waitFor({ timeout: 5000 })
     await textarea.fill('SO 1208')
     await page.getByRole('button', { name: '查询', exact: true }).click()
-    await expect(page.getByTestId('batch-hit-cards')).toBeVisible()
+    await expect(page.getByTestId('batch-rows-table')).toBeVisible()
     await page.getByTestId('batch-locate-btn').first().click()
     // 关键断言: 必须用用户输入的 SO 1208，而不是 row.oem2 的 FRA-53205
     await expect.poll(

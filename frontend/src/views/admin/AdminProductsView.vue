@@ -8,15 +8,17 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { adminProductApi, oemCatalogApi, searchApi } from '@/api'
-import type { AdminSearchRequest, ProductListItem, ProductHistoryItem, BatchOemResult } from '@/api/types'
+import { adminProductApi, oemCatalogApi } from '@/api'
+import type { AdminSearchRequest, ProductListItem, ProductHistoryItem, BatchLookupRow } from '@/api/types'
 import { formatDimensionMm } from '@/utils/format-dimension'
+import { useCompareStore } from '@/composables/useCompareStore'
 import { consumeAdminProductListState, saveAdminProductListState, clearAdminProductListState } from '@/utils/admin-product-list-state'
 import { createCatalogSuggester } from '@/utils/catalog-suggest'
 import AdminProductFormView from '@/views/admin/AdminProductFormView.vue'
 
 const { t } = useI18n()
 const router = useRouter()
+const compareStore = useCompareStore()
 
 
 const loading = ref(false)
@@ -191,9 +193,19 @@ async function load() {
   }
 }
 
-function quickSearch() {
+function quickSearch(triggerRowLookup = true) {
   page.value = 1
   load()
+  // 客户第 3 图诉求：顶部 OEM 搜索也改用「逐一列出」的逐行明细结果区（场景二）。
+  // 无 OEM 关键词时清空逐行结果区，避免残留上一次批量/搜索结果。
+  const oem = filter.oem2?.trim()
+  if (triggerRowLookup && oem) {
+    void runBatchLookup([oem])
+  } else {
+    batchTotal.value = 0
+    batchRows.value = []
+    batchRemovedKeys.value = new Set()
+  }
 }
 
 // 客户在 OEM 搜索框输入单个号时，后端把 oemRefs 收敛为与搜索词命中的「品牌↔号码」配对；
@@ -472,11 +484,14 @@ const batchDialogOpen = ref(false)
 const batchInput = ref('')
 const batchLoading = ref(false)
 const batchError = ref('')
-const batchResults = ref<BatchOemResult[]>([])
+// 逐行明细结果（按粘贴顺序，每个 OEM 命中多条「品牌↔号码」配对时全部展开）
+const batchRows = ref<BatchLookupRow[]>([])
 const batchTotal = ref(0)
 const batchHits = ref(0)
 const batchMiss = ref(0)
 const batchElapsedMs = ref(0)
+// 「移除」仅从本次结果列表移出该行（方便筛选/对比），绝不删除目录产品
+const batchRemovedKeys = ref<Set<string>>(new Set())
 const quickAddVisible = ref(false)
 const quickAddSourceOem = ref('')
 const batchParsedPreview = computed(() => {
@@ -484,53 +499,85 @@ const batchParsedPreview = computed(() => {
   const unique = [...new Set(oems)]
   return { raw: oems.length, unique: unique.length, duplicates: oems.length - unique.length }
 })
-const batchHitRows = computed(() => batchResults.value.filter((r) => r.hit))
-const batchMissRows = computed(() => batchResults.value.filter((r) => !r.hit))
+function batchRowKey(row: BatchLookupRow): string {
+  return `${row.order}|${row.oemNo3 ?? ''}|${row.oemNo1 ?? ''}|${row.oemBrand ?? ''}`
+}
+function batchRowClassName({ row }: { row: BatchLookupRow }): string {
+  return row.hit ? '' : 'batch-miss-row'
+}
+const visibleBatchRows = computed(() => batchRows.value.filter((r) => !batchRemovedKeys.value.has(batchRowKey(r))))
+const batchHitRows = computed(() => visibleBatchRows.value.filter((r) => r.hit))
+const batchMissRows = computed(() => visibleBatchRows.value.filter((r) => !r.hit))
 
 function openBatchPaste() {
   batchDialogOpen.value = true
 }
 
-async function doBatchSearch() {
+async function runBatchLookup(oems: string[]) {
   batchError.value = ''
-  const oems = [...new Set(batchInput.value.split(/[\t\n,;]+/).map((s) => s.trim()).filter(Boolean))]
-  if (oems.length === 0) { ElMessage.warning(t('pub.batchPasteRequired')); return }
+  if (oems.length === 0) return
   if (oems.length > 500) { ElMessage.error(t('pub.batchTooMany', { count: oems.length })); return }
   batchLoading.value = true
   const t0 = performance.now()
   try {
-    const resp = await searchApi.batchOem({ oems })
-    batchResults.value = resp.results
+    // 后台专用逐行明细端点；不动 /api/public/search/batch-oem（Perf 门禁压测靶子）
+    const resp = await oemCatalogApi.batchLookup(oems)
+    batchRows.value = resp.rows
+    batchRemovedKeys.value = new Set()
     batchTotal.value = resp.total
     batchHits.value = resp.hits
     batchMiss.value = resp.miss
     batchElapsedMs.value = Math.round(performance.now() - t0)
-    batchDialogOpen.value = false
   } catch (e: any) {
     batchError.value = e?.message || t('pub.batchQueryFailed')
-    batchResults.value = []
+    batchRows.value = []
     batchTotal.value = 0; batchHits.value = 0; batchMiss.value = 0
   } finally {
     batchLoading.value = false
   }
 }
 
+async function doBatchSearch() {
+  const oems = [...new Set(batchInput.value.split(/[\t\n,;]+/).map((s) => s.trim()).filter(Boolean))]
+  if (oems.length === 0) { ElMessage.warning(t('pub.batchPasteRequired')); return }
+  await runBatchLookup(oems)
+  if (!batchError.value) batchDialogOpen.value = false
+}
+
 function clearBatch() {
   batchInput.value = ''
-  batchResults.value = []
+  batchRows.value = []
+  batchRemovedKeys.value = new Set()
   batchError.value = ''
   batchTotal.value = 0; batchHits.value = 0; batchMiss.value = 0; batchElapsedMs.value = 0
 }
 
-function locateBatchHit(row: BatchOemResult) {
-  filter.oem2 = row.oem
-  batchTotal.value = 0
-  batchResults.value = []
-  quickSearch()
+// 仅从本次结果列表移出该行，方便客户筛选/对比；不调用任何删除产品接口
+function removeBatchRow(row: BatchLookupRow) {
+  batchRemovedKeys.value.add(batchRowKey(row))
+  ElMessage.info(t('pub.batchRowRemoved'))
 }
 
-function openQuickAdd(row: BatchOemResult) {
-  quickAddSourceOem.value = row.oem
+function isBatchRowInCompare(row: BatchLookupRow): boolean {
+  return Boolean(row.oemNo1) && compareStore.catalogState.oemNo1.some(
+    (v) => v.trim().toLowerCase() === row.oemNo1!.trim().toLowerCase()
+  )
+}
+
+function addBatchRowToCompare(row: BatchLookupRow) {
+  if (!row.oemNo1) return
+  compareStore.addCatalog(row.oemNo1)
+}
+
+function locateBatchHit(row: BatchLookupRow) {
+  filter.oem2 = row.inputOem
+  batchTotal.value = 0
+  batchRows.value = []
+  quickSearch(false)
+}
+
+function openQuickAdd(row: BatchLookupRow) {
+  quickAddSourceOem.value = row.inputOem
   quickAddVisible.value = true
 }
 
@@ -636,7 +683,7 @@ onBeforeUnmount(() => {
       <el-button type="primary" size="small" @click="newProduct">{{ t('dict.pageTitles.products.new_product') }}</el-button>
     </div>
 
-    <!-- 批量粘贴 OEM 查询结果（从公开 Product 页迁移）：命中在上、未命中在下 -->
+    <!-- 批量粘贴 / 搜索逐行明细（客户确认范例样式）：按粘贴顺序逐行平铺完整产品明细 + 每行独立操作 -->
     <section v-if="batchTotal > 0 || batchLoading || batchError" class="hairline p-3 mb-3" data-testid="batch-results-section">
       <div class="flex items-center justify-between mb-2">
         <div>
@@ -648,37 +695,71 @@ onBeforeUnmount(() => {
           <el-button size="small" @click="openBatchPaste">{{ t('pub.batchRetry') }}</el-button>
         </div>
       </div>
+      <!-- 语义说明：移除 ≠ 删除产品（客户特别确认） -->
+      <div class="batch-remove-hint mb-2">{{ t('pub.batchRemoveHint') }}</div>
       <div v-if="batchError" class="text-red-600 text-sm mb-2">{{ batchError }}</div>
-      <div v-if="batchLoading && batchResults.length === 0" class="py-8 text-center text-muted">
+      <div v-if="batchLoading && visibleBatchRows.length === 0" class="py-8 text-center text-muted">
         <p>{{ t('pub.querying') }}</p>
       </div>
 
-      <div v-if="batchTotal > 0" class="mb-2 flex items-center gap-2" data-testid="batch-hit-section">
-        <h2 class="text-sm font-medium">{{ t('pub.matchedCount', { count: batchHitRows.length }) }}</h2>
-      </div>
-      <el-table v-if="batchHitRows.length > 0" :data="batchHitRows" size="small" border data-testid="batch-hit-cards" max-height="360">
-        <el-table-column type="index" label="#" width="50" />
-        <el-table-column prop="oem" :label="t('pub.oemNo')" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="oemBrand" :label="t('common.field.oem_brand')" min-width="140" show-overflow-tooltip />
-        <el-table-column prop="productName1" :label="t('common.field.product_name')" min-width="180" show-overflow-tooltip />
-        <el-table-column :label="t('pub.action')" width="110">
-          <template #default="{ row }">
-            <el-button size="small" data-testid="batch-locate-btn" @click.stop="locateBatchHit(row)">{{ t('common.search') }}</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <div v-if="batchTotal > 0" class="mt-4 mb-2" data-testid="batch-miss-section">
-        <div class="text-sm font-medium mb-2">{{ t('pub.unmatchedCount', { count: batchMissRows.length }) }}</div>
-        <el-table v-if="batchMissRows.length > 0" :data="batchMissRows" size="small" border :row-class-name="() => 'batch-miss-row'" max-height="360">
-          <el-table-column type="index" label="#" width="50" />
-          <el-table-column prop="oem" :label="t('pub.oemNo')" min-width="220" show-overflow-tooltip />
-          <el-table-column :label="t('pub.status')" width="110"><template #default><span class="text-red-500 font-semibold">{{ t('pub.noMatchMark') }}</span></template></el-table-column>
-          <el-table-column :label="t('pub.action')" width="140">
-            <template #default="{ row }"><el-button class="quick-add-btn" type="primary" size="small" data-testid="quick-add-btn" @click.stop="openQuickAdd(row)">{{ t('pub.quickAdd') }}</el-button></template>
+      <div v-if="batchTotal > 0" class="overflow-x-auto" data-testid="batch-hit-section">
+        <el-table :data="visibleBatchRows" size="small" border data-testid="batch-rows-table" max-height="480"
+          :row-class-name="batchRowClassName">
+          <el-table-column :label="t('pub.batchOrder')" width="50" align="center">
+            <template #default="{ row }"><span v-if="row.firstOfOrder" class="font-semibold text-blue-600">{{ row.order }}</span><span v-else class="text-muted">↳</span></template>
+          </el-table-column>
+          <el-table-column :label="t('pub.batchInputOem')" min-width="112" show-overflow-tooltip>
+            <template #default="{ row }"><span v-if="row.firstOfOrder" class="font-semibold">{{ row.inputOem }}</span><span v-else class="text-muted">↳ {{ t('pub.batchSameAbove') }}</span></template>
+          </el-table-column>
+          <el-table-column prop="oemNo1" label="OEM NO.1" min-width="100" show-overflow-tooltip />
+          <el-table-column prop="oemBrand" label="OEM BRAND" min-width="96" show-overflow-tooltip />
+          <el-table-column prop="mr1" label="MR.1" min-width="56" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.mr1 || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="OEM NO.3" min-width="105" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span>{{ row.oemNo3 || '—' }}</span>
+              <el-tag v-if="row.fuzzy" size="small" type="warning" effect="plain" class="ml-1">{{ t('pub.batchFuzzy') }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="type" :label="t('common.action.type')" min-width="70" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.type || '—' }}</template>
+          </el-table-column>
+          <el-table-column v-for="dim in ['h1Mm','h2Mm','h3Mm','h4Mm','d1Mm','d2Mm','d3Mm','d4Mm']" :key="dim"
+            :label="dim.slice(0,2).toUpperCase()" min-width="50" align="right">
+            <template #default="{ row }">{{ row[dim] ?? '—' }}</template>
+          </el-table-column>
+          <el-table-column label="D7" min-width="88" show-overflow-tooltip><template #default="{ row }">{{ row.d7Thread || '—' }}</template></el-table-column>
+          <el-table-column label="D8" min-width="60" show-overflow-tooltip><template #default="{ row }">{{ row.d8Thread || '—' }}</template></el-table-column>
+          <el-table-column prop="media" label="MEDIA" min-width="76" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.media || '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="mediaModel" label="MEDIA MODEL" min-width="88" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.mediaModel || '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="t('pub.status')" width="72" align="center">
+            <template #default="{ row }">
+              <span v-if="row.hit" class="text-green-600 font-semibold">{{ t('pub.batchHitStatus') }}</span>
+              <span v-else class="text-red-500 font-semibold">{{ t('pub.batchMissStatus') }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('pub.action')" width="248" fixed="right">
+            <template #default="{ row }">
+              <div class="flex items-center gap-1">
+                <template v-if="row.hit">
+                  <el-button size="small" link type="primary" data-testid="batch-locate-btn" @click.stop="locateBatchHit(row)">{{ t('common.search') }}</el-button>
+                  <el-button size="small" link :type="isBatchRowInCompare(row) ? 'success' : 'primary'" data-testid="batch-add-compare-btn" @click.stop="addBatchRowToCompare(row)">
+                    {{ isBatchRowInCompare(row) ? t('pub.batchAddedCompare') : t('pub.batchAddCompare') }}
+                  </el-button>
+                  <el-button size="small" link type="primary" @click.stop="openQuickAdd(row)">{{ t('pub.batchAdd') }}</el-button>
+                </template>
+                <el-button v-else class="quick-add-btn" type="primary" size="small" data-testid="quick-add-btn" @click.stop="openQuickAdd(row)">{{ t('pub.quickAdd') }}</el-button>
+                <el-button size="small" link type="danger" data-testid="batch-remove-row-btn" @click.stop="removeBatchRow(row)">{{ t('pub.batchRemove') }}</el-button>
+              </div>
+            </template>
           </el-table-column>
         </el-table>
-        <div v-else class="text-xs text-muted py-2">{{ t('pub.allHit') }}</div>
+        <div v-if="visibleBatchRows.length === 0" class="text-xs text-muted py-2">{{ t('pub.allRemoved') }}</div>
       </div>
     </section>
 
@@ -1081,3 +1162,21 @@ onBeforeUnmount(() => {
     />
   </el-dialog>
 </template>
+
+<style scoped>
+/* 批量逐行结果：移除语义说明（客户特别确认「移除 ≠ 删除产品」） */
+.batch-remove-hint {
+  background: #fff7e6;
+  border: 1px solid #ffd591;
+  border-left: 4px solid #fa8c16;
+  border-radius: 4px;
+  padding: 7px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #874d00;
+}
+/* 未命中行浅红底，便于与命中行区分 */
+:deep(.batch-miss-row td.el-table__cell) {
+  background: #fffafa;
+}
+</style>

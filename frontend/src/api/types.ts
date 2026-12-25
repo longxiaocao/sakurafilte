@@ -836,6 +836,42 @@ export interface BatchOemResponse {
   results: BatchOemResult[]
 }
 
+// ===== 产品管理批量粘贴/搜索逐行明细（后台 admin 端点，与公开 batch-oem 隔离）=====
+export interface BatchLookupRow {
+  order: number
+  firstOfOrder: boolean
+  inputOem: string
+  hit: boolean
+  fuzzy: boolean
+  oemNo1?: string | null
+  oemBrand?: string | null
+  mr1?: string | null
+  oemNo3?: string | null
+  productName1?: string | null
+  type?: string | null
+  updatedAt?: string | null
+  d1Mm?: number | null
+  d2Mm?: number | null
+  d3Mm?: number | null
+  d4Mm?: number | null
+  h1Mm?: number | null
+  h2Mm?: number | null
+  h3Mm?: number | null
+  h4Mm?: number | null
+  d7Thread?: string | null
+  d8Thread?: string | null
+  media?: string | null
+  mediaModel?: string | null
+  isCatalog: boolean
+}
+
+export interface BatchLookupResponse {
+  total: number
+  hits: number
+  miss: number
+  rows: BatchLookupRow[]
+}
+
 // ===== P3.4 (Task 11.5): 公开搜索 8 字段多框 =====
 export interface PublicEightRequest {
   oemBrand?: string

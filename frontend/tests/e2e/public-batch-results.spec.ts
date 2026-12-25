@@ -20,35 +20,55 @@ test.describe('批量粘贴结果', () => {
     await page.route('**/api/machine-catalog**', (route) => route.fulfill({ json: {} }))
     await page.route('**/api/admin/oem-catalog/product-management**', (route) =>
       route.fulfill({ json: { page: 1, pageSize: 50, total: 0, items: [] } }))
-    await page.route('**/api/public/search/batch-oem', (route) =>
+    await page.route('**/api/admin/oem-catalog/batch-lookup', (route) =>
       route.fulfill({
         json: {
           total: 2,
           hits: 1,
           miss: 1,
-          results: [
-            { oem: '0H56617', hit: true, productId: 1, oemBrand: 'KARCHER', productName1: 'Oil Filter', oem2: '0H56617' },
-            { oem: 'ZZZ99999', hit: false, productId: null, oemBrand: null, productName1: null, oem2: null }
+          rows: [
+            {
+              order: 1, firstOfOrder: true, inputOem: '0H56617', hit: true, fuzzy: false,
+              oemNo1: '0H56617', oemBrand: 'KARCHER', oemNo3: '0H56617', productName1: 'Oil Filter',
+              type: 'oil', isCatalog: true
+            },
+            {
+              order: 2, firstOfOrder: true, inputOem: 'ZZZ99999', hit: false, fuzzy: false,
+              isCatalog: false
+            }
           ]
         }
       }))
   })
 
-  test('命中在上、未匹配在下，未匹配项可在同一流程内快捷新建', async ({ page }) => {
+  test('按粘贴顺序逐行平铺，未匹配项可快捷新建，移除仅移出结果行不删产品', async ({ page }) => {
     await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 15000 })
     await page.getByRole('button', { name: '批量粘贴' }).click()
     const batchDialog = page.getByRole('dialog')
     await batchDialog.locator('textarea').fill('0H56617\nZZZ99999')
     await batchDialog.getByRole('button', { name: '查询' }).click()
 
-    const hitSection = page.getByTestId('batch-hit-section')
-    const missSection = page.getByTestId('batch-miss-section')
-    await expect(hitSection).toBeVisible()
-    await expect(missSection).toBeVisible()
-    const hitBox = await hitSection.boundingBox()
-    const missBox = await missSection.boundingBox()
-    expect(hitBox!.y).toBeLessThan(missBox!.y)
-    await expect(missSection.getByText('ZZZ99999')).toBeVisible()
+    const section = page.getByTestId('batch-results-section')
+    const table = page.getByTestId('batch-rows-table')
+    await expect(section).toBeVisible()
+    await expect(table).toBeVisible()
+    // 语义说明：移除 ≠ 删除产品
+    await expect(section.getByText(/不是删除产品|does NOT delete/)).toBeVisible()
+    await expect(table.getByText('0H56617').first()).toBeVisible()
+    await expect(table.getByText('KARCHER')).toBeVisible()
+    await expect(table.getByText('ZZZ99999').first()).toBeVisible()
+    await expect(table.getByTestId('batch-add-compare-btn')).toBeVisible()
+
+    // 「移除」只把这一行从结果列表移出，不触发任何产品删除请求
+    let deleteCalls = 0
+    await page.route('**/api/admin/**', (route) => {
+      if (route.request().method() === 'DELETE') deleteCalls++
+      route.continue()
+    })
+    const before = await table.locator('tbody tr').count()
+    await table.getByTestId('batch-remove-row-btn').first().click()
+    await expect.poll(async () => table.locator('tbody tr').count()).toBe(before - 1)
+    expect(deleteCalls).toBe(0)
 
     await page.getByTestId('quick-add-btn').click()
     const dialog = page.getByRole('dialog')
@@ -64,7 +84,6 @@ test.describe('批量粘贴结果', () => {
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
     await page.getByTestId('batch-clear-btn').click()
-    await expect(page.getByTestId('batch-hit-section')).toBeHidden()
-    await expect(page.getByTestId('batch-miss-section')).toBeHidden()
+    await expect(page.getByTestId('batch-results-section')).toBeHidden()
   })
 })

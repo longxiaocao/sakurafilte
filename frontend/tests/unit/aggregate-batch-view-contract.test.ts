@@ -14,35 +14,47 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(view).not.toContain('data-testid="batch-results-section"')
     expect(view).not.toContain("t('pub.batchPaste')")
     expect(admin).toContain('data-testid="admin-batch-paste-btn"')
-    expect(admin).toContain('searchApi.batchOem')
+    // 逐行明细改走后台专用端点，不碰 Perf 门禁靶子 /api/public/search/batch-oem
+    expect(admin).toContain('oemCatalogApi.batchLookup')
+    expect(admin).not.toContain('searchApi.batchOem')
     expect(admin).toContain("t('pub.batchPaste')")
   })
 
-  it('命中区在未匹配区之上，且共用同一结果容器', () => {
-    // 覆盖: AC-8 命中在上、未匹配在下
+  it('按粘贴顺序逐行平铺完整产品明细，不再分命中/未命中双表', () => {
+    // 2026-12-25 客户确认范例：顺序 + 粘贴 OEM + 完整明细列 + 状态 + 操作，单一表格
     const sectionIndex = admin.indexOf('data-testid="batch-results-section"')
-    const hitIndex = admin.indexOf('data-testid="batch-hit-section"')
-    const missIndex = admin.indexOf('data-testid="batch-miss-section"')
+    const tableIndex = admin.indexOf('data-testid="batch-rows-table"')
     expect(sectionIndex).toBeGreaterThan(-1)
-    expect(hitIndex).toBeGreaterThan(sectionIndex)
-    expect(missIndex).toBeGreaterThan(hitIndex)
+    expect(tableIndex).toBeGreaterThan(sectionIndex)
+    expect(admin).toContain('data-testid="batch-hit-section"')
+    expect(admin).not.toContain('data-testid="batch-miss-section"')
+    expect(admin).toContain('firstOfOrder')
+    expect(admin).toContain('batchRowKey')
+    expect(admin).toContain('batchSummary')
+    expect(admin).toContain('batchRemoveHint')
   })
 
-  it('未匹配表格列与统计摘要稳定', () => {
-    // 覆盖: AC-8 表格列稳定、摘要紧凑
-    const missBlock = admin.slice(admin.indexOf('data-testid="batch-miss-section"'))
-    // 🔧 fix(i18n): 列文案改走 t(), 断言 key 而非硬编码中文
-    expect(missBlock).toContain('prop="oem"')
-    expect(missBlock).toContain("t('pub.oemNo')")
-    expect(missBlock).toContain("t('pub.status')")
-    expect(missBlock).toContain('data-testid="quick-add-btn"')
-    expect(admin).toContain("t('pub.batchSummary'")
+  it('每行操作栏含添加对比、快捷添加与移除；移除仅从结果列表移出，绝不删产品', () => {
+    expect(admin).toContain('data-testid="batch-add-compare-btn"')
+    expect(admin).toContain('addBatchRowToCompare')
+    expect(admin).toContain('isBatchRowInCompare')
+    expect(admin).toContain('data-testid="quick-add-btn"')
+    expect(admin).toContain('data-testid="batch-remove-row-btn"')
+    expect(admin).toContain('function removeBatchRow')
+    const removeBlock = admin.slice(admin.indexOf('function removeBatchRow'), admin.indexOf('function isBatchRowInCompare'))
+    // 移除只操作本地 Set，绝不调用任何删除产品接口
+    expect(removeBlock).toContain('batchRemovedKeys.value.add')
+    expect(removeBlock).not.toContain('adminProductApi')
+    expect(removeBlock).not.toContain('discontinue')
+    expect(removeBlock).not.toContain('delete')
+    expect(admin).toContain("t('pub.batchRemoveHint')")
   })
 
   it('清空按钮清理批量上下文', () => {
     // 覆盖: AC-8 清空后批量结果、统计全部清除
-    const clearBlock = admin.slice(admin.indexOf('function clearBatch'), admin.indexOf('function locateBatchHit'))
-    expect(clearBlock).toContain('batchResults.value = []')
+    const clearBlock = admin.slice(admin.indexOf('function clearBatch'), admin.indexOf('// 仅从本次结果列表移出该行'))
+    expect(clearBlock).toContain('batchRows.value = []')
+    expect(clearBlock).toContain('batchRemovedKeys.value = new Set()')
     expect(clearBlock).toContain('batchTotal.value = 0')
     expect(admin).toContain('data-testid="batch-clear-btn"')
   })

@@ -1230,6 +1230,10 @@ export const oemCatalogApi = {
   productManagementTypeahead(field: 'oemNo1' | 'productName1' | 'productName2' | 'oemBrand' | 'oemNo3' | 'machineBrand' | 'machineModel' | 'modelName' | 'engineBrand' | 'engineType' | 'media' | 'mediaModel' | 'sealingMaterial' | 'efficiency1' | 'd7Thread' | 'd8Thread', q: string, signal?: AbortSignal): Promise<{ items: string[] }> {
     return http.get('/admin/oem-catalog/product-management/typeahead', { params: { field, q }, signal }).then((r) => r.data)
   },
+  /** 批量粘贴/搜索逐行明细：按输入顺序展开每个 OEM 命中的全部「品牌↔号码」配对 + 完整规格 */
+  batchLookup(oems: string[], signal?: AbortSignal): Promise<import('./types').BatchLookupResponse> {
+    return http.post('/admin/oem-catalog/batch-lookup', { oems }, { signal }).then((r) => r.data)
+  },
   compare(oemNo1: string[]): Promise<import('./types').OemCatalogCompareResponse> {
     return http.post('/admin/oem-catalog/products/compare', { oemNo1 }).then((r) => r.data)
   },

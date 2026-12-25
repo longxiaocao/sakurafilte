@@ -45,6 +45,9 @@ describe('产品管理路由契约', () => {
       expect(view, `${field} should be visible by default`).toContain(`prop="${field}"`)
       expect(view, `${field} must not depend on the all-columns toggle`).not.toContain(`v-if="showAllColumns" prop="${field}"`)
     }
+    // 主表列顺序检查限定在 :data="items" 主表格内，避免与新增的批量逐行明细表列重名干扰
+    const mainTableStart = view.indexOf(':data="items"')
+    const mainTable = view.slice(mainTableStart, view.indexOf('</el-table>', mainTableStart))
     const columnOrder = [
       'label="OEM Brand"', 'label="OEM NO 1"', 'label="MR.1"', 'label="OEM NO 3"', 'label="OEM 2"',
       ':label="t(\'common.action.type\')"', 'label="H1"', 'label="H2"', 'label="H3"', 'label="H4"',
@@ -53,16 +56,16 @@ describe('产品管理路由契约', () => {
     ]
     let lastColumnIndex = -1
     for (const column of columnOrder) {
-      const currentColumnIndex = view.indexOf(column)
+      const currentColumnIndex = mainTable.indexOf(column)
       expect(currentColumnIndex, `列表列顺序应包含 ${column}`).toBeGreaterThan(lastColumnIndex)
       lastColumnIndex = currentColumnIndex
     }
     // 尺寸列统一走格式化函数：有值带 mm 单位，无值显示 '—'，不留空白单元格
     for (const field of ['d1Mm', 'd2Mm', 'd3Mm', 'd4Mm', 'h1Mm', 'h2Mm', 'h3Mm', 'h4Mm']) {
-      expect(view, `${field} 应使用尺寸格式化`).toContain(`formatDimensionMm(row.${field})`)
+      expect(mainTable, `${field} 应使用尺寸格式化`).toContain(`formatDimensionMm(row.${field})`)
     }
     for (const field of ['d7Thread', 'd8Thread', 'media', 'mediaModel']) {
-      expect(view, `${field} 无值时应显示明确空状态`).toContain(`row.${field} || '—'`)
+      expect(mainTable, `${field} 无值时应显示明确空状态`).toContain(`row.${field} || '—'`)
     }
   })
 

@@ -24,7 +24,7 @@ public class AdminOemCatalogEndpointsContractTests
         endpoint.Should().Contain("catalog.spec_number(e.effective_spec_payload");
         endpoint.Should().Contain("mr1 = (string?)null");
         var managementRoute = endpoint.Substring(endpoint.IndexOf("MapGet(\"/product-management\"", StringComparison.Ordinal));
-        managementRoute = managementRoute[..managementRoute.IndexOf("MapGet(\"/quality/conflicts\"", StringComparison.Ordinal)];
+        managementRoute = managementRoute[..managementRoute.IndexOf("MapPost(\"/batch-lookup\"", StringComparison.Ordinal)];
         managementRoute.Should().NotContain("catalog.oem_mr1_mappings");
         managementRoute.Should().NotContain("FROM products");
         managementRoute.Should().Contain("string? productName1");
@@ -95,7 +95,7 @@ public class AdminOemCatalogEndpointsContractTests
     {
         var endpoint = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));
         var route = endpoint.Substring(endpoint.IndexOf("MapGet(\"/product-management\"", StringComparison.Ordinal));
-        route = route[..route.IndexOf("MapGet(\"/quality/conflicts\"", StringComparison.Ordinal)];
+        route = route[..route.IndexOf("MapPost(\"/batch-lookup\"", StringComparison.Ordinal)];
         var itemsSqlBuilder = endpoint.Substring(endpoint.IndexOf("private static string BuildProductManagementItemsSql", StringComparison.Ordinal));
         itemsSqlBuilder = itemsSqlBuilder[..itemsSqlBuilder.IndexOf("private static void AddSearchParameter", StringComparison.Ordinal)];
 
@@ -191,7 +191,7 @@ public class AdminOemCatalogEndpointsContractTests
     {
         var endpoint = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));
         var route = endpoint.Substring(endpoint.IndexOf("MapGet(\"/product-management\"", StringComparison.Ordinal));
-        route = route[..route.IndexOf("MapGet(\"/quality/conflicts\"", StringComparison.Ordinal)];
+        route = route[..route.IndexOf("MapPost(\"/batch-lookup\"", StringComparison.Ordinal)];
 
         // 客户统一为「单值 ± 容差」模型，不再有 MIN/MAX 区分与 min>max 校验。
         route.Should().NotContain("SIZE_RANGE_INVALID");
@@ -217,6 +217,43 @@ public class AdminOemCatalogEndpointsContractTests
         builder.Should().Contain("regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'");
         builder.Split("AND (@query IS NULL OR regexp_replace(lower(x.oem_no_3)").Length.Should().Be(4,
             "oemBrand、oemNo3、oemRefs 三处子查询都应按搜索词收敛（含 SQL 构造串本身）");
+    }
+
+    [Fact]
+    public void BatchLookup_ExpandsAllPairsInPasteOrderAndNeverTouchesPublicBenchTarget()
+    {
+        var endpoint = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));
+        var block = endpoint.Substring(endpoint.IndexOf("MapPost(\"/batch-lookup\"", StringComparison.Ordinal));
+        block = block[..block.IndexOf("MapPost(\"/products/compare\"", StringComparison.Ordinal)];
+
+        // 后台专用逐行明细端点：按粘贴顺序展开每个 OEM 命中的全部「品牌↔号码」配对
+        block.Should().Contain("MapPost(\"/batch-lookup\"");
+        block.Should().Contain("WithName(\"AdminOemCatalogBatchLookup\")");
+        block.Should().Contain("unnest(@oems::text[]) WITH ORDINALITY");
+        block.Should().Contain("ORDER BY ord, fuzzy, rn");
+        // 精确命中 xref.oem_no_3 与产品 OEM NO.1 两段，模糊仅对精确无命中兜底
+        block.Should().Contain("regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') = i.norm");
+        block.Should().Contain("regexp_replace(lower(p.oem_no_1_display), '[^[:alnum:]]', '', 'g') = i.norm");
+        block.Should().Contain("LIKE '%' || i.norm || '%'");
+        block.Should().Contain("NOT EXISTS (SELECT 1 FROM exact e WHERE e.ord = i.ord)");
+        block.Should().Contain("length(i.norm) >= 3");
+        block.Should().Contain("WHERE rn <= 30");
+        // 未命中补一行空明细供「快捷添加」，FirstOfOrder 供续行标记
+        block.Should().Contain("FirstOfOrder = k == 0");
+        block.Should().Contain("FirstOfOrder: true");
+        block.Should().Contain("Hit: false, IsCatalog: false");
+        // 完整规格字段与 product-management 同源
+        block.Should().Contain("catalog.spec_number(effective_spec_payload");
+        block.Should().Contain("effective_spec_payload->>'media_model'");
+        block.Should().Contain("catalog.oem_mr1_mappings");
+        // 只读端点，绝不含任何删除产品语句
+        block.Should().NotContain("DELETE FROM");
+        block.Should().NotContain("IsDiscontinued");
+
+        // Perf 门禁压测靶子 /api/public/search/batch-oem 保持不动
+        var publicCtrl = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Controllers", "PublicSearchController.cs"));
+        publicCtrl.Should().Contain("[HttpPost(\"batch-oem\")]");
+        publicCtrl.Should().Contain("xref+display+oem2 三段");
     }
 
     private static string FindRepoFile(params string[] parts)
