@@ -52,6 +52,10 @@ export interface BatchBindRequest {
   replace?: boolean | null
 }
 
+export interface BatchLookupRequest {
+  oems?: string[] | null
+}
+
 export interface BatchOemRequest {
   oems?: string[] | null
 }
@@ -550,4 +554,4 @@ export interface XrefReorderRequest {
   oemBrand?: string | null
   items?: XrefReorderItem[] | null
 }
-// 共生成 73 个 interface (跳过 1 个框架内置 schema)
+// 共生成 74 个 interface (跳过 1 个框架内置 schema)
