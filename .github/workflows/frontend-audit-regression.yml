@@ -89,6 +89,11 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "ADMIN_PWD=$pwd"
           Write-Host "perf admin credential loaded and masked"
 
+      - name: Ensure live perf stack
+        shell: powershell
+        run: |
+          & "${{ github.workspace }}/scripts/ensure-perf-stack.ps1"
+
       - name: Guard live perf stack
         shell: powershell
         run: |
