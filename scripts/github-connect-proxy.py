@@ -1,4 +1,4 @@
-import socket, ssl, threading, sys, random
+import socket, ssl, threading, sys, random, time
 
 LISTEN = "127.0.0.1"
 PORT = 18924
@@ -10,10 +10,12 @@ IP_POOL = [
     "140.82.114.3", "140.82.114.4",
     "140.82.116.3",
 ]
-CONNECT_TIMEOUT = 3
-TLS_TIMEOUT = 4
-MAX_ROUNDS = 4
+CONNECT_TIMEOUT = 5
+TLS_TIMEOUT = 6
+MAX_ROUNDS = 3
+HEALTHY_TTL = 120
 CTX = ssl.create_default_context()
+_healthy = {"ip": None, "ts": 0.0}
 
 def probe_tls(ip, host, port):
     """完整 TLS 握手 + 读一行 HTTP 状态, 确认该 IP 健康 (返回 200/301/302)"""
@@ -34,16 +36,32 @@ def tunnel_for(ip, host, port):
     return s
 
 def upstream_connect(host, port):
+    global _healthy
     if host == "github.com" or host.endswith(".github.com"):
+        # Cache the last TLS-verified IP so repeated git calls skip probe latency.
+        now = time.time()
+        if _healthy["ip"] and now - _healthy["ts"] < HEALTHY_TTL:
+            try:
+                return tunnel_for(_healthy["ip"], host, port), _healthy["ip"]
+            except Exception:
+                _healthy["ip"] = None
         pool = IP_POOL[:]
         random.shuffle(pool)
         for rnd in range(MAX_ROUNDS):
             for ip in pool:
                 if probe_tls(ip, host, port):
                     try:
-                        return tunnel_for(ip, host, port), ip
+                        tunnel = tunnel_for(ip, host, port)
+                        _healthy["ip"], _healthy["ts"] = ip, time.time()
+                        return tunnel, ip
                     except Exception:
                         continue
+        # Fallback: direct tunnel, git performs its own TLS verification.
+        for ip in pool:
+            try:
+                return tunnel_for(ip, host, port), ip
+            except Exception:
+                continue
         return None, None
     try:
         return socket.create_connection((host, port), timeout=10), host
