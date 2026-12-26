@@ -871,3 +871,14 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 覆盖值 409 自动重载并覆盖本地输入: 用户未保存的编辑被静默丢弃
 约束: 目录编辑链路只能调用 `/api/admin/oem-catalog/**`（`oemCatalogApi`），绝不回落到旧 `products` 端点；覆盖值载荷对象来自 `catalogEditForm`，MR.1 不在其中且界面只读展示。E2E 用 `page.on('request')` 断言无 `/api/admin/products` 请求，并 mock 500/409 验证失败可恢复。
 关联文件: backend/src/SakuraFilter.Api/Services/OemCatalogImageService.cs, backend/tests/SakuraFilter.Api.Tests/Integration/OemCatalogImageServiceIntegrationTests.cs, frontend/src/views/admin/AdminProductsView.vue, frontend/tests/e2e/admin-oem-catalog-edit-images.spec.ts, frontend/tests/unit/admin-products-route-contract.test.ts
+
+#49 自托管 Audit 门禁栈与 GitHub 连通性自愈 (2026-12-26)
+决策: 将 5148 后端、5175 Vite 与 github.com CONNECT 代理改为当前用户级 Windows 计划任务（RunLevel Limited, AtLogOn）常驻托管；Frontend Audit Regression 工作流在 checkout 前确保代理、在 Guard 前确保门禁栈；代理对官方 GitHub IP 池做 TLS 探测并缓存健康 IP 120s。
+理由: GitHub Actions runner 的 orphan process cleanup 与 IDE 会话结束都会杀死临时后台进程，导致 nightly Audit 反复失败于 `backend=0 frontend=0`（12-25/12-26 共 3 次）；同时 runner DNS 间歇性把 github.com 污染到假 IP（57.155.223.240/20.247.166.64），使 actions/checkout 报 curl 28。计划任务由 Task Scheduler 服务托管，脱离 runner 进程树，无需管理员权限；代理仅作用于 github.com HTTPS，保留 openssl TLS 后端。
+排除方案:
+  - 修改系统 hosts 固定 GitHub IP: 本机无管理员权限，写入被拒绝
+  - 仓库内 .env.perf 由 workflow 每次启动进程: 仍属 runner 子进程，job 结束即被 orphan cleanup 清理，且夜间定时无法保证常驻
+  - 关闭/放宽 Guard live perf stack: 会掩盖真实栈故障，审计用例失去真实数据前提
+  - 全局 git 代理指向全部域名: 影响范围过大，改为仅 `http.https://github.com/.proxy`
+约束: PowerShell 5.1 必须以 `-Encoding UTF8` 读取含中文注释的 `.env.perf`（否则吞并相邻 KEY=VALUE 行，导致 JWT_SIGNING_KEY 缺失）；Python 3.13 的 `SSLContext.wrap_socket()` 不接受 timeout 参数，须在 handshake 后调用 `ss.settimeout()`；三个服务均由计划任务常驻，不得再依赖 IDE 后台任务。
+关联文件: scripts/ensure-perf-stack.ps1, scripts/run-gate-backend.ps1, scripts/run-gate-frontend.ps1, scripts/ensure-github-proxy.ps1, scripts/github-connect-proxy.py, .github/workflows/frontend-audit-regression.yml
