@@ -41,13 +41,21 @@ if (-not (Get-NetTCPConnection -LocalPort $proxyPort -State Listen -ErrorAction 
 }
 
 # WHY: 端口监听不等于健康 IP 预热完成；先做带重试的连通性校验，避免 checkout 首个 fetch 撞上冷启动 502。
+#   PowerShell 5.1 在 ErrorActionPreference=Stop 时, git 写 stderr 会直接抛出 NativeCommandError
+#   中断循环, 因此校验期间临时恢复 Continue, 确保真正完成全部重试。
 $reachable = $false
-for ($i = 0; $i -lt 5; $i++) {
-    & git ls-remote 'https://github.com/longxiaocao/sakurafilte.git' HEAD 2>$null | Out-Null
-    if ($LASTEXITCODE -eq 0) { $reachable = $true; break }
-    Start-Sleep -Seconds 2
+$oldEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    for ($i = 0; $i -lt 12; $i++) {
+        & git ls-remote 'https://github.com/longxiaocao/sakurafilte.git' HEAD 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { $reachable = $true; break }
+        Start-Sleep -Seconds 3
+    }
+} finally {
+    $ErrorActionPreference = $oldEap
 }
 if (-not $reachable) {
-    throw "github.com unreachable via CONNECT proxy on 127.0.0.1:$proxyPort after 5 attempts"
+    throw "github.com unreachable via CONNECT proxy on 127.0.0.1:$proxyPort after 12 attempts"
 }
 Write-Host "OK: GitHub CONNECT proxy live and reachable on 127.0.0.1:$proxyPort"

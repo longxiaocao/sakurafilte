@@ -5,14 +5,16 @@ LISTEN = "127.0.0.1"
 PORT = 18924
 # 实测返回 200 的 GitHub 官方 IP
 IP_POOL = [
-    "20.205.243.166",
+    "20.205.243.166", "20.247.166.64",
     "140.82.112.3", "140.82.112.4",
     "140.82.113.3", "140.82.113.4",
     "140.82.114.3", "140.82.114.4",
     "140.82.116.3",
 ]
-CONNECT_TIMEOUT = 3
-TLS_TIMEOUT = 4
+# WHY: 出口链路偶发高延迟（实测个别官方 IP 需 ~8s 才返回 HTTP 200），
+#   原先 3s/4s 会把慢但健康的 IP 误判为不可达并回 502；并发探测下放宽超时不增加总等待。
+CONNECT_TIMEOUT = 9
+TLS_TIMEOUT = 10
 HEALTHY_TTL = 120
 CTX = ssl.create_default_context()
 _healthy = {"ip": None, "ts": 0.0}
