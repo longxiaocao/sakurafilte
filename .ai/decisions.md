@@ -882,3 +882,13 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 全局 git 代理指向全部域名: 影响范围过大，改为仅 `http.https://github.com/.proxy`
 约束: PowerShell 5.1 必须以 `-Encoding UTF8` 读取含中文注释的 `.env.perf`（否则吞并相邻 KEY=VALUE 行，导致 JWT_SIGNING_KEY 缺失）；Python 3.13 的 `SSLContext.wrap_socket()` 不接受 timeout 参数，须在 handshake 后调用 `ss.settimeout()`；三个服务均由计划任务常驻，不得再依赖 IDE 后台任务。
 关联文件: scripts/ensure-perf-stack.ps1, scripts/run-gate-backend.ps1, scripts/run-gate-frontend.ps1, scripts/ensure-github-proxy.ps1, scripts/github-connect-proxy.py, .github/workflows/frontend-audit-regression.yml
+
+#50 统一 self-hosted workflow 的 GitHub 连通性前置与慢链路容错 (2026-12-27)
+决策: 抽取公共幂等脚本 `scripts/ensure-github-connectivity.ps1`，由全部 `runs-on: [self-hosted, perf]` 的 workflow（`frontend-audit-regression.yml`、`perf-regression.yml`）在 checkout 前统一调用；CONNECT 代理升级为并发探测 + 启动预热 + 健康缓存 + 陈旧缓存回退，超时放宽至 9s/10s，连通性校验带 12 次重试。
+理由: 其余 4 个 workflow 均运行在 GitHub 托管 ubuntu-latest，不受本机 DNS 影响，因此只需覆盖 self-hosted 集合；冷启动实测发现 3s/4s 超时会把高延迟（约 8s 返回 200）的官方 GitHub IP 误判为死亡并回 502，且 Windows PowerShell 5.1 的 `ErrorActionPreference=Stop` 会使 git stderr 直接中断重试循环。
+排除方案:
+  - 复制内联步骤到全部 6 个 workflow: ubuntu-latest 无本机计划任务与代理，执行会报错且增加配置漂移面
+  - 系统 hosts 固定 IP: 无管理员权限，且 GitHub Anycast IP 变化使静态映射失效
+  - 依赖第三方 GitHub 镜像加速域名: 存在供应链风险，且镜像域名 DNS 不稳定
+约束: 前置步骤在 checkout 之前执行，必须引用 runner 本机固定路径 `F:/sakurafilter-real/scripts/`（不能用 `$PSScriptRoot`）；脚本重试期间须临时将 `$ErrorActionPreference` 设为 `Continue`；批量粘贴 OEM 上限为去重后 500 个、单号最多展开 30 行（后端 `WHERE rn <= 30`）。
+关联文件: scripts/ensure-github-connectivity.ps1, scripts/github-connect-proxy.py, .github/workflows/frontend-audit-regression.yml, .github/workflows/perf-regression.yml
