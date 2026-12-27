@@ -709,15 +709,15 @@ onBeforeUnmount(() => {
           <el-table-column :label="t('pub.batchOrder')" width="44" align="center">
             <template #default="{ row }"><span v-if="row.firstOfOrder" class="font-semibold text-blue-600">{{ row.order }}</span><span v-else class="text-muted">↳</span></template>
           </el-table-column>
-          <el-table-column :label="t('pub.batchInputOem')" min-width="102" show-overflow-tooltip>
+          <el-table-column :label="t('pub.batchInputOem')" min-width="96" show-overflow-tooltip>
             <template #default="{ row }"><span v-if="row.firstOfOrder" class="font-semibold">{{ row.inputOem }}</span><span v-else class="text-muted">↳ {{ t('pub.batchSameAbove') }}</span></template>
           </el-table-column>
-          <el-table-column prop="oemNo1" label="OEM NO.1" min-width="92" show-overflow-tooltip />
-          <el-table-column prop="oemBrand" label="OEM BRAND" min-width="86" show-overflow-tooltip />
+          <el-table-column prop="oemNo1" label="OEM NO.1" min-width="88" show-overflow-tooltip />
+          <el-table-column prop="oemBrand" label="OEM BRAND" min-width="82" show-overflow-tooltip />
           <el-table-column prop="mr1" label="MR.1" min-width="52" show-overflow-tooltip>
             <template #default="{ row }">{{ row.mr1 || '—' }}</template>
           </el-table-column>
-          <el-table-column label="OEM NO.3" min-width="96" show-overflow-tooltip>
+          <el-table-column label="OEM NO.3" min-width="90" show-overflow-tooltip>
             <template #default="{ row }">
               <span>{{ row.oemNo3 || '—' }}</span>
               <el-tag v-if="row.fuzzy" size="small" type="warning" effect="plain" class="ml-1">{{ t('pub.batchFuzzy') }}</el-tag>
@@ -727,15 +727,15 @@ onBeforeUnmount(() => {
             <template #default="{ row }">{{ row.type || '—' }}</template>
           </el-table-column>
           <el-table-column v-for="dim in ['h1Mm','h2Mm','h3Mm','h4Mm','d1Mm','d2Mm','d3Mm','d4Mm']" :key="dim"
-            :label="dim.slice(0,2).toUpperCase()" min-width="42" align="right">
+            :label="dim.slice(0,2).toUpperCase()" min-width="50" align="right">
             <template #default="{ row }">{{ row[dim] ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="D7" min-width="76" show-overflow-tooltip><template #default="{ row }">{{ row.d7Thread || '—' }}</template></el-table-column>
+          <el-table-column label="D7" min-width="72" show-overflow-tooltip><template #default="{ row }">{{ row.d7Thread || '—' }}</template></el-table-column>
           <el-table-column label="D8" min-width="46" show-overflow-tooltip><template #default="{ row }">{{ row.d8Thread || '—' }}</template></el-table-column>
           <el-table-column prop="media" label="MEDIA" min-width="64" show-overflow-tooltip>
             <template #default="{ row }">{{ row.media || '—' }}</template>
           </el-table-column>
-          <el-table-column prop="mediaModel" label="MEDIA MODEL" min-width="78" show-overflow-tooltip>
+          <el-table-column prop="mediaModel" label="MEDIA MODEL" min-width="72" show-overflow-tooltip>
             <template #default="{ row }">{{ row.mediaModel || '—' }}</template>
           </el-table-column>
           <el-table-column :label="t('pub.status')" width="60" align="center">
@@ -744,7 +744,7 @@ onBeforeUnmount(() => {
               <span v-else class="text-red-500 font-semibold">{{ t('pub.batchMissStatus') }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('pub.action')" width="236" fixed="right">
+          <el-table-column :label="t('pub.action')" width="224" fixed="right">
             <template #default="{ row }">
               <div class="flex items-center gap-0.5">
                 <template v-if="row.hit">
