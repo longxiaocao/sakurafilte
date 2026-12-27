@@ -902,3 +902,13 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 无上限渲染全部已移出行按钮: 500 个 OEM × 30 行理论 15000 行会产生上万 DOM 节点拖慢页面
 约束: 恢复必须从 batchRows 过滤以保持原始粘贴顺序；clearBatch 与 runBatchLookup 仍重置 batchRemovedKeys；中英文案同步；契约与 E2E 必须断言 0 DELETE。
 关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/aggregate-batch-view-contract.test.ts, frontend/tests/e2e/public-batch-results.spec.ts
+
+#52 GitHub 连通性改为直连优先 + 动态 DNS 代理兜底 (2026-12-28)
+决策: `scripts/ensure-github-connectivity.ps1` 改为先用 `git -c http.https://github.com/.proxy= ls-remote` 探测直连；直连健康即 unset git global proxy 彻底绕过代理，直连失败才启用/重启 CONNECT 代理。代理脚本 v5 改为运行时优先合并系统 DNS 解析结果到探测池（静态 IP 仅作污染兜底）、跨 host 缓存复核、超时收紧至 6s/8s、TTL 60s，并新增按域名直连兜底。
+理由: 客户切换网络后 GitHub 直连 0.46s 即 200，但常驻代理仍绑定旧网络下的静态 IP 池与旧缓存，导致前置连通性校验 12 次重试失败，使 CI audit 连续假红且无法进入测试；代理超时成为新网络下的单点故障。
+排除方案:
+  - 人工重启代理或手工改 IP 池: 每次切换网络都需干预，不可持续
+  - 直接删除代理与计划任务: DNS 再次污染时 CI 会重新出现 curl 28 假红
+  - 全局 HTTP_PROXY 环境变量: 影响范围扩大至非 GitHub 域名与工具，风险高于 git scoped 配置
+约束: 直连探测须临时将 `$ErrorActionPreference` 设为 `Continue`，避免 Windows PowerShell 5.1 的 NativeCommandError 中断；计划任务不存在时不得调用停止任务命令；代理仅对 `github.com` 及其子域生效。
+关联文件: scripts/ensure-github-connectivity.ps1, scripts/github-connect-proxy.py

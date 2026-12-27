@@ -3,7 +3,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 LISTEN = "127.0.0.1"
 PORT = 18924
-# 实测返回 200 的 GitHub 官方 IP
+# DNS 污染时的兜底 GitHub 官方 IP；运行时始终优先合并系统 DNS 解析结果，
+# 使切换网络后无需重启即可自动发现新出口 IP。
 IP_POOL = [
     "20.205.243.166", "20.247.166.64",
     "140.82.112.3", "140.82.112.4",
@@ -11,18 +12,32 @@ IP_POOL = [
     "140.82.114.3", "140.82.114.4",
     "140.82.116.3",
 ]
-# WHY: 出口链路偶发高延迟（实测个别官方 IP 需 ~8s 才返回 HTTP 200），
-#   原先 3s/4s 会把慢但健康的 IP 误判为不可达并回 502；并发探测下放宽超时不增加总等待。
-CONNECT_TIMEOUT = 9
-TLS_TIMEOUT = 10
-HEALTHY_TTL = 120
+# 慢链路曾需 ~8s 才返回 200；并发探测下 6s/8s 兼顾慢链路与快速失败切换。
+CONNECT_TIMEOUT = 6
+TLS_TIMEOUT = 8
+HEALTHY_TTL = 60
 CTX = ssl.create_default_context()
-_healthy = {"ip": None, "ts": 0.0}
+_healthy = {"ip": None, "ts": 0.0, "host": None}
 _lock = threading.Lock()
 _probe_lock = threading.Lock()
 
+def resolve_ips(host):
+    """动态解析 host 的 A 记录并合并静态池（DNS 结果优先，去重）"""
+    ips = []
+    try:
+        for info in socket.getaddrinfo(host, 443, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in ips:
+                ips.append(ip)
+    except Exception:
+        pass
+    for ip in IP_POOL:
+        if ip not in ips:
+            ips.append(ip)
+    return ips
+
 def probe_tls(ip, host, port):
-    """完整 TLS 握手 + 读一行 HTTP 状态, 确认该 IP 健康 (返回 200/301/302)"""
+    """完整 TLS 握手 + 读一行 HTTP 状态, 确认该 IP 对该 host 健康 (200/301/302)"""
     try:
         s = socket.create_connection((ip, port), timeout=CONNECT_TIMEOUT)
         ss = CTX.wrap_socket(s, server_hostname=host)
@@ -40,8 +55,8 @@ def tunnel_for(ip, host, port):
     return s
 
 def probe_pool_parallel(host, port, predicate):
-    """并发探测 IP 池, 返回首个通过 predicate 的 IP; 串行 3 轮最坏 >100s, 并发 <10s"""
-    pool = IP_POOL[:]
+    """并发探测动态 IP 池, 返回首个通过 predicate 的 IP"""
+    pool = resolve_ips(host)
     random.shuffle(pool)
     with ThreadPoolExecutor(max_workers=len(pool)) as ex:
         futs = {ex.submit(predicate, ip, host, port): ip for ip in pool}
@@ -59,7 +74,7 @@ def warmup():
         ip = probe_pool_parallel("github.com", 443, probe_tls)
         if ip:
             with _lock:
-                _healthy["ip"], _healthy["ts"] = ip, time.time()
+                _healthy["ip"], _healthy["ts"], _healthy["host"] = ip, time.time(), "github.com"
             print(f"warmup: healthy github.com ip = {ip}", flush=True)
             return
         time.sleep(3)
@@ -69,8 +84,10 @@ def upstream_connect(host, port):
     if host == "github.com" or host.endswith(".github.com"):
         now = time.time()
         with _lock:
-            cached, ts = _healthy["ip"], _healthy["ts"]
-        if cached and now - ts < HEALTHY_TTL:
+            cached, ts, cached_host = _healthy["ip"], _healthy["ts"], _healthy["host"]
+        # 缓存 IP 仅在同一 host 下免复核；跨 host 时先做一次 TLS 校验，
+        # 避免把只服务 api.github.com 的 IP 误用于 github.com。
+        if cached and now - ts < HEALTHY_TTL and (cached_host == host or probe_tls(cached, host, port)):
             try:
                 return tunnel_for(cached, host, port), cached
             except Exception:
@@ -82,7 +99,7 @@ def upstream_connect(host, port):
             ip = probe_pool_parallel(host, port, probe_tls)
             if ip:
                 with _lock:
-                    _healthy["ip"], _healthy["ts"] = ip, time.time()
+                    _healthy["ip"], _healthy["ts"], _healthy["host"] = ip, time.time(), host
                 try:
                     return tunnel_for(ip, host, port), ip
                 except Exception:
@@ -93,16 +110,11 @@ def upstream_connect(host, port):
                     return tunnel_for(cached, host, port), cached
                 except Exception:
                     pass
-            # 直连兜底: git 自行完成端到端 TLS 校验
-            def _try_tunnel(ip, h, p):
-                try:
-                    tunnel_for(ip, h, p).close()
-                    return True
-                except Exception:
-                    return False
-            fallback = probe_pool_parallel(host, port, _try_tunnel)
-            if fallback:
-                return tunnel_for(fallback, host, port), fallback
+            # 按域名直连兜底（网络恢复且系统 DNS 正常时可直接打通）
+            try:
+                return socket.create_connection((host, port), timeout=CONNECT_TIMEOUT), host
+            except Exception:
+                pass
         return None, None
     try:
         return socket.create_connection((host, port), timeout=10), host
@@ -161,7 +173,7 @@ srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 srv.bind((LISTEN, PORT))
 srv.listen(128)
 threading.Thread(target=warmup, daemon=True).start()
-print(f"smart proxy v4 (parallel probe + warmup) ready on {LISTEN}:{PORT} (pool={len(IP_POOL)})", flush=True)
+print(f"smart proxy v5 (dynamic DNS + parallel probe + warmup) ready on {LISTEN}:{PORT} (base_pool={len(IP_POOL)})", flush=True)
 while True:
     c, _ = srv.accept()
     threading.Thread(target=handle, args=(c,), daemon=True).start()
