@@ -56,6 +56,12 @@ jobs:
     runs-on: [self-hosted, perf]
     timeout-minutes: 120
     steps:
+      # 必须在 checkout 前执行：runner DNS 间歇污染 github.com，代理由计划任务常驻。
+      # 与 frontend-audit-regression.yml 共用同一幂等脚本，避免配置漂移。
+      - name: Ensure GitHub connectivity
+        shell: powershell
+        run: '& "F:/sakurafilter-real/scripts/ensure-github-connectivity.ps1"'
+
       - uses: actions/checkout@v4
 
       # 自托管 runner 镜像不自带 Python, 且本机无系统级 Python 安装。

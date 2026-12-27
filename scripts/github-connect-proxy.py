@@ -1,4 +1,5 @@
 import socket, ssl, threading, sys, random, time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 LISTEN = "127.0.0.1"
 PORT = 18924
@@ -10,12 +11,13 @@ IP_POOL = [
     "140.82.114.3", "140.82.114.4",
     "140.82.116.3",
 ]
-CONNECT_TIMEOUT = 5
-TLS_TIMEOUT = 6
-MAX_ROUNDS = 3
+CONNECT_TIMEOUT = 3
+TLS_TIMEOUT = 4
 HEALTHY_TTL = 120
 CTX = ssl.create_default_context()
 _healthy = {"ip": None, "ts": 0.0}
+_lock = threading.Lock()
+_probe_lock = threading.Lock()
 
 def probe_tls(ip, host, port):
     """完整 TLS 握手 + 读一行 HTTP 状态, 确认该 IP 健康 (返回 200/301/302)"""
@@ -35,33 +37,70 @@ def tunnel_for(ip, host, port):
     s = socket.create_connection((ip, port), timeout=CONNECT_TIMEOUT)
     return s
 
+def probe_pool_parallel(host, port, predicate):
+    """并发探测 IP 池, 返回首个通过 predicate 的 IP; 串行 3 轮最坏 >100s, 并发 <10s"""
+    pool = IP_POOL[:]
+    random.shuffle(pool)
+    with ThreadPoolExecutor(max_workers=len(pool)) as ex:
+        futs = {ex.submit(predicate, ip, host, port): ip for ip in pool}
+        for f in as_completed(futs):
+            try:
+                if f.result():
+                    return futs[f]
+            except Exception:
+                continue
+    return None
+
+def warmup():
+    """WHY: 进程刚启动时缓存为空, 后台预热避免 checkout 首个请求撞上冷探测超时"""
+    while True:
+        ip = probe_pool_parallel("github.com", 443, probe_tls)
+        if ip:
+            with _lock:
+                _healthy["ip"], _healthy["ts"] = ip, time.time()
+            print(f"warmup: healthy github.com ip = {ip}", flush=True)
+            return
+        time.sleep(3)
+
 def upstream_connect(host, port):
     global _healthy
     if host == "github.com" or host.endswith(".github.com"):
-        # Cache the last TLS-verified IP so repeated git calls skip probe latency.
         now = time.time()
-        if _healthy["ip"] and now - _healthy["ts"] < HEALTHY_TTL:
+        with _lock:
+            cached, ts = _healthy["ip"], _healthy["ts"]
+        if cached and now - ts < HEALTHY_TTL:
             try:
-                return tunnel_for(_healthy["ip"], host, port), _healthy["ip"]
+                return tunnel_for(cached, host, port), cached
             except Exception:
-                _healthy["ip"] = None
-        pool = IP_POOL[:]
-        random.shuffle(pool)
-        for rnd in range(MAX_ROUNDS):
-            for ip in pool:
-                if probe_tls(ip, host, port):
-                    try:
-                        tunnel = tunnel_for(ip, host, port)
-                        _healthy["ip"], _healthy["ts"] = ip, time.time()
-                        return tunnel, ip
-                    except Exception:
-                        continue
-        # Fallback: direct tunnel, git performs its own TLS verification.
-        for ip in pool:
-            try:
-                return tunnel_for(ip, host, port), ip
-            except Exception:
-                continue
+                with _lock:
+                    if _healthy["ip"] == cached:
+                        _healthy["ip"] = None
+        # 并发去重探测, 避免多个 git 请求同时触发整池握手
+        with _probe_lock:
+            ip = probe_pool_parallel(host, port, probe_tls)
+            if ip:
+                with _lock:
+                    _healthy["ip"], _healthy["ts"] = ip, time.time()
+                try:
+                    return tunnel_for(ip, host, port), ip
+                except Exception:
+                    pass
+            # 探测窗口内暂时全超时时, 优先回退到上次健康的缓存 IP
+            if cached:
+                try:
+                    return tunnel_for(cached, host, port), cached
+                except Exception:
+                    pass
+            # 直连兜底: git 自行完成端到端 TLS 校验
+            def _try_tunnel(ip, h, p):
+                try:
+                    tunnel_for(ip, h, p).close()
+                    return True
+                except Exception:
+                    return False
+            fallback = probe_pool_parallel(host, port, _try_tunnel)
+            if fallback:
+                return tunnel_for(fallback, host, port), fallback
         return None, None
     try:
         return socket.create_connection((host, port), timeout=10), host
@@ -119,7 +158,8 @@ srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 srv.bind((LISTEN, PORT))
 srv.listen(128)
-print(f"smart proxy v3 (TLS-probed) ready on {LISTEN}:{PORT} (pool={len(IP_POOL)})", flush=True)
+threading.Thread(target=warmup, daemon=True).start()
+print(f"smart proxy v4 (parallel probe + warmup) ready on {LISTEN}:{PORT} (pool={len(IP_POOL)})", flush=True)
 while True:
     c, _ = srv.accept()
     threading.Thread(target=handle, args=(c,), daemon=True).start()

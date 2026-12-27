@@ -51,33 +51,11 @@ jobs:
       BACKEND_URL: http://localhost:5148
       SAKURA_API_PROXY_TARGET: http://localhost:5148
     steps:
-      # Must run before checkout: runner DNS intermittently resolves github.com to
-      # poisoned IPs, causing curl 28 in actions/checkout. Proxy is task-hosted.
+      # 必须在 checkout 前执行：runner DNS 间歇污染 github.com，代理由计划任务常驻。
+      # 与 perf-regression.yml 共用同一幂等脚本，避免配置漂移。
       - name: Ensure GitHub connectivity
         shell: powershell
-        run: |
-          & git config --global http.https://github.com/.proxy 'http://127.0.0.1:18924'
-          & git config --global http.sslBackend 'openssl'
-          if (-not (Get-NetTCPConnection -LocalPort 18924 -State Listen -ErrorAction SilentlyContinue)) {
-            $t = 'SakuraGithubConnectProxy'
-            $s = 'F:/sakurafilter-real/scripts/github-connect-proxy.py'
-            $existing = Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
-            if ($null -eq $existing) {
-              $py = (Get-Command python -ErrorAction Stop).Source
-              $action = New-ScheduledTaskAction -Execute $py -Argument "`"$s`""
-              $trigger = New-ScheduledTaskTrigger -AtLogOn -User ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name)
-              $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-              Register-ScheduledTask -TaskName $t -Action $action -Trigger $trigger -Settings $settings -RunLevel Limited -Force | Out-Null
-            } else { try { Stop-ScheduledTask -TaskName $t -ErrorAction Stop } catch {} }
-            Start-ScheduledTask -TaskName $t
-            for ($i = 0; $i -lt 30; $i++) {
-              if (Get-NetTCPConnection -LocalPort 18924 -State Listen -ErrorAction SilentlyContinue) { break }
-              Start-Sleep -Seconds 1
-            }
-          }
-          if (-not (Get-NetTCPConnection -LocalPort 18924 -State Listen -ErrorAction SilentlyContinue)) {
-            throw 'github connect proxy not listening on 18924'
-          }
+        run: '& "F:/sakurafilter-real/scripts/ensure-github-connectivity.ps1"'
 
       - uses: actions/checkout@v4
 
