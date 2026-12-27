@@ -653,7 +653,7 @@ onBeforeUnmount(() => {
     <!-- 顶部工具条 -->
     <!-- P1-4 修复: 工具条移动端折叠 - 次要控件 (countMode 标签, t('common.field.all')列 switch) 在 sm 以下隐藏 -->
     <div class="flex items-center gap-2 mb-3 flex-wrap">
-      <el-autocomplete v-model="filter.oem2" :fetch-suggestions="suggestOemNo1" :debounce="300" placeholder="OEM NO 1 / OEM NO 3" clearable size="small" style="width: 180px" :aria-label="t('admin.productsview.aria.oem_search')" data-testid="admin-search-oem2" @keyup.enter="quickSearch" />
+      <el-autocomplete v-model="filter.oem2" :fetch-suggestions="suggestOemNo1" :debounce="300" placeholder="OEM NO 1 / OEM NO 3" clearable size="small" style="width: 180px" :aria-label="t('admin.productsview.aria.oem_search')" data-testid="admin-search-oem2" @keyup.enter="quickSearch" @select="quickSearch" />
       <el-input model-value="" :placeholder="t('admin.productsview.string.placeholder_mr1')" disabled size="small" style="width: 150px" :aria-label="t('admin.productsview.aria.mr_search')" />
       <el-input v-model="filter.productName1" :placeholder="t('common.field.product_name')" clearable size="small" style="width: 160px" :aria-label="t('admin.productsview.aria.product_name_search')" @keyup.enter="quickSearch" />
       <el-select v-model="filter.type" :placeholder="t('common.action.type')" clearable size="small" style="width: 100px" :aria-label="t('admin.productsview.aria.filter_by_type')">
@@ -705,47 +705,48 @@ onBeforeUnmount(() => {
       <div v-if="batchTotal > 0" class="overflow-x-auto" data-testid="batch-hit-section">
         <el-table :data="visibleBatchRows" size="small" border data-testid="batch-rows-table" max-height="480"
           :row-class-name="batchRowClassName">
-          <el-table-column :label="t('pub.batchOrder')" width="50" align="center">
+          <!-- 列宽按客户确认范例收紧，使 MEDIA / MEDIA MODEL / 状态 / 操作在 1440px+ 宽屏完整可见 -->
+          <el-table-column :label="t('pub.batchOrder')" width="44" align="center">
             <template #default="{ row }"><span v-if="row.firstOfOrder" class="font-semibold text-blue-600">{{ row.order }}</span><span v-else class="text-muted">↳</span></template>
           </el-table-column>
-          <el-table-column :label="t('pub.batchInputOem')" min-width="112" show-overflow-tooltip>
+          <el-table-column :label="t('pub.batchInputOem')" min-width="102" show-overflow-tooltip>
             <template #default="{ row }"><span v-if="row.firstOfOrder" class="font-semibold">{{ row.inputOem }}</span><span v-else class="text-muted">↳ {{ t('pub.batchSameAbove') }}</span></template>
           </el-table-column>
-          <el-table-column prop="oemNo1" label="OEM NO.1" min-width="100" show-overflow-tooltip />
-          <el-table-column prop="oemBrand" label="OEM BRAND" min-width="96" show-overflow-tooltip />
-          <el-table-column prop="mr1" label="MR.1" min-width="56" show-overflow-tooltip>
+          <el-table-column prop="oemNo1" label="OEM NO.1" min-width="92" show-overflow-tooltip />
+          <el-table-column prop="oemBrand" label="OEM BRAND" min-width="86" show-overflow-tooltip />
+          <el-table-column prop="mr1" label="MR.1" min-width="52" show-overflow-tooltip>
             <template #default="{ row }">{{ row.mr1 || '—' }}</template>
           </el-table-column>
-          <el-table-column label="OEM NO.3" min-width="105" show-overflow-tooltip>
+          <el-table-column label="OEM NO.3" min-width="96" show-overflow-tooltip>
             <template #default="{ row }">
               <span>{{ row.oemNo3 || '—' }}</span>
               <el-tag v-if="row.fuzzy" size="small" type="warning" effect="plain" class="ml-1">{{ t('pub.batchFuzzy') }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="type" :label="t('common.action.type')" min-width="70" show-overflow-tooltip>
+          <el-table-column prop="type" :label="t('common.action.type')" min-width="62" show-overflow-tooltip>
             <template #default="{ row }">{{ row.type || '—' }}</template>
           </el-table-column>
           <el-table-column v-for="dim in ['h1Mm','h2Mm','h3Mm','h4Mm','d1Mm','d2Mm','d3Mm','d4Mm']" :key="dim"
-            :label="dim.slice(0,2).toUpperCase()" min-width="50" align="right">
+            :label="dim.slice(0,2).toUpperCase()" min-width="42" align="right">
             <template #default="{ row }">{{ row[dim] ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="D7" min-width="88" show-overflow-tooltip><template #default="{ row }">{{ row.d7Thread || '—' }}</template></el-table-column>
-          <el-table-column label="D8" min-width="60" show-overflow-tooltip><template #default="{ row }">{{ row.d8Thread || '—' }}</template></el-table-column>
-          <el-table-column prop="media" label="MEDIA" min-width="76" show-overflow-tooltip>
+          <el-table-column label="D7" min-width="76" show-overflow-tooltip><template #default="{ row }">{{ row.d7Thread || '—' }}</template></el-table-column>
+          <el-table-column label="D8" min-width="46" show-overflow-tooltip><template #default="{ row }">{{ row.d8Thread || '—' }}</template></el-table-column>
+          <el-table-column prop="media" label="MEDIA" min-width="64" show-overflow-tooltip>
             <template #default="{ row }">{{ row.media || '—' }}</template>
           </el-table-column>
-          <el-table-column prop="mediaModel" label="MEDIA MODEL" min-width="88" show-overflow-tooltip>
+          <el-table-column prop="mediaModel" label="MEDIA MODEL" min-width="78" show-overflow-tooltip>
             <template #default="{ row }">{{ row.mediaModel || '—' }}</template>
           </el-table-column>
-          <el-table-column :label="t('pub.status')" width="72" align="center">
+          <el-table-column :label="t('pub.status')" width="60" align="center">
             <template #default="{ row }">
               <span v-if="row.hit" class="text-green-600 font-semibold">{{ t('pub.batchHitStatus') }}</span>
               <span v-else class="text-red-500 font-semibold">{{ t('pub.batchMissStatus') }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('pub.action')" width="248" fixed="right">
+          <el-table-column :label="t('pub.action')" width="236" fixed="right">
             <template #default="{ row }">
-              <div class="flex items-center gap-1">
+              <div class="flex items-center gap-0.5">
                 <template v-if="row.hit">
                   <el-button size="small" link type="primary" data-testid="batch-locate-btn" @click.stop="locateBatchHit(row)">{{ t('common.search') }}</el-button>
                   <el-button size="small" link :type="isBatchRowInCompare(row) ? 'success' : 'primary'" data-testid="batch-add-compare-btn" @click.stop="addBatchRowToCompare(row)">
