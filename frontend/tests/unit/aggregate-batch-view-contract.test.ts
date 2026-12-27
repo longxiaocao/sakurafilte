@@ -41,13 +41,29 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).toContain('data-testid="quick-add-btn"')
     expect(admin).toContain('data-testid="batch-remove-row-btn"')
     expect(admin).toContain('function removeBatchRow')
-    const removeBlock = admin.slice(admin.indexOf('function removeBatchRow'), admin.indexOf('function isBatchRowInCompare'))
+    const removeBlock = admin.slice(admin.indexOf('function removeBatchRow'), admin.indexOf('function restoreBatchRow'))
     // 移除只操作本地 Set，绝不调用任何删除产品接口
     expect(removeBlock).toContain('batchRemovedKeys.value.add')
     expect(removeBlock).not.toContain('adminProductApi')
     expect(removeBlock).not.toContain('discontinue')
     expect(removeBlock).not.toContain('delete')
     expect(admin).toContain("t('pub.batchRemoveHint')")
+  })
+
+  it('已移除行可按原顺序逐行或全部加回，且只改本地集合、不触发写/删请求', () => {
+    expect(admin).toContain('data-testid="batch-removed-bar"')
+    expect(admin).toContain('data-testid="batch-restore-row-btn"')
+    expect(admin).toContain('data-testid="batch-restore-all-btn"')
+    expect(admin).toContain('removedBatchRows')
+    expect(admin).toContain('removedBatchPreview')
+    const restoreBlock = admin.slice(admin.indexOf('function restoreBatchRow'), admin.indexOf('function isBatchRowInCompare'))
+    expect(restoreBlock).toContain('batchRemovedKeys.value.delete')
+    expect(restoreBlock).toContain('new Set()')
+    expect(restoreBlock).not.toContain('adminProductApi')
+    expect(restoreBlock).not.toContain('fetch(')
+    expect(admin).toContain("t('pub.batchRemovedSummary'")
+    expect(admin).toContain("t('pub.batchRestoreRow'")
+    expect(admin).toContain("t('pub.batchRestoreAll')")
   })
 
   it('清空按钮清理批量上下文', () => {

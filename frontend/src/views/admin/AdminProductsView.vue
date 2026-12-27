@@ -508,6 +508,10 @@ function batchRowClassName({ row }: { row: BatchLookupRow }): string {
 const visibleBatchRows = computed(() => batchRows.value.filter((r) => !batchRemovedKeys.value.has(batchRowKey(r))))
 const batchHitRows = computed(() => visibleBatchRows.value.filter((r) => r.hit))
 const batchMissRows = computed(() => visibleBatchRows.value.filter((r) => !r.hit))
+// WHY: 「移除」只从本次结果列表移出，客户移错时必须能按原顺序加回；仅操作本地 Set，不重新查询、不写库
+const removedBatchRows = computed(() => batchRows.value.filter((r) => batchRemovedKeys.value.has(batchRowKey(r))))
+// 大量移除时只渲染前 20 个逐行加回按钮，其余用「全部加回」，避免一次性创建上万个 DOM 节点
+const removedBatchPreview = computed(() => removedBatchRows.value.slice(0, 20))
 
 function openBatchPaste() {
   batchDialogOpen.value = true
@@ -556,6 +560,15 @@ function clearBatch() {
 function removeBatchRow(row: BatchLookupRow) {
   batchRemovedKeys.value.add(batchRowKey(row))
   ElMessage.info(t('pub.batchRowRemoved'))
+}
+
+// 仅把该行加回本次结果列表（恢复原粘贴顺序），不触发查询或任何写/删接口
+function restoreBatchRow(row: BatchLookupRow) {
+  batchRemovedKeys.value.delete(batchRowKey(row))
+}
+
+function restoreAllBatchRows() {
+  batchRemovedKeys.value = new Set()
 }
 
 function isBatchRowInCompare(row: BatchLookupRow): boolean {
@@ -697,6 +710,22 @@ onBeforeUnmount(() => {
       </div>
       <!-- 语义说明：移除 ≠ 删除产品（客户特别确认） -->
       <div class="batch-remove-hint mb-2">{{ t('pub.batchRemoveHint') }}</div>
+      <!-- 已移出行可加回：避免移错后无法找回结果行；仅改本地集合，保持原粘贴顺序 -->
+      <div v-if="removedBatchRows.length > 0" class="batch-restore-bar mb-2" data-testid="batch-removed-bar">
+        <span class="text-xs font-medium">{{ t('pub.batchRemovedSummary', { count: removedBatchRows.length }) }}</span>
+        <div class="flex items-center gap-1 flex-wrap">
+          <el-button size="small" link type="primary" data-testid="batch-restore-all-btn" @click="restoreAllBatchRows">
+            {{ t('pub.batchRestoreAll') }}
+          </el-button>
+          <el-button v-for="row in removedBatchPreview" :key="batchRowKey(row)" size="small" plain
+            data-testid="batch-restore-row-btn" @click="restoreBatchRow(row)">
+            {{ t('pub.batchRestoreRow', { oem: row.inputOem }) }}
+          </el-button>
+          <span v-if="removedBatchRows.length > removedBatchPreview.length" class="text-xs text-muted">
+            {{ t('pub.batchRestoreMore', { count: removedBatchRows.length - removedBatchPreview.length }) }}
+          </span>
+        </div>
+      </div>
       <div v-if="batchError" class="text-red-600 text-sm mb-2">{{ batchError }}</div>
       <div v-if="batchLoading && visibleBatchRows.length === 0" class="py-8 text-center text-muted">
         <p>{{ t('pub.querying') }}</p>
@@ -1175,6 +1204,17 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.5;
   color: #874d00;
+}
+/* 已移出行加回条：与移除提示同层级，采用单一蓝色强调 */
+.batch-restore-bar {
+  background: #f5f8ff;
+  border: 1px solid #bfdbfe;
+  border-left: 4px solid #2563eb;
+  border-radius: 4px;
+  padding: 7px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #1e40af;
 }
 /* 未命中行浅红底，便于与命中行区分 */
 :deep(.batch-miss-row td.el-table__cell) {

@@ -892,3 +892,13 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 依赖第三方 GitHub 镜像加速域名: 存在供应链风险，且镜像域名 DNS 不稳定
 约束: 前置步骤在 checkout 之前执行，必须引用 runner 本机固定路径 `F:/sakurafilter-real/scripts/`（不能用 `$PSScriptRoot`）；脚本重试期间须临时将 `$ErrorActionPreference` 设为 `Continue`；批量粘贴 OEM 上限为去重后 500 个、单号最多展开 30 行（后端 `WHERE rn <= 30`）。
 关联文件: scripts/ensure-github-connectivity.ps1, scripts/github-connect-proxy.py, .github/workflows/frontend-audit-regression.yml, .github/workflows/perf-regression.yml
+
+#51 批量逐行结果「移除」支持本地恢复 (2026-12-27)
+决策: 在批量逐行结果区新增已移出行恢复条，支持按原粘贴顺序逐行「加回」与「全部加回」；只从本地集合 batchRemovedKeys 删除行键，不重新查询、不调用任何后端写/删接口；逐行恢复按钮最多渲染 20 个，超出时由「全部加回」兜底。场景 2 的「添加」按钮按客户确认范例保留，不隐藏。
+理由: 「移除」为纯本地过滤且原先没有恢复路径，客户移错行后只能重新粘贴整批，破坏「方便筛选、对比产品」的操作闭环；隐藏场景 2「添加」会偏离客户确认范例第 5 条「查看 / ＋添加对比 / 添加 / 移除」，并造成两个输入入口操作分叉。
+排除方案:
+  - 把命中行「添加」改作恢复入口: 丢失命中行快捷补录能力，且与范例第 5 条冲突
+  - 恢复时重新请求 batch-lookup: 多一次网络往返并重置统计与移除上下文，无收益
+  - 无上限渲染全部已移出行按钮: 500 个 OEM × 30 行理论 15000 行会产生上万 DOM 节点拖慢页面
+约束: 恢复必须从 batchRows 过滤以保持原始粘贴顺序；clearBatch 与 runBatchLookup 仍重置 batchRemovedKeys；中英文案同步；契约与 E2E 必须断言 0 DELETE。
+关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/aggregate-batch-view-contract.test.ts, frontend/tests/e2e/public-batch-results.spec.ts

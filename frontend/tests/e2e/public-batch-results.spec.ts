@@ -70,6 +70,23 @@ test.describe('批量粘贴结果', () => {
     await expect.poll(async () => table.locator('tbody tr').count()).toBe(before - 1)
     expect(deleteCalls).toBe(0)
 
+    // 移除后可逐行加回（按原粘贴顺序），再验证「全部加回」；全程 0 DELETE
+    const removedBar = section.getByTestId('batch-removed-bar')
+    await expect(removedBar).toBeVisible()
+    await expect(removedBar.getByText(/已移出 1 行/)).toBeVisible()
+    await expect(removedBar.getByTestId('batch-restore-row-btn')).toHaveCount(1)
+    await removedBar.getByTestId('batch-restore-row-btn').first().click()
+    await expect.poll(async () => table.locator('tbody tr').count()).toBe(before)
+    await expect(removedBar).toBeHidden()
+
+    await table.getByTestId('batch-remove-row-btn').first().click()
+    await table.getByTestId('batch-remove-row-btn').first().click()
+    await expect.poll(async () => table.locator('tbody tr').count()).toBe(before - 2)
+    await removedBar.getByTestId('batch-restore-all-btn').click()
+    await expect.poll(async () => table.locator('tbody tr').count()).toBe(before)
+    await expect(removedBar).toBeHidden()
+    expect(deleteCalls).toBe(0)
+
     await page.getByTestId('quick-add-btn').click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
