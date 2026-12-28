@@ -938,3 +938,9 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 前端额外请求估算总数: 每个 OEM 多一次往返，批量场景放大为数百请求
 约束: 截断提示按可见结果行的 order 去重计数；弹窗分页保持每页 100 与后端 NormalizePage 上限一致；totalPairs 为 0 的未命中行不参与提示；中英文案同步。
 关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, frontend/src/views/admin/AdminProductsView.vue, frontend/src/api/types.ts, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/aggregate-batch-view-contract.test.ts
+
+#55 主列表按产品 OEM NO.1 搜索时 oemRefs 回退全部配对 (2026-12-28)
+决策: `/product-management` 有搜索词时，oemRefs 仍优先收敛为 `oem_no_3` 命中搜索词的配对；若该产品没有任何 xref.oem_no_3 命中（搜索词命中产品自身 OEM NO.1/产品名），则回退返回该产品全部配对，前端按一行一个配对展开并受 30 行上限与提示保护。
+理由: 生产核对发现搜索 `SN 017` 时产品 30188（160 个配对）oemRefs 为空，主列表 OEM Brand / OEM NO 3 显示为「—」，与客户「一行展示一个品牌↔号码」的预期不符。
+约束: oemBrand/oemNo3 两个旧聚合列仍按搜索词收敛；回退仅作用于 oemRefs；无搜索词路径（FastPath）不变。
+关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs

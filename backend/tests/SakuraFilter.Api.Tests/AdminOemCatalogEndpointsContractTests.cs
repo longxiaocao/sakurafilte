@@ -215,8 +215,11 @@ public class AdminOemCatalogEndpointsContractTests
         // 且以 oemRefs 成对返回「品牌↔号码」，避免摊开全部别名并造成两列错位。
         builder.Should().Contain("jsonb_build_object('oemBrand', x.oem_brand, 'oemNo3', x.oem_no_3)");
         builder.Should().Contain("regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'");
-        builder.Split("AND (@query IS NULL OR regexp_replace(lower(x.oem_no_3)").Length.Should().Be(4,
-            "oemBrand、oemNo3、oemRefs 三处子查询都应按搜索词收敛（含 SQL 构造串本身）");
+        builder.Split("AND (@query IS NULL OR regexp_replace(lower(x.oem_no_3)").Length.Should().Be(3,
+            "oemBrand、oemNo3 两处子查询按搜索词收敛；oemRefs 单独处理回退");
+        // 搜索词命中产品 OEM NO.1/产品名但无任何 xref.oem_no_3 命中时，回退为全部配对，避免品牌/号码显示为 —
+        builder.Should().Contain("OR NOT EXISTS (");
+        builder.Should().Contain("qm.oem_product_id = page.id");
     }
 
     [Fact]

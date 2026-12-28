@@ -348,6 +348,8 @@ public static class AdminOemCatalogEndpoints
                     updatedAt = reader.GetDateTime(18), isCatalog = true,
                     // 客户按单个 OEM 号检索时，oemRefs 仅含与本次搜索词命中的「品牌↔号码」配对，
                     // 保证一对一的所见即所搜；无搜索词时保留全量交叉引用供管理视角查看。
+                    // 若搜索词命中产品自身 OEM NO.1/产品名而没有任何 xref.oem_no_3 命中，
+                    // 则回退为该产品全部配对（前端仍按一行一个配对展开并受 30 行上限保护）。
                     oemRefs = ReadJson(reader, 19)
                 });
             }
@@ -1048,7 +1050,12 @@ public static class AdminOemCatalogEndpoints
                                           ORDER BY x.oem_brand, x.oem_no_3), '[]'::jsonb)::text
                 FROM catalog.oem_cross_references x
                 WHERE x.oem_product_id = page.id
-                  AND (@query IS NULL OR regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'))
+                  AND (@query IS NULL
+                       OR regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'
+                       OR NOT EXISTS (
+                           SELECT 1 FROM catalog.oem_cross_references qm
+                           WHERE qm.oem_product_id = page.id
+                             AND regexp_replace(lower(qm.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%')))
         FROM page
         ORDER BY page.oem_no_1_normalized;
         """;
