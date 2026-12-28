@@ -210,4 +210,19 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(view).toContain("if (showAdvanced.value) query.advanced = '1'")
     expect(view).toContain('data-testid="aggregate-search-input"')
   })
+
+  it('批量结果渲染上限、重复预览口径与操作列不换行（极端大数据保护）', () => {
+    // 400 个重复高配对 OEM 后端最多返回 12000 行，必须限制渲染量并给出明确提示
+    expect(admin).toContain('const BATCH_RENDER_LIMIT = 1500')
+    expect(admin).toContain('const renderedBatchRows = computed(() => visibleBatchRows.value.slice(0, BATCH_RENDER_LIMIT))')
+    expect(admin).toContain(':data="renderedBatchRows"')
+    expect(admin).toContain('data-testid="batch-render-hint"')
+    expect(admin).toContain("t('pub.batchRenderTruncated'")
+    // 预览重复数与结果表标红使用同一规范化口径（大小写/符号差异也算重复）
+    expect(admin).toContain("const keys = oems.map((s) => s.replace(/[^A-Za-z0-9]/g, '').toUpperCase() || s.toUpperCase())")
+    expect(admin).toContain('const unique = new Set(keys)')
+    // 主列表操作列按钮不再换行截断
+    expect(admin).toContain('class-name="admin-action-col"')
+    expect(admin).toContain(':deep(.admin-action-col .cell)')
+  })
 })

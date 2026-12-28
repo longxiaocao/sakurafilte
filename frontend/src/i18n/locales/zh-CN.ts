@@ -2094,6 +2094,7 @@ export default {
     batchDuplicateTag: '重复',
     batchDuplicateHint: '重复的 OEM 按粘贴顺序保留并在结果表中标红，不会自动去重。',
     batchTruncatedHint: '有 {count} 个 OEM 的配对超过 30 条，表格仅显示前 30 条；点击「查看」可分页查看全部。',
+    batchRenderTruncated: '结果共 {rows} 行，页面仅渲染前 {shown} 行；请减少单次粘贴数量，或用「查看」核对单个 OEM 的全部配对。',
     batchDetailTitle: '产品详情（OEM NO.1：{oem}）',
     batchDetailXrefs: '交叉引用（品牌 ↔ 号码，一行一个）',
     batchDetailXrefsTotal: '交叉引用（共 {total} 条，品牌 ↔ 号码，一行一个）',

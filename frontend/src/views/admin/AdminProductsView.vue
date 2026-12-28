@@ -567,8 +567,10 @@ let batchDetailXrefSeq = 0
 //   重复项只在结果表中标红提示，unique 仍保留用于输入统计展示。
 const batchParsedPreview = computed(() => {
   const oems = batchInput.value.split(/[\t\n,;]+/).map((s) => s.trim()).filter(Boolean)
-  const unique = [...new Set(oems)]
-  return { raw: oems.length, unique: unique.length, duplicates: oems.length - unique.length }
+  // 与结果表标红同一口径（去符号+大写），避免预览说「重复 0」但结果里却标红
+  const keys = oems.map((s) => s.replace(/[^A-Za-z0-9]/g, '').toUpperCase() || s.toUpperCase())
+  const unique = new Set(keys)
+  return { raw: oems.length, unique: unique.size, duplicates: oems.length - unique.size }
 })
 function batchRowKey(row: BatchLookupRow): string {
   return `${row.order}|${row.oemNo3 ?? ''}|${row.oemNo1 ?? ''}|${row.oemBrand ?? ''}`
@@ -578,6 +580,11 @@ function batchRowClassName({ row }: { row: BatchLookupRow }): string {
   return row.hit ? '' : 'batch-miss-row'
 }
 const visibleBatchRows = computed(() => batchRows.value.filter((r) => !batchRemovedKeys.value.has(batchRowKey(r))))
+// 极端场景（如重复粘贴 400 个高配对 OEM）后端最多返回 12000 行，全量渲染 el-table 会卡死页面；
+// 只渲染前 1500 行并明确提示，结果/移除/恢复状态仍完整保留，可减少粘贴数量或用「查看」逐项核对。
+const BATCH_RENDER_LIMIT = 1500
+const renderedBatchRows = computed(() => visibleBatchRows.value.slice(0, BATCH_RENDER_LIMIT))
+const batchRenderTruncated = computed(() => Math.max(0, visibleBatchRows.value.length - BATCH_RENDER_LIMIT))
 // 单个 OEM 命中超过 30 个配对时后端只返回前 30 行，需明确告知客户并可进「查看」分页浏览全部
 const batchTruncatedOrderCount = computed(() => {
   const orders = new Set<number>()
@@ -928,9 +935,12 @@ onBeforeUnmount(() => {
       <div v-if="batchTruncatedOrderCount > 0" class="text-xs mb-2 px-2 py-1 rounded batch-truncated-hint" data-testid="batch-truncated-hint">
         {{ t('pub.batchTruncatedHint', { count: batchTruncatedOrderCount }) }}
       </div>
+      <div v-if="batchRenderTruncated > 0" class="text-xs mb-2 px-2 py-1 rounded batch-truncated-hint" data-testid="batch-render-hint">
+        {{ t('pub.batchRenderTruncated', { rows: visibleBatchRows.length, shown: BATCH_RENDER_LIMIT }) }}
+      </div>
 
       <div v-if="batchTotal > 0" class="overflow-x-auto" data-testid="batch-hit-section">
-        <el-table :data="visibleBatchRows" size="small" border data-testid="batch-rows-table" max-height="480"
+        <el-table :data="renderedBatchRows" size="small" border data-testid="batch-rows-table" max-height="480"
           :row-class-name="batchRowClassName">
           <!-- 列宽按客户确认范例收紧，使 MEDIA / MEDIA MODEL / 状态 / 操作在 1440px+ 宽屏完整可见 -->
           <el-table-column :label="t('pub.batchOrder')" width="44" align="center">
@@ -1141,7 +1151,7 @@ onBeforeUnmount(() => {
         <el-table-column :label="t('admin.productsview.label.update')" width="120">
           <template #default="{ row }">{{ fmtDate(row.updatedAt) }}</template>
         </el-table-column>
-        <el-table-column :label="t('admin.productsview.label.action')" width="200" fixed="right">
+        <el-table-column :label="t('admin.productsview.label.action')" width="220" fixed="right" class-name="admin-action-col">
           <template #default="{ row }">
             <el-button v-if="!row._isContinuation && row._hiddenPairs > 0" size="small" text type="primary" data-testid="main-view-all-pairs-btn" @click="openPairDialog(row)">{{ t('admin.productsview.string.viewAllPairs', { count: row._totalPairs }) }}</el-button>
             <el-button v-if="row.isCatalog" size="small" text @click="viewCatalogProduct(row)">{{ t('common.view') }}</el-button>
@@ -1478,6 +1488,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 主列表操作列：首行含「查看全部配对 / 查看 / 编辑」多个按钮，禁止换行避免文本被列宽裁剪 */
+:deep(.admin-action-col .cell) {
+  white-space: nowrap;
+}
 /* 批量逐行结果：移除语义说明（客户特别确认「移除 ≠ 删除产品」） */
 .batch-remove-hint {
   background: #fff7e6;

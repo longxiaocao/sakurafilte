@@ -2082,6 +2082,7 @@ export default {
     batchDuplicateTag: 'Duplicate',
     batchDuplicateHint: 'Duplicate OEMs are kept in paste order and highlighted in red; none are silently removed.',
     batchTruncatedHint: '{count} OEM(s) have more than 30 pairs; the table shows the first 30 only. Click "View" to page through all of them.',
+    batchRenderTruncated: '{rows} rows in total; only the first {shown} are rendered. Paste fewer OEMs at once, or use "View" to inspect all pairs of a single OEM.',
     batchDetailTitle: 'Product detail (OEM NO.1: {oem})',
     batchDetailXrefs: 'Cross references (brand ↔ number, one per row)',
     batchDetailXrefsTotal: 'Cross references ({total} total, brand ↔ number, one per row)',

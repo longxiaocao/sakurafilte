@@ -954,3 +954,13 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 弹窗再请求 xrefs 接口: 主列表 `oemRefs` 已全量返回，本地分页零额外请求
 约束: 弹窗只在 `_hiddenPairs > 0` 的首行显示入口；`oemRefs` 搜索收敛时展示收敛后的配对（与主列表一致）；每页 100 与 xrefs 接口上限一致；中英文案同步。
 关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/aggregate-batch-view-contract.test.ts
+
+#57 批量结果渲染上限、重复预览口径统一与主列表操作列不换行 (2026-12-29)
+决策: (1) 批量逐行结果仅渲染前 1500 行（`BATCH_RENDER_LIMIT`），超出时显示明确提示（结果总行数 / 已渲染行数 / 建议减少粘贴量或用「查看」）；完整结果与移除/恢复状态仍保留。(2) 粘贴预览的重复统计改为与结果表标红一致的规范化键（去非字母数字 + 大写）。(3) 主列表操作列加宽到 220 并加 `admin-action-col` 禁止换行，避免「查看全部配对（N）」按钮被裁剪成「查看全部配…」。
+理由: 生产实测 400 个重复高配对 OEM（SN 017 有 160 条配对）后端返回 12000 行 / 5.4MB；全量渲染 el-table 会卡死页面。生产截图中主列表「查看全部配对」按钮在窄操作列内被截断，客户看不到完整配对数量。预览 `new Set(oems)` 不做规范化，导致 `SN 017` 与 `sn017` 预览显示重复 0 但结果里标红，口径互相矛盾。
+排除方案:
+  - 批量结果分页: 逐行明细与「移除后恢复」都依赖完整有序列表，分页会破坏客户核对连续性与已移除行语义
+  - 仅靠后端限制总量: 后端每 OEM 30 行与 500 上限已定；重复粘贴高配对 OEM 仍可达 12000 行
+  - 主列表操作列改用下拉菜单: 改动过大，操作入口应保持一眼可见
+约束: 正常场景（400 个不同 OEM 实测 632 行）不受影响；渲染上限只截断 DOM，不移除状态；1500 行数值需与单测契约一致。
+关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/aggregate-batch-view-contract.test.ts
