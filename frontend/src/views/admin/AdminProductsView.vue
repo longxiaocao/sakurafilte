@@ -218,6 +218,7 @@ type ExpandedProductRow = Omit<ProductListItem, 'oemBrand' | 'oemNo3'> & {
   _pairIndex: number
   _isContinuation: boolean
   _hiddenPairs: number
+  _totalPairs: number
 }
 const MAX_PAIRS_PER_PRODUCT = 30
 const expandedItems = computed<ExpandedProductRow[]>(() => {
@@ -226,7 +227,7 @@ const expandedItems = computed<ExpandedProductRow[]>(() => {
     const refs = Array.isArray(item.oemRefs) ? item.oemRefs : []
     const pairs = refs.filter((r) => r && (r.oemBrand || r.oemNo3))
     if (pairs.length === 0) {
-      out.push({ ...item, oemBrand: null, oemNo3: null, _pairIndex: 0, _isContinuation: false, _hiddenPairs: 0 })
+      out.push({ ...item, oemBrand: null, oemNo3: null, _pairIndex: 0, _isContinuation: false, _hiddenPairs: 0, _totalPairs: 0 })
       continue
     }
     const visible = pairs.slice(0, MAX_PAIRS_PER_PRODUCT)
@@ -237,19 +238,39 @@ const expandedItems = computed<ExpandedProductRow[]>(() => {
         oemNo3: pair.oemNo3 ?? null,
         _pairIndex: idx,
         _isContinuation: idx > 0,
-        _hiddenPairs: pairs.length - visible.length
+        _hiddenPairs: pairs.length - visible.length,
+        _totalPairs: pairs.length
       })
     })
   }
   return out
 })
 const expandedHiddenPairs = computed(() => expandedItems.value.reduce((sum, r) => sum + (r._hiddenPairs > 0 && !r._isContinuation ? r._hiddenPairs : 0), 0))
+// 单产品配对超过 30 行时，主列表只展开前 30 行；其余通过「查看全部」弹窗分页查看（与批量结果口径一致）
+const PAIR_DIALOG_PAGE_SIZE = 100
+const pairDialogOpen = ref(false)
+const pairDialogOemNo1 = ref('')
+const pairDialogPairs = ref<Array<{ oemBrand: string | null; oemNo3: string | null }>>([])
+const pairDialogPage = ref(1)
+const pairDialogPaged = computed(() => {
+  const start = (pairDialogPage.value - 1) * PAIR_DIALOG_PAGE_SIZE
+  return pairDialogPairs.value.slice(start, start + PAIR_DIALOG_PAGE_SIZE)
+})
+function openPairDialog(row: ExpandedProductRow) {
+  const refs = Array.isArray(row.oemRefs) ? row.oemRefs : []
+  pairDialogPairs.value = refs
+    .filter((r) => r && (r.oemBrand || r.oemNo3))
+    .map((r) => ({ oemBrand: r.oemBrand ?? null, oemNo3: r.oemNo3 ?? null }))
+  pairDialogOemNo1.value = row.oemNoDisplay ?? ''
+  pairDialogPage.value = 1
+  pairDialogOpen.value = true
+}
 function onExpandedSelectionChange(rows: ExpandedProductRow[]) {
   // 同一产品会展开多行，勾选按产品 id 去重，避免重复进入对比/批量操作
   const seen = new Set<number>()
   selected.value = rows
     .filter((r) => !seen.has(r.id) && seen.add(r.id))
-    .map(({ oemBrand, oemNo3, _pairIndex, _isContinuation, _hiddenPairs, ...item }) => ({
+    .map(({ oemBrand, oemNo3, _pairIndex, _isContinuation, _hiddenPairs, _totalPairs, ...item }) => ({
       ...item,
       oemBrand: oemBrand ?? undefined,
       oemNo3: oemNo3 ?? undefined
@@ -1122,6 +1143,7 @@ onBeforeUnmount(() => {
         </el-table-column>
         <el-table-column :label="t('admin.productsview.label.action')" width="200" fixed="right">
           <template #default="{ row }">
+            <el-button v-if="!row._isContinuation && row._hiddenPairs > 0" size="small" text type="primary" data-testid="main-view-all-pairs-btn" @click="openPairDialog(row)">{{ t('admin.productsview.string.viewAllPairs', { count: row._totalPairs }) }}</el-button>
             <el-button v-if="row.isCatalog" size="small" text @click="viewCatalogProduct(row)">{{ t('common.view') }}</el-button>
             <el-button v-if="row.isCatalog" size="small" text @click="editProduct(row)">{{ t('common.edit') }}</el-button>
             <el-button v-if="!row.isCatalog" size="small" text @click="editProduct(row)">{{ t('common.edit') }}</el-button>
@@ -1429,6 +1451,28 @@ onBeforeUnmount(() => {
     </div>
     <template #footer>
       <el-button type="primary" data-testid="batch-detail-close-btn" @click="batchDetailOpen = false">{{ t('pub.batchDetailClose') }}</el-button>
+    </template>
+  </el-dialog>
+
+  <!-- 主列表「查看全部配对」弹窗：单产品配对超过 30 行时展示完整列表并按 100 条/页分页 -->
+  <el-dialog
+    v-model="pairDialogOpen"
+    :title="t('admin.productsview.string.allPairsTitle', { oem: pairDialogOemNo1 })"
+    width="min(760px, 96vw)"
+    destroy-on-close
+    data-testid="main-all-pairs-dialog"
+  >
+    <div class="text-xs font-medium mb-1">{{ t('admin.productsview.string.allPairsTotal', { total: pairDialogPairs.length }) }}</div>
+    <el-table :data="pairDialogPaged" size="small" border max-height="420" data-testid="main-all-pairs-table">
+      <el-table-column type="index" width="56" :index="(i: number) => (pairDialogPage - 1) * PAIR_DIALOG_PAGE_SIZE + i + 1" label="#" />
+      <el-table-column label="OEM Brand" min-width="180"><template #default="{ row }">{{ row.oemBrand || '—' }}</template></el-table-column>
+      <el-table-column label="OEM NO.3" min-width="220"><template #default="{ row }">{{ row.oemNo3 || '—' }}</template></el-table-column>
+    </el-table>
+    <el-pagination v-if="pairDialogPairs.length > PAIR_DIALOG_PAGE_SIZE" class="mt-2" small layout="prev, pager, next"
+      :total="pairDialogPairs.length" :page-size="PAIR_DIALOG_PAGE_SIZE" :current-page="pairDialogPage"
+      data-testid="main-all-pairs-pager" @current-change="(p: number) => (pairDialogPage = p)" />
+    <template #footer>
+      <el-button type="primary" data-testid="main-all-pairs-close-btn" @click="pairDialogOpen = false">{{ t('pub.batchDetailClose') }}</el-button>
     </template>
   </el-dialog>
 </template>

@@ -944,3 +944,13 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 理由: 生产核对发现搜索 `SN 017` 时产品 30188（160 个配对）oemRefs 为空，主列表 OEM Brand / OEM NO 3 显示为「—」，与客户「一行展示一个品牌↔号码」的预期不符。
 约束: oemBrand/oemNo3 两个旧聚合列仍按搜索词收敛；回退仅作用于 oemRefs；无搜索词路径（FastPath）不变。
 关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs
+
+#56 主列表超出 30 行的配对提供「查看全部配对」分页弹窗 (2026-12-28)
+决策: 主列表单产品配对超过 30 行时，表格仍只展开前 30 行；首行操作列新增「查看全部配对（N）」按钮，打开分页弹窗（数据取该产品 `oemRefs` 全量，本地按 100 条/页分页），表尾保留「另有 N 个配对超出单产品 30 行上限未展开」提示。
+理由: 客户追问「超过 30 行的部分是分页还是不显示」——此前既不显示也无任何入口查看，客户粘贴/搜索高配对产品时无法触达第 31 条之后的配对；批量结果已有「查看」弹窗分页，主列表应保持同一口径。
+排除方案:
+  - 主列表直接展开全部配对: 最大 980 条，会撑爆 DOM 与页面高度
+  - 仅提高上限: 治标，更高配对产品仍会被静默隐藏
+  - 弹窗再请求 xrefs 接口: 主列表 `oemRefs` 已全量返回，本地分页零额外请求
+约束: 弹窗只在 `_hiddenPairs > 0` 的首行显示入口；`oemRefs` 搜索收敛时展示收敛后的配对（与主列表一致）；每页 100 与 xrefs 接口上限一致；中英文案同步。
+关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/aggregate-batch-view-contract.test.ts

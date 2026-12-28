@@ -151,6 +151,13 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).not.toContain('advFilter.d1Min')
     expect(admin).not.toContain('advFilter.d4Max')
     expect(admin).toContain("['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4']")
+    // 单产品配对超过 30 行时不再只是隐藏：提供「查看全部配对」分页弹窗
+    expect(admin).toContain('data-testid="main-view-all-pairs-btn"')
+    expect(admin).toContain('data-testid="main-all-pairs-dialog"')
+    expect(admin).toContain('data-testid="main-all-pairs-pager"')
+    expect(admin).toContain('const PAIR_DIALOG_PAGE_SIZE = 100')
+    expect(admin).toContain('function openPairDialog(row: ExpandedProductRow)')
+    expect(admin).toContain('_totalPairs: pairs.length')
   })
 
   it('正式数据缺少 OEM NO.2 时显示不可用说明且不提交筛选值', () => {
