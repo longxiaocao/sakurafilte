@@ -133,7 +133,7 @@ public class AdminProductService
                 ProductName1 = form.ProductName1?.Trim(),
                 ProductName2 = form.ProductName2?.Trim(),
                 Type = productType,
-                Mr1 = form.Mr1?.Trim(),
+                Mr1 = string.IsNullOrWhiteSpace(form.Mr1) ? null : form.Mr1.Trim(),
                 Oem2 = form.Oem2?.Trim(),
                 IsPublished = form.IsPublished,
                 Remark = form.Remark?.Trim(),
@@ -294,8 +294,9 @@ public class AdminProductService
                 Track(nameof(product.Type), product.Type, form.Type.Trim());
                 product.Type = form.Type.Trim();
             }
-            Track(nameof(product.Mr1), product.Mr1, form.Mr1?.Trim());
-            product.Mr1 = form.Mr1?.Trim();
+            var nextMr1 = string.IsNullOrWhiteSpace(form.Mr1) ? null : form.Mr1.Trim();
+            Track(nameof(product.Mr1), product.Mr1, nextMr1);
+            product.Mr1 = nextMr1;
             // OEM NO 1 是当前锚点；MR.1 仅作为可选客户编码，不覆盖 OEM NO 1 索引。
             // 更新时允许仅清空 OEM2；若旧数据本身没有 OEM NO 1，则保留现有锚点字段，
             // 不应因为清空第二 OEM 号而把主锚点归一化为 null/空值。

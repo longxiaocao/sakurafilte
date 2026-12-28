@@ -67,6 +67,24 @@ public class AdminProductServiceIntegrationTests : PgIntegrationTestBase
         product.OemNoNormalized.Should().Be("SH 56212 V");
     }
 
+    [Fact]
+    public async Task CreateAsync_EmptyStringMr1_NormalizesToNull_Integration()
+    {
+        if (!IsEnabled) { _output.WriteLine("Skip: PG_TEST_CONNECTION_STRING 未配置"); return; }
+
+        await using var db = CreateDbContext();
+        var sut = CreateAdminProductService(db);
+        // 快捷添加表单未填 MR.1 时前端会提交空字符串；生产库 chk_mr_1_format 要求 NULL 或合法格式。
+        var form = CreateForm("", "EMPTY-MR1-001");
+
+        var result = await sut.CreateAsync(form, "test-user", default);
+
+        result.Mr1.Should().BeNull();
+        await using var verifyDb = CreateDbContext();
+        var product = await verifyDb.Products.SingleAsync(p => p.Id == result.Id);
+        product.Mr1.Should().BeNull();
+    }
+
     private static XrefInput CreateXref(string brand, string oem3, int sortOrder = 0, string? oem2 = null, string? machineType = null)
         => new("测试PN1", brand, oem3, oem2 ?? "OEM001", sortOrder, machineType ?? "commercial", true);
 

@@ -545,6 +545,24 @@ public class AdminProductServiceTests
     }
 
     [Fact]
+    public void CreateAndUpdate_NormalizeEmptyMr1ToNull()
+    {
+        string? srcFile = null;
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null && srcFile is null; dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "backend", "src", "SakuraFilter.Api", "Services", "AdminProductService.cs");
+            if (File.Exists(candidate)) srcFile = candidate;
+        }
+        srcFile.Should().NotBeNull();
+        var src = File.ReadAllText(srcFile!);
+        // 生产库 chk_mr_1_format 只允许 NULL 或 ^[A-Za-z0-9_-]{1,50}$；
+        // 表单留空会提交 ""，必须归一化为 NULL，否则快捷添加基础信息仍会触发 23514 约束失败。
+        src.Should().Contain("Mr1 = string.IsNullOrWhiteSpace(form.Mr1) ? null : form.Mr1.Trim()");
+        src.Should().Contain("var nextMr1 = string.IsNullOrWhiteSpace(form.Mr1) ? null : form.Mr1.Trim();");
+        src.Should().NotContain("Mr1 = form.Mr1?.Trim()");
+    }
+
+    [Fact]
     public void CreateAndUpdate_NormalizeIncompleteXrefDraftsBeforeValidation()
     {
         string? srcFile = null;
