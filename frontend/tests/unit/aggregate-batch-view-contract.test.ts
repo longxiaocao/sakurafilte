@@ -66,6 +66,39 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).toContain("t('pub.batchRestoreAll')")
   })
 
+  it('批量粘贴不去重、严格保留粘贴顺序，重复行在结果表中标红', () => {
+    const searchBlock = admin.slice(admin.indexOf('async function doBatchSearch'), admin.indexOf('function clearBatch'))
+    expect(searchBlock).not.toContain('new Set(')
+    expect(admin).toContain('batch-duplicate-row')
+    expect(admin).toContain('row.duplicate')
+    expect(admin).toContain("t('pub.batchDuplicateTag')")
+    expect(admin).toContain("t('pub.batchDuplicateHint')")
+  })
+
+  it('命中行「查看」以弹窗展示详情，关闭后保留批量查询前状态', () => {
+    expect(admin).toContain('data-testid="batch-detail-dialog"')
+    expect(admin).toContain('async function openBatchDetailDialog')
+    const detailBlock = admin.slice(admin.indexOf('async function openBatchDetailDialog'), admin.indexOf('function openQuickAdd'))
+    expect(detailBlock).not.toContain('batchRows.value = []')
+    expect(detailBlock).not.toContain('quickSearch')
+    expect(detailBlock).not.toContain('filter.oem2')
+    expect(admin).toContain("t('pub.batchDetailClose')")
+  })
+
+  it('大批量 OEM 分批并发查询，带模态进度条与取消且不误报登录过期', () => {
+    expect(admin).toContain('const BATCH_CHUNK_SIZE = 80')
+    expect(admin).toContain('const BATCH_CONCURRENCY = 2')
+    expect(admin).toContain('data-testid="batch-progress-dialog"')
+    expect(admin).toContain('data-testid="batch-progress-cancel-btn"')
+    expect(admin).toContain('function cancelBatchLookup')
+    expect(admin).toContain('batchCancelCtrl.value?.abort()')
+    const api = read('src/api/index.ts')
+    expect(api).toContain('timeout: timeoutMs ?? 60000')
+    const zh = read('src/i18n/locales/zh-CN.ts')
+    expect(zh).not.toContain("info_043: '登录已过期")
+    expect(zh).toContain('请求超时')
+  })
+
   it('清空按钮清理批量上下文', () => {
     // 覆盖: AC-8 清空后批量结果、统计全部清除
     const clearBlock = admin.slice(admin.indexOf('function clearBatch'), admin.indexOf('// 仅从本次结果列表移出该行'))
@@ -86,12 +119,19 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     // 图片槽位随完整表单一起提供，不允许另开页面
     expect(form).toContain('imageApi')
     expect(form).toContain('images.value[1]')
+    // 基础信息即可保存：未填完的 xref 草稿行在提交前过滤，避免 DB NOT NULL 23502
+    expect(form).toContain('validXrefs')
+    expect(form).not.toContain('::placeholder')
   })
 
-  it('产品管理页 OEM Brand / OEM NO 3 按配对结果展示且尺寸为单值 ± 容差', () => {
-    expect(admin).toContain('usePairedOemRefs(row)')
-    expect(admin).toContain('ref.oemBrand')
-    expect(admin).toContain('ref.oemNo3')
+  it('产品管理页 OEM Brand / OEM NO 3 一行一个配对且尺寸为单值 ± 容差', () => {
+    // 客户反馈「OEM Brand 和 OEM NO3 还是一行展示多个」：改为按 oemRefs 逐配对展开独立行
+    expect(admin).toContain('const expandedItems = computed<ExpandedProductRow[]>')
+    expect(admin).toContain(':data="expandedItems"')
+    expect(admin).toContain('@selection-change="onExpandedSelectionChange"')
+    expect(admin).not.toContain('usePairedOemRefs')
+    expect(admin).toContain('{{ row.oemBrand || \'—\' }}')
+    expect(admin).toContain('{{ row.oemNo3 || \'—\' }}')
     expect(admin).not.toContain('advFilter.d1Min')
     expect(admin).not.toContain('advFilter.d4Max')
     expect(admin).toContain("['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4']")

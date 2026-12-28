@@ -347,9 +347,13 @@ async function save() {
     // V24-F59: 剥离客户端 _uid 字段, 不提交后端
     //   _uid 仅用于 v-for key, 后端 XrefInput/MachineAppInput 不识别此字段
     const stripUid = (arr: any[]) => arr.map(({ _uid, ...rest }) => rest)
+    // 交叉引用两列在数据库为 NOT NULL；客户常只填基础信息，跳过未填完的空草稿行避免 23502。
+    const validXrefs = stripUid(form.crossReferences).filter(
+      (x) => Boolean(String(x.oemBrand ?? '').trim() && String(x.oemNo3 ?? '').trim())
+    )
     const payload = {
       ...form,
-      crossReferences: stripUid(form.crossReferences),
+      crossReferences: validXrefs,
       machineApplications: stripUid(form.machineApplications)
     }
     if (isEdit.value) {
@@ -712,7 +716,7 @@ onBeforeUnmount(() => {
                 maxlength="10"
                 pattern="[A-Za-z0-9]{1,10}"
                 :disabled="embedded && !isEdit"
-                ::placeholder="embedded && !isEdit ? t('admin.productformview.mr1_pending') : t('admin.productformview.mr1_optional')"
+                :placeholder="embedded && !isEdit ? t('admin.productformview.mr1_pending') : t('admin.productformview.mr1_optional')"
                 show-word-limit
               />
             </el-form-item>

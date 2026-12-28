@@ -863,6 +863,8 @@ export interface BatchLookupRow {
   media?: string | null
   mediaModel?: string | null
   isCatalog: boolean
+  /** 粘贴序列中再次出现的重复 OEM：按原顺序保留并在结果表中标红 */
+  duplicate?: boolean
 }
 
 export interface BatchLookupResponse {

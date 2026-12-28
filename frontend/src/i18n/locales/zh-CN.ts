@@ -1041,6 +1041,8 @@ export default {
         // 🔧 fix(2026-12-09 en-US 残留审计): 分页脚注原为模板字符串硬编码中文
         //   `共 ${total} 条` / `约 ${total} 条 (估计值)`, 英文模式下直接显示中文。
         total_exact: '共 {total} 条',
+        expandedPairs: '按品牌↔号码展开 {rows} 行（{products} 个产品）',
+        hiddenPairs: '另有 {count} 个配对超出单产品 30 行上限未展开',
         total_estimated: '约 {total} 条 (估计值)',
         machine_app: '车型适配',
         clear: '清空',
@@ -1683,7 +1685,7 @@ export default {
       info_030: '网络错误, 请检查连接',
       info_041: '请输入产品 ID',
       info_042: '请先登录',
-      info_043: '登录已过期, 请重新登录',
+      info_043: '请求超时，请稍后重试或缩小批量范围（登录状态未失效）',
       // ----- 警告提示 -----
       warn_040: '已选满 6 个对比, 请先移除',
       // V24-F103-1: allEmpty 误判修复 (fuzzy 融合框输入时 8 字段全空, 不该误判空表单 → 误用 warn_040)
@@ -1725,7 +1727,7 @@ export default {
       ERR_CANCELLED: '请求已取消',
       ERR_INTERNAL: '服务器内部错误,请稍后重试',
       ERR_DB_CONFLICT: '数据冲突 (可能被其他用户修改),请刷新重试',
-      ERR_DB_CONSTRAINT: '数据约束失败 (外键或非空校验)',
+      ERR_DB_CONSTRAINT: '数据约束失败（必填字段未填写或关联数据不存在，请检查后重试）',
       ERR_DB_TIMEOUT: '数据库繁忙,请稍后重试',
       ERR_AUTH_FAILED: '用户名或密码错误',
       // ===== V2 错误码 (15 个,无 ERR_ 前缀) =====
@@ -2084,8 +2086,19 @@ export default {
     unmatchedCount: '未匹配 ({count})',
     loadMoreShown: '加载更多 (已显示 {shown} / {total})',
     allShown: '已显示全部 {total} 条',
-    parsedUnique: '已识别 {count} 条',
-    parsedDuplicates: '(含 {count} 条重复, 将自动去重)',
+    parsedUnique: '已识别 {count} 条（按粘贴顺序全部查询）',
+    parsedDuplicates: '(含 {count} 条重复，保留并在结果中红色标记)',
+    batchDuplicateTag: '重复',
+    batchDuplicateHint: '重复的 OEM 按粘贴顺序保留并在结果表中标红，不会自动去重。',
+    batchDetailTitle: '产品详情（OEM NO.1：{oem}）',
+    batchDetailXrefs: '交叉引用（品牌 ↔ 号码，一行一个）',
+    batchDetailSpecs: '规格参数',
+    batchDetailClose: '关闭（返回批量结果）',
+    batchProgressTitle: '正在查询批量 OEM',
+    batchProgressLabel: '已完成 {done} / {total} 批，共 {count} 个 OEM',
+    batchProgressHint: '按每批 80 个并发查询，结果将严格按粘贴顺序合并显示；登录状态不受影响。',
+    batchCancel: '取消查询',
+    batchQueryCancelled: '已取消本次批量查询',
     viewProductDetail: '查看产品 {oem} 详情',
     productMainImage: '{oem} 产品主图',
     productNoImage: '{oem} 暂无产品图',

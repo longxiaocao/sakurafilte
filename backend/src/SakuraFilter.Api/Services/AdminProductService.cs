@@ -47,6 +47,9 @@ public class AdminProductService
     // ========== 新增产品 ==========
     public async Task<ProductDetailDto> CreateAsync(ProductFormDto form, string? createdBy, CancellationToken ct = default)
     {
+        // 客户分步录入：交叉引用行只有 OEM Brand + OEM NO.3 均填写完整时才写入（两列 DB NOT NULL）。
+        // 未填完的草稿行静默跳过，使「仅填基础信息即可保存」不被 23502 阻塞；后续编辑可补齐。
+        form = form with { CrossReferences = CompleteCrossReferences(form.CrossReferences) };
         ValidateForm(form);
 
         // 当前业务锚点是 OEM NO 1；MR.1 暂时可为空。
@@ -245,6 +248,9 @@ public class AdminProductService
     // ========== 更新产品 ==========
     public async Task<ProductDetailDto> UpdateAsync(long id, ProductFormDto form, string? updatedBy, CancellationToken ct = default)
     {
+        // 与创建一致：跳过品牌或号码未填完的 xref 草稿行，避免 NOT NULL 23502 阻断基础信息更新。
+        form = form with { CrossReferences = CompleteCrossReferences(form.CrossReferences) };
+        ValidateForm(form);
         // P0-1.3: 开启事务, 保证 products + xref + machine_application + history 四表原子更新
         //   WHY: 之前 2 次 SaveChangesAsync 之间任一失败会导致部分字段更新 + 子表数据丢失
         //   并发场景下若 xref 唯一索引冲突也会触发 23505, 由端点层映射为 409
@@ -1414,6 +1420,15 @@ public class AdminProductService
     }
 
     // ========== 辅助 ==========
+    /// <summary>
+    /// 仅保留 OEM Brand 与 OEM NO.3 均填写完整的交叉引用行。
+    /// WHY: cross_references.oem_brand / oem_no_3 为 NOT NULL（V2 对外展示主键）；
+    ///   客户常先录基础信息、后续补齐交叉引用，空草稿行不应导致 23502 约束失败。
+    /// </summary>
+    private static List<XrefInput> CompleteCrossReferences(IReadOnlyList<XrefInput>? xrefs) =>
+        xrefs?.Where(x => !string.IsNullOrWhiteSpace(x.OemBrand) && !string.IsNullOrWhiteSpace(x.OemNo3)).ToList()
+        ?? new List<XrefInput>();
+
     private static void ValidateForm(ProductFormDto form)
     {
         // V24-F23: StripControlChars 过滤控制字符 (spec Task 0.3.16, 修复 D3-12)

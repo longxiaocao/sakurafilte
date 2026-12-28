@@ -3,6 +3,7 @@
 //   依赖: 本地数据库有产品数据 (CI 空库会跳过搜索结果验证, 只验证流程不白屏)
 //   注意: 只读操作, 不写入/修改数据
 import { test, expect, type Page } from '@playwright/test'
+import { loginAsAdmin, injectAdminAuth } from './helpers/auth'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
 
@@ -360,10 +361,11 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await expect.poll(() => searchBodies.at(-1)?.machineBrand).toBe('JOHN DEERE')
   })
 
-  test('10. 后台批量粘贴 → 命中行定位 → 用用户输入的 OEM 过滤列表', async ({ page }) => {
-    // 迁移回归防护: 批量结果「定位」必须用 row.oem (用户查询的 OEM)，而不是 row.oem2 (交叉号)。
+  test('10. 后台批量粘贴 → 命中行查看弹窗 → 关闭后保留批量查询前状态', async ({ page, request }) => {
+    // 客户反馈「进去之后退不回来，出来必须重新批量粘贴」：详情以弹窗打开，绝不清空 batchRows。
+    // 使用真实 JWT 登录而非旧 dev token，避免与后端 Auth__DevStaticToken 配置耦合导致 401 跳登录页。
     await injectZhLocale(page)
-    await injectAdminNavigationState(page)
+    await injectAdminAuth(page, await loginAsAdmin(request))
     const listUrls: string[] = []
     await page.route('**/api/admin/oem-catalog/product-management**', async (route) => {
       listUrls.push(route.request().url())
@@ -383,6 +385,9 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
         })
       })
     })
+    await page.route('**/api/admin/oem-catalog/products/xrefs/**', async (route) => {
+      await route.fulfill({ json: { page: 1, pageSize: 100, total: 1, items: [{ productName1: 'Air Filter', oemBrand: 'TEST', oemNo3: 'FRA-53205', sourceRowNos: [1], mergedSourceRowCount: 1 }] } })
+    })
     await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 40000 })
     await page.getByRole('button', { name: '批量粘贴', exact: true }).click()
     const textarea = page.locator('.el-dialog textarea')
@@ -391,10 +396,14 @@ test.describe('P1-E2E-3 公开搜索流程 (用户视角)', () => {
     await page.getByRole('button', { name: '查询', exact: true }).click()
     await expect(page.getByTestId('batch-rows-table')).toBeVisible()
     await page.getByTestId('batch-locate-btn').first().click()
-    // 关键断言: 必须用用户输入的 SO 1208，而不是 row.oem2 的 FRA-53205
-    await expect.poll(
-      () => listUrls.some((u) => new URL(u).searchParams.get('q') === 'SO 1208'),
-      { message: '未观察到按 SO 1208 过滤的列表请求', timeout: 8000 }
-    ).toBe(true)
+    // 弹窗展示完整详情，主列表不被 OEM 过滤，批量结果不消失
+    await expect(page.getByTestId('batch-detail-dialog')).toBeVisible()
+    await expect(page.getByTestId('batch-detail-dialog')).toContainText('FRA-53205')
+    // 等待详情交叉引用加载完成、弹窗停止重排后再点关闭
+    await expect(page.getByTestId('batch-detail-dialog').locator('.el-table__body tr')).toHaveCount(1)
+    expect(listUrls.some((u) => new URL(u).searchParams.get('q') === 'SO 1208')).toBe(false)
+    await page.getByTestId('batch-detail-close-btn').click()
+    await expect(page.getByTestId('batch-rows-table')).toBeVisible()
+    await expect(page.getByTestId('batch-rows-table')).toContainText('SO 1208')
   })
 })

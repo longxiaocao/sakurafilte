@@ -1231,8 +1231,9 @@ export const oemCatalogApi = {
     return http.get('/admin/oem-catalog/product-management/typeahead', { params: { field, q }, signal }).then((r) => r.data)
   },
   /** 批量粘贴/搜索逐行明细：按输入顺序展开每个 OEM 命中的全部「品牌↔号码」配对 + 完整规格 */
-  batchLookup(oems: string[], signal?: AbortSignal): Promise<import('./types').BatchLookupResponse> {
-    return http.post('/admin/oem-catalog/batch-lookup', { oems }, { signal }).then((r) => r.data)
+  batchLookup(oems: string[], signal?: AbortSignal, timeoutMs?: number): Promise<import('./types').BatchLookupResponse> {
+    // 大批量 OEM 单批上限 80 个，单批给 60s 超时，避免全局 30s 误报「登录过期」
+    return http.post('/admin/oem-catalog/batch-lookup', { oems }, { signal, timeout: timeoutMs ?? 60000 }).then((r) => r.data)
   },
   compare(oemNo1: string[]): Promise<import('./types').OemCatalogCompareResponse> {
     return http.post('/admin/oem-catalog/products/compare', { oemNo1 }).then((r) => r.data)

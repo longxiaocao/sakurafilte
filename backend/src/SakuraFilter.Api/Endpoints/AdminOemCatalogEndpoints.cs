@@ -365,27 +365,69 @@ public static class AdminOemCatalogEndpoints
             NpgsqlDataSource dataSource,
             CancellationToken ct) =>
         {
-            var distinctOems = body?.Oems?
+            // WHY: 客户要求保留粘贴原始顺序与重复行（去重会打乱客户核对思路）；
+            //   重复项在返回行上标记 Duplicate=true，由前端标红提示，绝不静默丢弃。
+            var oems = body?.Oems?
                 .Where(s => !string.IsNullOrWhiteSpace(s))
                 .Select(s => s.Trim())
-                .Distinct()
                 .ToList() ?? new List<string>();
-            if (distinctOems.Count == 0)
+            if (oems.Count == 0)
                 return Results.Ok(new { total = 0, hits = 0, miss = 0, rows = Array.Empty<object>() });
-            if (distinctOems.Count > 500)
-                return Results.BadRequest(new { error = "oems 最多 500 个", given = distinctOems.Count });
+            if (oems.Count > 500)
+                return Results.BadRequest(new { error = "oems 最多 500 个", given = oems.Count });
 
+            // WHY: 先只用归一化索引定位命中配对，再对 rn<=30 后的少量产品计算 LATERAL 覆盖合并；
+            //   原版把全表 50 万产品物化为 prod CTE，400 OEM 查询会退化到 30s 超时。
             const string sql = """
                 WITH input AS MATERIALIZED (
                     SELECT ord, oem, regexp_replace(lower(oem), '[^[:alnum:]]', '', 'g') AS norm
                     FROM unnest(@oems::text[]) WITH ORDINALITY AS t(oem, ord)
                 ),
+                exact AS (
+                    -- 段落 1: 交叉引用 oem_no_3 精确命中（同一 OEM 的全部品牌↔号码配对）
+                    SELECT i.ord, i.oem, x.oem_brand, x.oem_no_3,
+                           p.id AS product_id, p.oem_no_1_display, p.product_category, p.updated_at, false AS fuzzy
+                    FROM input i
+                    JOIN catalog.oem_cross_references x
+                      ON regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') = i.norm
+                    JOIN catalog.oem_products p ON p.id = x.oem_product_id
+                    WHERE i.norm <> ''
+                    UNION
+                    -- 段落 2: 产品 OEM NO.1 精确命中（展开该产品的全部交叉引用配对）
+                    SELECT i.ord, i.oem, x.oem_brand, x.oem_no_3,
+                           p.id AS product_id, p.oem_no_1_display, p.product_category, p.updated_at, false AS fuzzy
+                    FROM input i
+                    JOIN catalog.oem_products p
+                      ON regexp_replace(lower(p.oem_no_1_display), '[^[:alnum:]]', '', 'g') = i.norm
+                      OR regexp_replace(lower(p.oem_no_1_normalized), '[^[:alnum:]]', '', 'g') = i.norm
+                    LEFT JOIN catalog.oem_cross_references x ON x.oem_product_id = p.id
+                    WHERE i.norm <> ''
+                ),
+                cand AS (
+                    SELECT *, row_number() OVER (PARTITION BY ord ORDER BY oem_no_1_display, oem_brand, oem_no_3) AS rn
+                    FROM exact
+                    UNION ALL
+                    -- 兜底模糊匹配：仅对精确完全无命中的输入生效，避免宽泛输入把结果撑爆
+                    SELECT i.ord, i.oem, x.oem_brand, x.oem_no_3,
+                           p.id AS product_id, p.oem_no_1_display, p.product_category, p.updated_at, true AS fuzzy,
+                           row_number() OVER (PARTITION BY i.ord ORDER BY p.oem_no_1_display, x.oem_brand, x.oem_no_3) AS rn
+                    FROM input i
+                    JOIN catalog.oem_cross_references x
+                      ON regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || i.norm || '%'
+                    JOIN catalog.oem_products p ON p.id = x.oem_product_id
+                    WHERE i.norm <> '' AND length(i.norm) >= 3
+                      AND NOT EXISTS (SELECT 1 FROM exact e WHERE e.ord = i.ord)
+                ),
+                top_cand AS MATERIALIZED (
+                    SELECT * FROM cand WHERE rn <= 30
+                ),
                 prod AS MATERIALIZED (
-                    SELECT p.id, p.oem_no_1_display, p.oem_no_1_normalized, p.product_category, p.updated_at,
-                           e.effective_product_names, e.effective_spec_payload,
+                    SELECT p.id,
                            (SELECT m.mr1 FROM catalog.oem_mr1_mappings m
-                            WHERE m.oem_product_id = p.id AND m.ended_at IS NULL LIMIT 1) AS mr1
-                    FROM catalog.oem_products p
+                            WHERE m.oem_product_id = p.id AND m.ended_at IS NULL LIMIT 1) AS mr1,
+                           e.effective_product_names, e.effective_spec_payload
+                    FROM (SELECT DISTINCT product_id AS id FROM top_cand) tp
+                    JOIN catalog.oem_products p ON p.id = tp.id
                     LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
                     CROSS JOIN LATERAL (
                         SELECT p.spec_payload || jsonb_strip_nulls(jsonb_build_object(
@@ -400,66 +442,28 @@ public static class AdminOemCatalogEndpoints
                              THEN jsonb_build_array(o.override_values->>'productName1')
                              ELSE p.product_name_candidates END AS effective_product_names
                     ) e
-                ),
-                exact AS (
-                    -- 段落 1: 交叉引用 oem_no_3 精确命中（同一 OEM 的全部品牌↔号码配对）
-                    SELECT i.ord, i.oem, x.oem_brand, x.oem_no_3,
-                           p.id, p.oem_no_1_display, p.product_category, p.updated_at,
-                           p.effective_product_names, p.effective_spec_payload, p.mr1, false AS fuzzy
-                    FROM input i
-                    JOIN catalog.oem_cross_references x
-                      ON regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') = i.norm
-                    JOIN prod p ON p.id = x.oem_product_id
-                    WHERE i.norm <> ''
-                    UNION
-                    -- 段落 2: 产品 OEM NO.1 精确命中（展开该产品的全部交叉引用配对）
-                    SELECT i.ord, i.oem, x.oem_brand, x.oem_no_3,
-                           p.id, p.oem_no_1_display, p.product_category, p.updated_at,
-                           p.effective_product_names, p.effective_spec_payload, p.mr1, false AS fuzzy
-                    FROM input i
-                    JOIN prod p
-                      ON regexp_replace(lower(p.oem_no_1_display), '[^[:alnum:]]', '', 'g') = i.norm
-                      OR regexp_replace(lower(p.oem_no_1_normalized), '[^[:alnum:]]', '', 'g') = i.norm
-                    LEFT JOIN catalog.oem_cross_references x ON x.oem_product_id = p.id
-                    WHERE i.norm <> ''
-                ),
-                cand AS (
-                    SELECT *, row_number() OVER (PARTITION BY ord ORDER BY oem_no_1_display, oem_brand, oem_no_3) AS rn
-                    FROM exact
-                    UNION ALL
-                    -- 兜底模糊匹配：仅对精确完全无命中的输入生效，避免宽泛输入把结果撑爆
-                    SELECT i.ord, i.oem, x.oem_brand, x.oem_no_3,
-                           p.id, p.oem_no_1_display, p.product_category, p.updated_at,
-                           p.effective_product_names, p.effective_spec_payload, p.mr1, true AS fuzzy,
-                           row_number() OVER (PARTITION BY i.ord ORDER BY oem_no_1_display, oem_brand, oem_no_3) AS rn
-                    FROM input i
-                    JOIN catalog.oem_cross_references x
-                      ON regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || i.norm || '%'
-                    JOIN prod p ON p.id = x.oem_product_id
-                    WHERE i.norm <> '' AND length(i.norm) >= 3
-                      AND NOT EXISTS (SELECT 1 FROM exact e WHERE e.ord = i.ord)
                 )
-                SELECT ord, oem, fuzzy, oem_no_1_display, oem_brand, mr1, oem_no_3,
-                       effective_product_names->>0 AS product_name_1, product_category, updated_at,
-                       catalog.spec_number(effective_spec_payload, 'd1') AS d1,
-                       catalog.spec_number(effective_spec_payload, 'd2') AS d2,
-                       catalog.spec_number(effective_spec_payload, 'd3') AS d3,
-                       catalog.spec_number(effective_spec_payload, 'd4') AS d4,
-                       catalog.spec_number(effective_spec_payload, 'h1') AS h1,
-                       catalog.spec_number(effective_spec_payload, 'h2') AS h2,
-                       catalog.spec_number(effective_spec_payload, 'h3') AS h3,
-                       catalog.spec_number(effective_spec_payload, 'h4') AS h4,
-                       effective_spec_payload->>'d7' AS d7,
-                       effective_spec_payload->>'d8' AS d8,
-                       effective_spec_payload->>'media' AS media,
-                       effective_spec_payload->>'media_model' AS media_model
-                FROM cand
-                WHERE rn <= 30
+                SELECT c.ord, c.oem, c.fuzzy, c.oem_no_1_display, c.oem_brand, pr.mr1, c.oem_no_3,
+                       pr.effective_product_names->>0 AS product_name_1, c.product_category, c.updated_at,
+                       catalog.spec_number(pr.effective_spec_payload, 'd1') AS d1,
+                       catalog.spec_number(pr.effective_spec_payload, 'd2') AS d2,
+                       catalog.spec_number(pr.effective_spec_payload, 'd3') AS d3,
+                       catalog.spec_number(pr.effective_spec_payload, 'd4') AS d4,
+                       catalog.spec_number(pr.effective_spec_payload, 'h1') AS h1,
+                       catalog.spec_number(pr.effective_spec_payload, 'h2') AS h2,
+                       catalog.spec_number(pr.effective_spec_payload, 'h3') AS h3,
+                       catalog.spec_number(pr.effective_spec_payload, 'h4') AS h4,
+                       pr.effective_spec_payload->>'d7' AS d7,
+                       pr.effective_spec_payload->>'d8' AS d8,
+                       pr.effective_spec_payload->>'media' AS media,
+                       pr.effective_spec_payload->>'media_model' AS media_model
+                FROM top_cand c
+                JOIN prod pr ON pr.id = c.product_id
                 ORDER BY ord, fuzzy, rn;
                 """;
 
             await using var command = dataSource.CreateCommand(sql);
-            command.Parameters.AddWithValue("oems", NpgsqlDbType.Array | NpgsqlDbType.Text, distinctOems.ToArray());
+            command.Parameters.AddWithValue("oems", NpgsqlDbType.Array | NpgsqlDbType.Text, oems.ToArray());
             await using var reader = await command.ExecuteReaderAsync(ct);
 
             // 按 ord 收集明细行，保证严格沿用粘贴顺序；未命中输入补一行空明细供「快捷添加」。
@@ -499,30 +503,35 @@ public static class AdminOemCatalogEndpoints
 
             var rows = new List<BatchLookupRow>();
             var hits = 0;
-            for (var i = 0; i < distinctOems.Count; i++)
+            // 规范化去重键仅用于判定「是否重复出现」，不影响查询与行顺序；
+            // 忽略大小写与分隔符，与 SQL 中 i.norm 的匹配口径保持一致。
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < oems.Count; i++)
             {
                 var ord = i + 1;
+                var dedupKey = NormalizeCatalogOemKey(oems[i]) ?? oems[i].ToUpperInvariant();
+                var duplicate = !seen.Add(dedupKey);
                 if (rowsByOrd.TryGetValue(ord, out var matched) && matched.Count > 0)
                 {
                     hits++;
                     for (var k = 0; k < matched.Count; k++)
                     {
-                        rows.Add(matched[k] with { FirstOfOrder = k == 0 });
+                        rows.Add(matched[k] with { FirstOfOrder = k == 0, Duplicate = duplicate });
                     }
                 }
                 else
                 {
                     rows.Add(new BatchLookupRow(
-                        Order: ord, FirstOfOrder: true, InputOem: distinctOems[i],
-                        Fuzzy: false, Hit: false, IsCatalog: false));
+                        Order: ord, FirstOfOrder: true, InputOem: oems[i],
+                        Fuzzy: false, Hit: false, Duplicate: duplicate, IsCatalog: false));
                 }
             }
 
             return Results.Ok(new
             {
-                total = distinctOems.Count,
+                total = oems.Count,
                 hits,
-                miss = distinctOems.Count - hits,
+                miss = oems.Count - hits,
                 rows
             });
         }).WithName("AdminOemCatalogBatchLookup").WithOpenApi();
@@ -1220,4 +1229,5 @@ public sealed record BatchLookupRow(
     decimal? H1Mm = null, decimal? H2Mm = null, decimal? H3Mm = null, decimal? H4Mm = null,
     string? D7Thread = null, string? D8Thread = null,
     string? Media = null, string? MediaModel = null,
-    bool IsCatalog = false);
+    bool IsCatalog = false,
+    bool Duplicate = false);

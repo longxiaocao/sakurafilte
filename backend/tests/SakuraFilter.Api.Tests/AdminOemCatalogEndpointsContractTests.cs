@@ -238,13 +238,20 @@ public class AdminOemCatalogEndpointsContractTests
         block.Should().Contain("NOT EXISTS (SELECT 1 FROM exact e WHERE e.ord = i.ord)");
         block.Should().Contain("length(i.norm) >= 3");
         block.Should().Contain("WHERE rn <= 30");
+        // 大批量效率：先定位命中配对再计算 LATERAL 覆盖合并，避免全表物化 prod CTE
+        block.Should().Contain("top_cand AS MATERIALIZED");
+        block.Should().Contain("SELECT DISTINCT product_id AS id FROM top_cand");
+        // 客户要求不去重、严格保序；重复仅在结果行标记 Duplicate=true 由前端标红
+        block.Should().NotContain(".Distinct()");
+        block.Should().Contain("Duplicate = duplicate");
+        block.Should().Contain("total = oems.Count");
         // 未命中补一行空明细供「快捷添加」，FirstOfOrder 供续行标记
         block.Should().Contain("FirstOfOrder = k == 0");
         block.Should().Contain("FirstOfOrder: true");
-        block.Should().Contain("Hit: false, IsCatalog: false");
+        block.Should().Contain("Hit: false, Duplicate: duplicate, IsCatalog: false");
         // 完整规格字段与 product-management 同源
-        block.Should().Contain("catalog.spec_number(effective_spec_payload");
-        block.Should().Contain("effective_spec_payload->>'media_model'");
+        block.Should().Contain("catalog.spec_number(pr.effective_spec_payload");
+        block.Should().Contain("pr.effective_spec_payload->>'media_model'");
         block.Should().Contain("catalog.oem_mr1_mappings");
         // 只读端点，绝不含任何删除产品语句
         block.Should().NotContain("DELETE FROM");

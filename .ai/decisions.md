@@ -912,3 +912,19 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 全局 HTTP_PROXY 环境变量: 影响范围扩大至非 GitHub 域名与工具，风险高于 git scoped 配置
 约束: 直连探测须临时将 `$ErrorActionPreference` 设为 `Continue`，避免 Windows PowerShell 5.1 的 NativeCommandError 中断；计划任务不存在时不得调用停止任务命令；代理仅对 `github.com` 及其子域生效。
 关联文件: scripts/ensure-github-connectivity.ps1, scripts/github-connect-proxy.py
+
+#53 客户体验五项改造：保序标红 / 分步录入 / 查看弹窗 / 大批量进度 / 一行一配对 (2026-12-28)
+决策:
+  1. 批量 OEM 查询前后端一律不去重，严格按粘贴顺序展开；重复项返回 Duplicate=true，前端整行浅红 + 「重复」标签；
+  2. 快捷补录允许仅填基础信息保存：前后端提交/落库前过滤 OEM Brand 与 OEM NO.3 未填完的 xref 草稿行，避免 23502 NOT NULL；MR.1/备注/类型均可空（类型派生默认 others）；约束错误提示定位具体字段；
+  3. 批量结果「查看」改为当前页只读详情弹窗（含交叉引用一行一配对），关闭后粘贴输入/结果行/移除状态全部保留；仅「清空」显式重置；
+  4. 修正 axios 30s 超时误报「登录过期」文案；OEM 批量查询单批 60s 超时、每批 80 个最多 2 路并发，带模态进度条与取消；后端 batch-lookup 先定位命中配对再计算 LATERAL 覆盖合并，并补 063 归一化 btree 表达式索引；
+  5. 产品管理主列表按 oemRefs 将每个「品牌↔号码」配对展开为独立行，OEM Brand 与 OEM NO.3 单元格单值展示；分页仍以产品为单位，勾选按产品 id 去重。
+理由: 客户实测反馈——去重打乱核对顺序、前期先录部分字段、进去查看后退不回来且必须重贴、400 个 OEM 触发 30s 超时且提示登录过期、OEM Brand/NO3 仍在一格内拼接多个值。
+排除方案:
+  - 单开新路由做详情: 破坏 SPA 上下文，仍需重贴；弹窗是最小认知负担解
+  - 放宽 DB NOT NULL 约束允许空品牌 xref: 需跑破坏性迁移且污染交叉引用字典；过滤空草稿行更安全
+  - 简单把 axios 全局 timeout 调到 120s: 无进度反馈、无取消、单次 SQL 全表物化仍慢
+  - 改主表分页为按配对分页: 会改变总数口径并破坏现有分页契约；页内展开保持不变
+约束: 批量上限仍为原始输入 500 个；跨批重复由前端按规范化键重算；单产品最多展开 30 个配对避免 DOM 爆炸；063 迁移含 CONCURRENTLY 须逐条自动提交执行。
+关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/src/SakuraFilter.Api/Services/AdminProductService.cs, backend/migrations/063_batch_lookup_norm_indexes.sql, frontend/src/views/admin/AdminProductsView.vue, frontend/src/views/admin/AdminProductFormView.vue, frontend/src/utils/http.ts

@@ -108,7 +108,7 @@ export const ERROR_CODE_I18N: Record<string, string> = {
   ERR_CANCELLED: '请求已取消',
   ERR_INTERNAL: '服务器内部错误,请稍后重试',
   ERR_DB_CONFLICT: '数据冲突 (可能被其他用户修改),请刷新重试',
-  ERR_DB_CONSTRAINT: '数据约束失败 (外键或非空校验)',
+  ERR_DB_CONSTRAINT: '数据约束失败（必填字段未填写或关联数据不存在，请检查后重试）',
   ERR_DB_TIMEOUT: '数据库繁忙,请稍后重试',
   ERR_AUTH_FAILED: '用户名或密码错误',
   // ===== V2 错误码 (15 个,无 ERR_ 前缀) =====

@@ -45,8 +45,9 @@ describe('产品管理路由契约', () => {
       expect(view, `${field} should be visible by default`).toContain(`prop="${field}"`)
       expect(view, `${field} must not depend on the all-columns toggle`).not.toContain(`v-if="showAllColumns" prop="${field}"`)
     }
-    // 主表列顺序检查限定在 :data="items" 主表格内，避免与新增的批量逐行明细表列重名干扰
-    const mainTableStart = view.indexOf(':data="items"')
+    // 主表列顺序检查限定在 :data="expandedItems" 主表格内（按品牌↔号码逐配对展开），
+    // 避免与新增的批量逐行明细表列重名干扰
+    const mainTableStart = view.indexOf(':data="expandedItems"')
     const mainTable = view.slice(mainTableStart, view.indexOf('</el-table>', mainTableStart))
     const columnOrder = [
       'label="OEM Brand"', 'label="OEM NO 1"', 'label="MR.1"', 'label="OEM NO 3"', 'label="OEM 2"',

@@ -543,4 +543,32 @@ public class AdminProductServiceTests
         result.Total.Should().Be(2);  // -1h 和 0h, 排除 -3h
         result.Items.Should().HaveCount(2);
     }
+
+    [Fact]
+    public void CreateAndUpdate_NormalizeIncompleteXrefDraftsBeforeValidation()
+    {
+        string? srcFile = null;
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null && srcFile is null; dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "backend", "src", "SakuraFilter.Api", "Services", "AdminProductService.cs");
+            if (File.Exists(candidate)) srcFile = candidate;
+        }
+        srcFile.Should().NotBeNull();
+        var src = File.ReadAllText(srcFile!);
+        src.Should().Contain("CompleteCrossReferences(form.CrossReferences)");
+        src.Should().Contain("form = form with { CrossReferences = CompleteCrossReferences(form.CrossReferences) };");
+
+        var method = typeof(AdminProductService).GetMethod("CompleteCrossReferences", BindingFlags.NonPublic | BindingFlags.Static);
+        method.Should().NotBeNull();
+        var drafts = new List<XrefInput>
+        {
+            new(null, "", "0053641099", null, 0, null, true),   // 品牌未填：草稿行
+            new(null, null, null, null, 0, null, true),          // 全空：草稿行
+            new(null, "WELLER", "0053641099", null, 0, null, true) // 完整配对
+        };
+        var kept = (List<XrefInput>)method!.Invoke(null, new object[] { drafts })!;
+        kept.Should().ContainSingle();
+        kept[0].OemBrand.Should().Be("WELLER");
+        kept[0].OemNo3.Should().Be("0053641099");
+    }
 }
