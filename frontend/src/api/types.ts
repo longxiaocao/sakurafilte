@@ -865,6 +865,8 @@ export interface BatchLookupRow {
   isCatalog: boolean
   /** 粘贴序列中再次出现的重复 OEM：按原顺序保留并在结果表中标红 */
   duplicate?: boolean
+  /** 该 OEM 命中的配对总数；表格仅展示前 30 行时用于提示截断 */
+  totalPairs?: number
 }
 
 export interface BatchLookupResponse {

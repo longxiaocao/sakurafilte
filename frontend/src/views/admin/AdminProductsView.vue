@@ -537,6 +537,11 @@ const batchDetailOpen = ref(false)
 const batchDetailLoading = ref(false)
 const batchDetailRow = ref<BatchLookupRow | null>(null)
 const batchDetailXrefs = ref<OemCatalogCrossReference[]>([])
+const batchDetailXrefTotal = ref(0)
+const batchDetailXrefPage = ref(1)
+const batchDetailXrefLoading = ref(false)
+// 并发翻页/切换行时丢弃过期响应，避免旧请求覆盖新行内容
+let batchDetailXrefSeq = 0
 // WHY: 客户要求粘贴后不静默去重（去重会打乱核对顺序），按原始顺序全量查询；
 //   重复项只在结果表中标红提示，unique 仍保留用于输入统计展示。
 const batchParsedPreview = computed(() => {
@@ -552,6 +557,14 @@ function batchRowClassName({ row }: { row: BatchLookupRow }): string {
   return row.hit ? '' : 'batch-miss-row'
 }
 const visibleBatchRows = computed(() => batchRows.value.filter((r) => !batchRemovedKeys.value.has(batchRowKey(r))))
+// 单个 OEM 命中超过 30 个配对时后端只返回前 30 行，需明确告知客户并可进「查看」分页浏览全部
+const batchTruncatedOrderCount = computed(() => {
+  const orders = new Set<number>()
+  for (const r of visibleBatchRows.value) {
+    if (r.hit && (r.totalPairs ?? 0) > 30) orders.add(r.order)
+  }
+  return orders.size
+})
 const batchHitRows = computed(() => visibleBatchRows.value.filter((r) => r.hit))
 const batchMissRows = computed(() => visibleBatchRows.value.filter((r) => !r.hit))
 // WHY: 「移除」只从本次结果列表移出，客户移错时必须能按原顺序加回；仅操作本地 Set，不重新查询、不写库
@@ -704,12 +717,18 @@ async function openBatchDetailDialog(row: BatchLookupRow) {
   if (!row.oemNo1) return
   batchDetailRow.value = row
   batchDetailXrefs.value = []
+  batchDetailXrefTotal.value = 0
+  batchDetailXrefPage.value = 1
   batchDetailOpen.value = true
   batchDetailLoading.value = true
+  const seq = ++batchDetailXrefSeq
   try {
     const resp = await oemCatalogApi.xrefs(row.oemNo1, { page: 1, pageSize: 100 })
+    if (seq !== batchDetailXrefSeq) return
     batchDetailXrefs.value = Array.isArray(resp?.items) ? resp.items : []
+    batchDetailXrefTotal.value = typeof resp?.total === 'number' ? resp.total : batchDetailXrefs.value.length
   } catch {
+    if (seq !== batchDetailXrefSeq) return
     // 完整交叉引用拉取失败时仍展示当前结果行明细，绝不打断或清空批量查询状态
     batchDetailXrefs.value = [{
       productName1: row.productName1 ?? null,
@@ -718,8 +737,28 @@ async function openBatchDetailDialog(row: BatchLookupRow) {
       sourceRowNos: [],
       mergedSourceRowCount: 1
     }]
+    batchDetailXrefTotal.value = 1
   } finally {
-    batchDetailLoading.value = false
+    if (seq === batchDetailXrefSeq) batchDetailLoading.value = false
+  }
+}
+
+// 详情弹窗交叉引用分页：接口单页上限 100，生产库存在最多 980 条配对的产品
+async function onBatchDetailPageChange(page: number) {
+  const row = batchDetailRow.value
+  if (!row?.oemNo1) return
+  const seq = ++batchDetailXrefSeq
+  batchDetailXrefPage.value = page
+  batchDetailXrefLoading.value = true
+  try {
+    const resp = await oemCatalogApi.xrefs(row.oemNo1, { page, pageSize: 100 })
+    if (seq !== batchDetailXrefSeq) return
+    batchDetailXrefs.value = Array.isArray(resp?.items) ? resp.items : []
+    if (typeof resp?.total === 'number') batchDetailXrefTotal.value = resp.total
+  } catch {
+    // 翻页失败保留当前页内容，不清空批量查询状态
+  } finally {
+    if (seq === batchDetailXrefSeq) batchDetailXrefLoading.value = false
   }
 }
 
@@ -863,6 +902,10 @@ onBeforeUnmount(() => {
       <div v-if="batchError" class="text-red-600 text-sm mb-2">{{ batchError }}</div>
       <div v-if="batchLoading && visibleBatchRows.length === 0" class="py-8 text-center text-muted">
         <p>{{ t('pub.querying') }}</p>
+      </div>
+
+      <div v-if="batchTruncatedOrderCount > 0" class="text-xs mb-2 px-2 py-1 rounded batch-truncated-hint" data-testid="batch-truncated-hint">
+        {{ t('pub.batchTruncatedHint', { count: batchTruncatedOrderCount }) }}
       </div>
 
       <div v-if="batchTotal > 0" class="overflow-x-auto" data-testid="batch-hit-section">
@@ -1366,12 +1409,15 @@ onBeforeUnmount(() => {
         <el-descriptions-item label="OEM Brand">{{ batchDetailRow.oemBrand || '—' }}</el-descriptions-item>
         <el-descriptions-item label="OEM NO.3">{{ batchDetailRow.oemNo3 || '—' }}</el-descriptions-item>
       </el-descriptions>
-      <div class="text-xs font-medium mb-1">{{ t('pub.batchDetailXrefs') }}</div>
-      <el-table :data="batchDetailXrefs" size="small" border max-height="240">
+      <div class="text-xs font-medium mb-1">{{ t('pub.batchDetailXrefsTotal', { total: batchDetailXrefTotal || batchDetailXrefs.length }) }}</div>
+      <el-table :data="batchDetailXrefs" v-loading="batchDetailXrefLoading" size="small" border max-height="240" data-testid="batch-detail-xrefs-table">
         <el-table-column label="OEM Brand" min-width="140"><template #default="{ row }">{{ row.oemBrand || '—' }}</template></el-table-column>
         <el-table-column label="OEM NO.3" min-width="160"><template #default="{ row }">{{ row.oemNo3 || '—' }}</template></el-table-column>
         <el-table-column label="Product Name 1" min-width="200"><template #default="{ row }">{{ row.productName1 || '—' }}</template></el-table-column>
       </el-table>
+      <el-pagination v-if="batchDetailXrefTotal > 100" class="mt-2" small layout="prev, pager, next"
+        :total="batchDetailXrefTotal" :page-size="100" :current-page="batchDetailXrefPage"
+        data-testid="batch-detail-xrefs-pager" @current-change="onBatchDetailPageChange" />
       <div class="text-xs font-medium mt-3 mb-1">{{ t('pub.batchDetailSpecs') }}</div>
       <el-descriptions :column="4" border size="small">
         <el-descriptions-item v-for="dim in ['h1Mm','h2Mm','h3Mm','h4Mm','d1Mm','d2Mm','d3Mm','d4Mm']" :key="dim" :label="dim.slice(0,2).toUpperCase()">{{ batchDetailDim(dim) ?? '—' }}</el-descriptions-item>
@@ -1409,6 +1455,14 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.5;
   color: #1e40af;
+}
+/* 配对超过 30 条截断提示：与移除/加回提示区分，采用暖色提醒 */
+.batch-truncated-hint {
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
+  border-left: 4px solid #faad14;
+  color: #874d00;
+  line-height: 1.5;
 }
 /* 未命中行浅红底，便于与命中行区分 */
 :deep(.batch-miss-row td.el-table__cell) {

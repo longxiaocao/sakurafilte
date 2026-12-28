@@ -85,6 +85,22 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).toContain("t('pub.batchDetailClose')")
   })
 
+  it('查看弹窗交叉引用支持分页且显示总数，避免超过 100 条时静默截断', () => {
+    expect(admin).toContain('batchDetailXrefTotal')
+    expect(admin).toContain('onBatchDetailPageChange')
+    expect(admin).toContain('data-testid="batch-detail-xrefs-pager"')
+    expect(admin).toContain("t('pub.batchDetailXrefsTotal'")
+    expect(admin).toContain('batchDetailXrefSeq')
+    expect(admin).toContain('pageSize: 100')
+  })
+
+  it('单 OEM 配对超过 30 条时提示表格仅展示前 30 条', () => {
+    expect(admin).toContain('batchTruncatedOrderCount')
+    expect(admin).toContain('data-testid="batch-truncated-hint"')
+    expect(admin).toContain("t('pub.batchTruncatedHint'")
+    expect(admin).toContain('r.totalPairs ?? 0) > 30')
+  })
+
   it('大批量 OEM 分批并发查询，带模态进度条与取消且不误报登录过期', () => {
     expect(admin).toContain('const BATCH_CHUNK_SIZE = 80')
     expect(admin).toContain('const BATCH_CONCURRENCY = 2')

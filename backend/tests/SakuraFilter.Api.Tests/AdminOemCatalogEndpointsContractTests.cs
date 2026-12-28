@@ -238,6 +238,10 @@ public class AdminOemCatalogEndpointsContractTests
         block.Should().Contain("NOT EXISTS (SELECT 1 FROM exact e WHERE e.ord = i.ord)");
         block.Should().Contain("length(i.norm) >= 3");
         block.Should().Contain("WHERE rn <= 30");
+        // 配对总数随行返回：前端据此提示「仅展示前 30 条」并提供完整查看入口
+        block.Should().Contain("COUNT(*) OVER (PARTITION BY ord) AS total_pairs");
+        block.Should().Contain("c.total_pairs");
+        block.Should().Contain("TotalPairs: reader.GetInt32(22)");
         // 大批量效率：先定位命中配对再计算 LATERAL 覆盖合并，避免全表物化 prod CTE
         block.Should().Contain("top_cand AS MATERIALIZED");
         block.Should().Contain("SELECT DISTINCT product_id AS id FROM top_cand");

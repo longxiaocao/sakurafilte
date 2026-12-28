@@ -928,3 +928,13 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 改主表分页为按配对分页: 会改变总数口径并破坏现有分页契约；页内展开保持不变
 约束: 批量上限仍为原始输入 500 个（不去重，重复项仅标记并标红）；跨批重复由前端按规范化键重算；单产品最多展开 30 个配对避免 DOM 爆炸；063 迁移含 CONCURRENTLY 须逐条自动提交执行；空/空白 MR.1 必须归一化为 NULL（生产库 `chk_mr_1_format` 仅允许 NULL 或 `^[A-Za-z0-9_-]{1,50}$`，空字符串会触发 23514）。
 关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/src/SakuraFilter.Api/Services/AdminProductService.cs, backend/migrations/063_batch_lookup_norm_indexes.sql, frontend/src/views/admin/AdminProductsView.vue, frontend/src/views/admin/AdminProductFormView.vue, frontend/src/utils/http.ts
+
+#54 批量结果配对截断提示与查看弹窗分页 (2026-12-28)
+决策: batch-lookup 每行返回 `TotalPairs`（`COUNT(*) OVER (PARTITION BY ord)`），前端对命中且总数 >30 的 OEM 在表格上方提示「表格仅显示前 30 条，点击查看可分页查看全部」；「查看」弹窗改为显示配对总数并按 100 条/页分页（`el-pagination`），翻页用递增序号丢弃过期响应。
+理由: 真实生产数据核查发现 3918 个产品配对超过 30 条、430 个超过 100 条（最大 980 条）；原实现静默截断，客户粘贴高配对 OEM 会误以为只有 30 条，点查看也只看到前 100 条且无任何提示。
+排除方案:
+  - 取消 30 行上限全量返回: 500 OEM 理论可返回数十万行，DOM 与网络均不可承受
+  - 弹窗一次拉取全部配对: xrefs 接口 pageSize 上限 100，且高配对产品会拖慢弹窗
+  - 前端额外请求估算总数: 每个 OEM 多一次往返，批量场景放大为数百请求
+约束: 截断提示按可见结果行的 order 去重计数；弹窗分页保持每页 100 与后端 NormalizePage 上限一致；totalPairs 为 0 的未命中行不参与提示；中英文案同步。
+关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, frontend/src/views/admin/AdminProductsView.vue, frontend/src/api/types.ts, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/aggregate-batch-view-contract.test.ts

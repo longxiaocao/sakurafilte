@@ -404,13 +404,15 @@ public static class AdminOemCatalogEndpoints
                     WHERE i.norm <> ''
                 ),
                 cand AS (
-                    SELECT *, row_number() OVER (PARTITION BY ord ORDER BY oem_no_1_display, oem_brand, oem_no_3) AS rn
+                    SELECT *, row_number() OVER (PARTITION BY ord ORDER BY oem_no_1_display, oem_brand, oem_no_3) AS rn,
+                           COUNT(*) OVER (PARTITION BY ord) AS total_pairs
                     FROM exact
                     UNION ALL
                     -- 兜底模糊匹配：仅对精确完全无命中的输入生效，避免宽泛输入把结果撑爆
                     SELECT i.ord, i.oem, x.oem_brand, x.oem_no_3,
                            p.id AS product_id, p.oem_no_1_display, p.product_category, p.updated_at, true AS fuzzy,
-                           row_number() OVER (PARTITION BY i.ord ORDER BY p.oem_no_1_display, x.oem_brand, x.oem_no_3) AS rn
+                           row_number() OVER (PARTITION BY i.ord ORDER BY p.oem_no_1_display, x.oem_brand, x.oem_no_3) AS rn,
+                           COUNT(*) OVER (PARTITION BY i.ord) AS total_pairs
                     FROM input i
                     JOIN catalog.oem_cross_references x
                       ON regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || i.norm || '%'
@@ -456,7 +458,8 @@ public static class AdminOemCatalogEndpoints
                        pr.effective_spec_payload->>'d7' AS d7,
                        pr.effective_spec_payload->>'d8' AS d8,
                        pr.effective_spec_payload->>'media' AS media,
-                       pr.effective_spec_payload->>'media_model' AS media_model
+                       pr.effective_spec_payload->>'media_model' AS media_model,
+                       c.total_pairs
                 FROM top_cand c
                 JOIN prod pr ON pr.id = c.product_id
                 ORDER BY ord, fuzzy, rn;
@@ -498,7 +501,8 @@ public static class AdminOemCatalogEndpoints
                     D8Thread: reader.IsDBNull(19) ? null : reader.GetString(19),
                     Media: reader.IsDBNull(20) ? null : reader.GetString(20),
                     MediaModel: reader.IsDBNull(21) ? null : reader.GetString(21),
-                    IsCatalog: true));
+                    IsCatalog: true,
+                    TotalPairs: reader.GetInt32(22)));
             }
 
             var rows = new List<BatchLookupRow>();
@@ -1230,4 +1234,6 @@ public sealed record BatchLookupRow(
     string? D7Thread = null, string? D8Thread = null,
     string? Media = null, string? MediaModel = null,
     bool IsCatalog = false,
-    bool Duplicate = false);
+    bool Duplicate = false,
+    /// <summary>该 OEM 命中配对总数；表格仅展示前 30 行时用于提示被截断的数量。</summary>
+    int TotalPairs = 0);
