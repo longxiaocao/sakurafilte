@@ -926,5 +926,5 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 放宽 DB NOT NULL 约束允许空品牌 xref: 需跑破坏性迁移且污染交叉引用字典；过滤空草稿行更安全
   - 简单把 axios 全局 timeout 调到 120s: 无进度反馈、无取消、单次 SQL 全表物化仍慢
   - 改主表分页为按配对分页: 会改变总数口径并破坏现有分页契约；页内展开保持不变
-约束: 批量上限仍为原始输入 500 个；跨批重复由前端按规范化键重算；单产品最多展开 30 个配对避免 DOM 爆炸；063 迁移含 CONCURRENTLY 须逐条自动提交执行。
+约束: 批量上限仍为原始输入 500 个（不去重，重复项仅标记并标红）；跨批重复由前端按规范化键重算；单产品最多展开 30 个配对避免 DOM 爆炸；063 迁移含 CONCURRENTLY 须逐条自动提交执行；空/空白 MR.1 必须归一化为 NULL（生产库 `chk_mr_1_format` 仅允许 NULL 或 `^[A-Za-z0-9_-]{1,50}$`，空字符串会触发 23514）。
 关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/src/SakuraFilter.Api/Services/AdminProductService.cs, backend/migrations/063_batch_lookup_norm_indexes.sql, frontend/src/views/admin/AdminProductsView.vue, frontend/src/views/admin/AdminProductFormView.vue, frontend/src/utils/http.ts
