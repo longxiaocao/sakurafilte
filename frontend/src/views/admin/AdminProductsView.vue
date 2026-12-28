@@ -1151,7 +1151,7 @@ onBeforeUnmount(() => {
         <el-table-column :label="t('admin.productsview.label.update')" width="120">
           <template #default="{ row }">{{ fmtDate(row.updatedAt) }}</template>
         </el-table-column>
-        <el-table-column :label="t('admin.productsview.label.action')" width="260" fixed="right" class-name="admin-action-col">
+        <el-table-column :label="t('admin.productsview.label.action')" width="280" fixed="right" class-name="admin-action-col">
           <template #default="{ row }">
             <el-button v-if="!row._isContinuation && row._hiddenPairs > 0" size="small" text type="primary" data-testid="main-view-all-pairs-btn" @click="openPairDialog(row)">{{ t('admin.productsview.string.viewAllPairs', { count: row._totalPairs }) }}</el-button>
             <el-button v-if="row.isCatalog" size="small" text @click="viewCatalogProduct(row)">{{ t('common.view') }}</el-button>
