@@ -993,6 +993,6 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 改读接口叠加 override 或回切 Meili: 触碰全部公开读路径与 Perf 靶子，回归面大
   - 引入新后台同步服务/触发器全量重建: 增加运维组件与异步延迟，不符合零影响原则
   - 现在直接退役 public/旧版产品表单: 旧 SEO 详情页、旧搜索与 Perf 压测靶子仍依赖 public，须待客户排期
-约束: 覆盖同步只处理 catalog 生效派生字段；oemBrand/oemNo3/oem2 仅存于覆盖 JSON，不参与 products 同步；`products.type` 非空约束下清空时回退 'others'；经 Meili 安全净化导致 `mr_1` 与 `oem_key` 字面不等的历史行按 mr_1 精确匹配时安全跳过；同步与覆盖保存同事务，任一失败整体回滚。后续路线：收口旧版产品表单写接口 → public 完全由 catalog 派生。
+约束: 覆盖同步只处理 catalog 生效派生字段；oemBrand/oemNo3/oem2 仅存于覆盖 JSON，不参与 products 同步；`products.type` 非空约束下清空时回退 'others'；public 行优先按 mr_1 匹配，mr_1 为 NULL 时按 `catalog.normalize_oem_no1(oem_no_normalized)` 兜底（快捷添加写入的 legacy 行 mr_1 可为空）；经 Meili 安全净化导致键不等的历史行安全跳过；同步与覆盖保存同事务，任一失败整体回滚。后续路线：收口旧版产品表单写接口 → public 完全由 catalog 派生。
 验证: PG 集成测试 `OverrideProduct_SyncsPublicProjectionAndPending` 与 `CreateManualProduct_PersistsToCatalogAndIsVisibleEverywhere` 新增 pending/public 断言；后端单测 767 passed、前端 389 passed；生产真实链路验证覆盖 → 旧搜索/SEO、快捷添加 → 旧聚合搜索。
 关联文件: backend/migrations/065_catalog_override_public_sync.sql, backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/Integration/AdminOemCatalogProductManagementIntegrationTests.cs

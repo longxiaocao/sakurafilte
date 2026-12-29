@@ -4,7 +4,8 @@
 --       public.products 兼容投影层并写入 search_index_pending，消除旧公开搜索/SEO 详情页
 --       仍显示旧值的双存储偏差；catalog 侧行为、返回契约与字段白名单完全不变。
 -- 说明: oemBrand/oemNo3/oem2 仅存于覆盖 JSON，不参与 catalog 生效派生，故不同步到 products。
---       经 Meili 安全净化导致 mr_1 与 oem_key 字面不等的历史行，同步时安全跳过不报错。
+--       匹配 public.products 时优先按 mr_1，mr_1 为 NULL 时按 oem_no_normalized 兜底
+--       （快捷添加写入的 legacy 行 mr_1 可为空）；经 Meili 安全净化导致键不等的历史行安全跳过不报错。
 
 CREATE OR REPLACE FUNCTION catalog.apply_oem_product_override(
     p_oem_no_1 TEXT,
@@ -102,6 +103,7 @@ BEGIN
            remark = CASE WHEN v_after ? 'remark' THEN NULLIF(v_after->>'remark', '') ELSE p.remark END,
            updated_at = (now() AT TIME ZONE 'UTC')
      WHERE p.mr_1 = v_oem_key
+        OR (p.mr_1 IS NULL AND catalog.normalize_oem_no1(COALESCE(p.oem_no_normalized, p.oem_no_display)) = v_oem_key)
      RETURNING p.id INTO v_legacy_id;
 
     IF v_legacy_id IS NOT NULL THEN

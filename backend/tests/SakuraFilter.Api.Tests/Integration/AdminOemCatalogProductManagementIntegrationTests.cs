@@ -289,8 +289,9 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
         await connection.OpenAsync();
         try
         {
+            // 快捷添加写入的 legacy 行 mr_1 为 NULL，仅以 oem_no_normalized 标识
             await using (var insertLegacy = new NpgsqlCommand(
-                "INSERT INTO products (oem_no_normalized, oem_no_display, type, mr_1, updated_at) VALUES (@oem, @oem, 'others', @oem, now())", connection))
+                "INSERT INTO products (oem_no_normalized, oem_no_display, type, updated_at) VALUES (@oem, @oem, 'others', now())", connection))
             {
                 insertLegacy.Parameters.AddWithValue("oem", oemNo1);
                 await insertLegacy.ExecuteNonQueryAsync();
@@ -305,7 +306,7 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
             put.StatusCode.Should().Be(HttpStatusCode.OK);
 
             await using (var check = new NpgsqlCommand(
-                "SELECT product_name_1, d1_mm, d1_mm_raw, media FROM products WHERE mr_1 = @oem", connection))
+                "SELECT product_name_1, d1_mm, d1_mm_raw, media FROM products WHERE oem_no_normalized = @oem", connection))
             {
                 check.Parameters.AddWithValue("oem", oemNo1);
                 await using var reader = await check.ExecuteReaderAsync();
