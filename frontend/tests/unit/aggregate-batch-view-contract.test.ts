@@ -141,6 +141,8 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(form).toContain('props.embedded')
     expect(form).toContain('oemCatalogApi.create(payload')
     expect(form).toContain('oemCatalogApi.uploadImage(anchor')
+    // 快捷添加界面只暴露 OEM 2，主锚点必须取界面可见值
+    expect(form).toContain('...(props.embedded ? { oemNo1: form.oem2 } : {})')
     expect(form).not.toContain('::placeholder')
   })
 

@@ -353,6 +353,9 @@ async function save() {
     )
     const payload = {
       ...form,
+      // 嵌入快捷添加时界面只显示「OEM 2 (必填)」，主锚点 OEM NO 1 以界面可见值为准，
+      // 否则客户在弹窗里改正编号后仍按原始粘贴值落库。
+      ...(props.embedded ? { oemNo1: form.oem2 } : {}),
       crossReferences: validXrefs,
       machineApplications: stripUid(form.machineApplications)
     }
