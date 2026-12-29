@@ -976,7 +976,7 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 关联文件: frontend/src/config/runtime.ts, frontend/public/config.js, frontend/index.html, docker/entrypoint-web.sh, docker/Dockerfile.web, docker-compose.prod.yml, .env.prod, frontend/tests/unit/runtime-config.test.ts
 
 #59 快捷添加改写入正式目录 catalog，修复「保存成功但业务不可见」(2026-12-29)
-决策: 产品管理批量结果「快捷添加」（嵌入模式 AdminProductFormView）改为调用新接口 `POST /api/admin/oem-catalog/products`，在单个事务内写入 `catalog.oem_products`（含 spec_payload、product_category、product_name_candidates）、`catalog.oem_product_overrides`（productName2/type/remark）、`catalog.oem_cross_references`、`catalog.oem_machine_applications` 及可选 MR.1 映射；图片上传同步改走目录图片接口；非嵌入的旧版产品表单仍保留 legacy 接口。迁移 064 种入 `staging.import_batches` 手动来源批次（`specs_file_name='__manual_admin__'`）与手工机型适配序列。
+决策: 产品管理批量结果「快捷添加」（嵌入模式 AdminProductFormView）改为调用新接口 `POST /api/admin/oem-catalog/products`，在单个事务内写入 `catalog.oem_products`（含 spec_payload、product_category、product_name_candidates）、`catalog.oem_product_overrides`（productName2/type/remark）、`catalog.oem_cross_references`、`catalog.oem_machine_applications` 及可选 MR.1 映射；同一事务同步写入 legacy `public.products` / `cross_references` / `machine_applications`，使旧公开搜索、SEO SSR 详情页与 sitemap 也能访问新加产品。图片上传同步改走目录图片接口；非嵌入的旧版产品表单仍保留 legacy 接口。嵌入模式界面只暴露「OEM 2」，主锚点以界面可见值为准（payload 覆盖 oemNo1）。迁移 064 种入 `staging.import_batches` 手动来源批次（`specs_file_name='__manual_admin__'`）与手工机型适配序列。
 理由: 生产真实 UI 验证发现旧实现只写 `public.products`（legacy），而产品管理主列表、批量粘贴查询、公开搜索/详情均读取 `catalog.oem_products`：保存后提示「已创建」，但批量查询仍显示未命中、主列表搜不到、前台搜不到——双存储割裂。此缺陷在单测与仅检查接口 200/提示的冒烟中都不会暴露，只有真实 UI 全链路核对才可见。
 排除方案:
   - 继续写 legacy 并让主列表/批量查询 UNION legacy 表: 公开搜索、目录编辑、图片、类型筛选等全链路都要兼容两套模型，长期分叉更大

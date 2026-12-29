@@ -240,10 +240,18 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
         {
             await using var connection = new NpgsqlConnection(_connectionString);
             await connection.OpenAsync();
-            await using var delete = new NpgsqlCommand(
-                "DELETE FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@oem)", connection);
-            delete.Parameters.AddWithValue("oem", oemNo1);
-            await delete.ExecuteNonQueryAsync();
+            await using (var delete = new NpgsqlCommand(
+                "DELETE FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@oem)", connection))
+            {
+                delete.Parameters.AddWithValue("oem", oemNo1);
+                await delete.ExecuteNonQueryAsync();
+            }
+            await using (var deleteLegacy = new NpgsqlCommand(
+                "DELETE FROM products WHERE oem_no_display = @oem", connection))
+            {
+                deleteLegacy.Parameters.AddWithValue("oem", oemNo1);
+                await deleteLegacy.ExecuteNonQueryAsync();
+            }
         }
     }
 

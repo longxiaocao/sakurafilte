@@ -1044,6 +1044,9 @@ public static class AdminOemCatalogEndpoints
 
     private sealed class CatalogProductConflictException(string message) : Exception(message);
 
+    private static void AddNullable(NpgsqlCommand command, string name, NpgsqlDbType type, object? value) =>
+        command.Parameters.AddWithValue(name, type, value ?? DBNull.Value);
+
     private static void CheckMaxLength(string label, string? value, int max)
     {
         if (!string.IsNullOrEmpty(value) && value.Length > max)
@@ -1071,7 +1074,7 @@ public static class AdminOemCatalogEndpoints
     {
         var rawAnchor = string.IsNullOrWhiteSpace(form.OemNo1) ? form.Oem2 : form.OemNo1;
         var display = StagingKeyNormalizer.NormalizeOemNo1(rawAnchor) ?? throw new ArgumentException("OEM NO 1 必填");
-        CheckMaxLength("OEM NO 1", display, 100);
+        CheckMaxLength("OEM NO 1", display, 50);
         var oemKey = Regex.Replace(display, @"\s+", "");
 
         CheckMaxLength("产品名 1", form.ProductName1, 100);
@@ -1286,6 +1289,117 @@ public static class AdminOemCatalogEndpoints
             mr1Cmd.Parameters.AddWithValue("mr1", mr1);
             mr1Cmd.Parameters.AddWithValue("by", changedBy);
             await mr1Cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        // 同步写入 legacy products/xrefs/apps：公开旧搜索、SEO SSR 详情页与 sitemap 仍读取 legacy 表，
+        // 只写 catalog 会导致新加产品在直接打开详情 URL 时 404。同一事务保证两套存储一致。
+        var legacyDisplay = rawAnchor!.Trim();
+        var legacyNormalized = Regex.Replace(legacyDisplay.ToUpperInvariant(), @"\s+", " ");
+        long legacyProductId;
+        await using (var insertLegacy = new NpgsqlCommand("""
+            INSERT INTO products
+                (oem_no_normalized, oem_no_display, remark, product_name_1, product_name_2, type, mr_1, oem_2, is_published,
+                 d1_mm, d2_mm, d3_mm, d4_mm, h1_mm, h2_mm, h3_mm, h4_mm, d7_thread, d8_thread,
+                 media, no_check_valves, no_bypass_valves, media_model, sealing_material, efficiency_1, efficiency_2,
+                 bypass_valve_lr, bypass_valve_hr, bypass_pressure, collapse_pressure_bar, temp_range,
+                 qty_per_carton, weight_kgs, carton_length_mm, carton_width_mm, carton_height_mm,
+                 master_box_qty, master_box_weight_kgs, master_box_length_mm, master_box_width_mm, master_box_height_mm,
+                 volume_per_carton_m3, created_at, updated_at)
+            VALUES
+                (@norm, @display, @remark, @pn1, @pn2, @type, @mr1, @oem2, @published,
+                 @d1, @d2, @d3, @d4, @h1, @h2, @h3, @h4, @d7, @d8,
+                 @media, @ncv, @nbv, @mm, @seal, @eff1, @eff2,
+                 @bvlr, @bvhr, @bp, @cp, @temp,
+                 @qpc, @weight, @cl, @cw, @ch,
+                 @mbq, @mbw, @mbl, @mbw2, @mbh,
+                 @vol, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC'))
+            RETURNING id;
+            """, conn, tx))
+        {
+            AddNullable(insertLegacy, "norm", NpgsqlDbType.Varchar, legacyNormalized);
+            AddNullable(insertLegacy, "display", NpgsqlDbType.Varchar, legacyDisplay);
+            AddNullable(insertLegacy, "remark", NpgsqlDbType.Text, form.Remark?.Trim());
+            AddNullable(insertLegacy, "pn1", NpgsqlDbType.Text, form.ProductName1?.Trim());
+            AddNullable(insertLegacy, "pn2", NpgsqlDbType.Text, form.ProductName2?.Trim());
+            AddNullable(insertLegacy, "type", NpgsqlDbType.Varchar, category);
+            AddNullable(insertLegacy, "mr1", NpgsqlDbType.Varchar, mr1);
+            AddNullable(insertLegacy, "oem2", NpgsqlDbType.Text, form.Oem2?.Trim());
+            AddNullable(insertLegacy, "published", NpgsqlDbType.Boolean, form.IsPublished);
+            AddNullable(insertLegacy, "d1", NpgsqlDbType.Numeric, form.D1Mm);
+            AddNullable(insertLegacy, "d2", NpgsqlDbType.Numeric, form.D2Mm);
+            AddNullable(insertLegacy, "d3", NpgsqlDbType.Numeric, form.D3Mm);
+            AddNullable(insertLegacy, "d4", NpgsqlDbType.Numeric, form.D4Mm);
+            AddNullable(insertLegacy, "h1", NpgsqlDbType.Numeric, form.H1Mm);
+            AddNullable(insertLegacy, "h2", NpgsqlDbType.Numeric, form.H2Mm);
+            AddNullable(insertLegacy, "h3", NpgsqlDbType.Numeric, form.H3Mm);
+            AddNullable(insertLegacy, "h4", NpgsqlDbType.Numeric, form.H4Mm);
+            AddNullable(insertLegacy, "d7", NpgsqlDbType.Text, form.D7Thread?.Trim());
+            AddNullable(insertLegacy, "d8", NpgsqlDbType.Text, form.D8Thread?.Trim());
+            AddNullable(insertLegacy, "media", NpgsqlDbType.Text, form.Media?.Trim());
+            AddNullable(insertLegacy, "ncv", NpgsqlDbType.Integer, form.NoCheckValves);
+            AddNullable(insertLegacy, "nbv", NpgsqlDbType.Integer, form.NoBypassValves);
+            AddNullable(insertLegacy, "mm", NpgsqlDbType.Text, form.MediaModel?.Trim());
+            AddNullable(insertLegacy, "seal", NpgsqlDbType.Text, form.SealingMaterial?.Trim());
+            AddNullable(insertLegacy, "eff1", NpgsqlDbType.Text, form.Efficiency1?.Trim());
+            AddNullable(insertLegacy, "eff2", NpgsqlDbType.Text, form.Efficiency2?.Trim());
+            AddNullable(insertLegacy, "bvlr", NpgsqlDbType.Numeric, form.BypassValveLr);
+            AddNullable(insertLegacy, "bvhr", NpgsqlDbType.Numeric, form.BypassValveHr);
+            AddNullable(insertLegacy, "bp", NpgsqlDbType.Numeric, form.BypassPressure);
+            AddNullable(insertLegacy, "cp", NpgsqlDbType.Numeric, form.CollapsePressureBar);
+            AddNullable(insertLegacy, "temp", NpgsqlDbType.Text, form.TempRange?.Trim());
+            AddNullable(insertLegacy, "qpc", NpgsqlDbType.Integer, form.QtyPerCarton);
+            AddNullable(insertLegacy, "weight", NpgsqlDbType.Numeric, form.WeightKgs);
+            AddNullable(insertLegacy, "cl", NpgsqlDbType.Numeric, form.CartonLengthMm);
+            AddNullable(insertLegacy, "cw", NpgsqlDbType.Numeric, form.CartonWidthMm);
+            AddNullable(insertLegacy, "ch", NpgsqlDbType.Numeric, form.CartonHeightMm);
+            AddNullable(insertLegacy, "mbq", NpgsqlDbType.Integer, form.MasterBoxQty);
+            AddNullable(insertLegacy, "mbw", NpgsqlDbType.Numeric, form.MasterBoxWeightKgs);
+            AddNullable(insertLegacy, "mbl", NpgsqlDbType.Numeric, form.MasterBoxLengthMm);
+            AddNullable(insertLegacy, "mbw2", NpgsqlDbType.Numeric, form.MasterBoxWidthMm);
+            AddNullable(insertLegacy, "mbh", NpgsqlDbType.Numeric, form.MasterBoxHeightMm);
+            AddNullable(insertLegacy, "vol", NpgsqlDbType.Numeric, spec.TryGetValue("volume_per_carton_m3", out var vol) ? vol : null);
+            legacyProductId = (long)(await insertLegacy.ExecuteScalarAsync(ct))!;
+        }
+
+        rowNo = 0;
+        foreach (var x in xrefRows)
+        {
+            rowNo++;
+            await using var insertLegacyXref = new NpgsqlCommand("""
+                INSERT INTO cross_references
+                    (product_id, product_name_1, oem_brand, oem_no_3, is_discontinued, created_at, is_published, machine_type, sort_order)
+                VALUES (@pid, @pn, @brand, @no3, false, (now() AT TIME ZONE 'UTC'), true, 'others', @sort);
+                """, conn, tx);
+            insertLegacyXref.Parameters.AddWithValue("pid", legacyProductId);
+            AddNullable(insertLegacyXref, "pn", NpgsqlDbType.Varchar, x.Name);
+            insertLegacyXref.Parameters.AddWithValue("brand", x.Brand);
+            insertLegacyXref.Parameters.AddWithValue("no3", x.No3);
+            insertLegacyXref.Parameters.AddWithValue("sort", rowNo);
+            await insertLegacyXref.ExecuteNonQueryAsync(ct);
+        }
+
+        rowNo = 0;
+        foreach (var a in appRows)
+        {
+            rowNo++;
+            await using var insertLegacyApp = new NpgsqlCommand("""
+                INSERT INTO machine_applications
+                    (product_id, machine_brand, machine_model, model_name, engine_brand, engine_type, engine_energy,
+                     production_date_start, production_date_end, power, engine_model, is_ongoing, is_discontinued, created_at)
+                VALUES (@pid, @mb, @mm, @model, @eb, @et, @energy, @pds, @pde, @power, @emodel, true, false, (now() AT TIME ZONE 'UTC'));
+                """, conn, tx);
+            insertLegacyApp.Parameters.AddWithValue("pid", legacyProductId);
+            AddNullable(insertLegacyApp, "mb", NpgsqlDbType.Varchar, a.MachineBrand?.Trim());
+            AddNullable(insertLegacyApp, "mm", NpgsqlDbType.Varchar, a.MachineModel?.Trim());
+            AddNullable(insertLegacyApp, "model", NpgsqlDbType.Varchar, a.ModelName?.Trim());
+            AddNullable(insertLegacyApp, "eb", NpgsqlDbType.Text, a.EngineBrand?.Trim());
+            AddNullable(insertLegacyApp, "et", NpgsqlDbType.Text, a.EngineType?.Trim());
+            AddNullable(insertLegacyApp, "energy", NpgsqlDbType.Text, a.EngineEnergy?.Trim());
+            AddNullable(insertLegacyApp, "pds", NpgsqlDbType.Timestamp, a.ProductionDateStart);
+            AddNullable(insertLegacyApp, "pde", NpgsqlDbType.Timestamp, a.ProductionDateEnd);
+            AddNullable(insertLegacyApp, "power", NpgsqlDbType.Text, a.Power?.Trim());
+            AddNullable(insertLegacyApp, "emodel", NpgsqlDbType.Text, a.EngineModel?.Trim());
+            await insertLegacyApp.ExecuteNonQueryAsync(ct);
         }
 
         await tx.CommitAsync(ct);
