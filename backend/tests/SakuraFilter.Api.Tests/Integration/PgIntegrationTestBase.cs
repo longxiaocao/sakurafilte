@@ -48,8 +48,19 @@ public abstract class PgIntegrationTestBase : IAsyncLifetime
     }
 
     protected PgIntegrationTestBase()
+        : this(Environment.GetEnvironmentVariable("PG_TEST_CONNECTION_STRING"))
     {
-        _connectionString = Environment.GetEnvironmentVariable("PG_TEST_CONNECTION_STRING");
+    }
+
+    /// <summary>
+    /// 显式连接串入口：供守卫测试直接注入候选连接串，避免修改进程级环境变量。
+    /// WHY: xUnit 会在不同 Collection 间并行执行；若测试用 SetEnvironmentVariable 模拟连接串，
+    ///   会与其他集成测试构造函数读取同一环境变量形成数据竞争（CI 曾因此随机失败：
+    ///   IndexReplayWorkerLockMechanismTests 拿到守卫测试临时写入的 sakurafilter_dev 连接串）。
+    /// </summary>
+    protected PgIntegrationTestBase(string? connectionString)
+    {
+        _connectionString = connectionString;
         _isEnabled = !string.IsNullOrEmpty(_connectionString);
         if (_isEnabled && !TargetsDedicatedIntegrationDatabase(_connectionString!))
             throw new InvalidOperationException(
