@@ -996,3 +996,14 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 约束: 覆盖同步只处理 catalog 生效派生字段；oemBrand/oemNo3/oem2 仅存于覆盖 JSON，不参与 products 同步；`products.type` 非空约束下清空时回退 'others'；public 行优先按 mr_1 匹配，mr_1 为 NULL 时按 `catalog.normalize_oem_no1(oem_no_normalized)` 兜底（快捷添加写入的 legacy 行 mr_1 可为空）；经 Meili 安全净化导致键不等的历史行安全跳过；同步与覆盖保存同事务，任一失败整体回滚。后续路线：收口旧版产品表单写接口 → public 完全由 catalog 派生。
 验证: PG 集成测试 `OverrideProduct_SyncsPublicProjectionAndPending`（legacy 行 mr_1=NULL）与 `CreateManualProduct_PersistsToCatalogAndIsVisibleEverywhere` 新增 pending/public 断言；后端单测 767 passed、前端 389 passed；生产真实链路验证快捷添加入 pending 并由 IndexReplayWorker 写入 Meili `products_v3`、覆盖同步 `public.products` 与 `/api/public/product/{oem}` 旧详情接口且 Meili 文档字段同步更新，测试数据与 Meili 文档已清理。注：`/api/public/search/aggregate` 默认过滤要求至少一个上架 OEM 3，无交叉引用的测试产品不会出现在聚合搜索结果中（既有设计，与本迁移无关）。
 关联文件: backend/migrations/065_catalog_override_public_sync.sql, backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/Integration/AdminOemCatalogProductManagementIntegrationTests.cs
+
+#61 旧写入口收口边界：客户可达路径已零反向写，兼容/Perf 靶子保持隔离 (2026-12-29)
+决策: 不禁用、不改写 `/api/admin/products` 后端写端点；通过「写边界契约守卫 + 只读一致性巡检」固化 #60 之后的收口状态，并明确后续下线旧链路的前置条件。①前端契约测试 `catalog-write-boundary.test.ts` 锁定产品管理主列表/批量快捷添加/目录图片全部走 catalog，嵌入表单以界面可见 OEM 2 为主锚点；②新增 `scripts/check-catalog-public-consistency.sh` 只读巡检，按「去非字母数字」净化键比对 catalog 与 public 产品集合，并统计字段差异/pending 积压，超阈值返回 1；③保留非嵌入旧版表单与旧 API 仅供兼容及 Perf/E2E 靶子使用。
+理由: 收口旧写入口的原计划经证据核查后须分阶段执行——Perf 靶子 `real-optimistic-lock.spec.ts` 会从 `/api/admin/products/search` 取真实产品并断言 `PUT /api/admin/products/{id}` 的 xmin 乐观锁 409；另有 12+ E2E/功能/视觉测试直接访问 `/admin/products/new`、`/admin/products/:id/edit` 与旧 API。禁用或改写旧写入口将直接破坏这些既有功能，违背「零影响」硬约束。而客户实际可达路径已全部收敛：产品管理主列表数据源为 `catalog.oem_products`（isCatalog 恒 true），编辑走目录抽屉（PUT override），批量快捷添加走 `POST /api/admin/oem-catalog/products`，批量/查看/图片均走 catalog，前端不存在跳 `/admin/products/new` 的入口。
+排除方案:
+  - 后端旧写端点若 OEM 在 catalog 则拒绝: 会破坏 Perf 乐观锁测试（其写入对象正是 catalog 已有真实产品）
+  - 重定向或删除 `/admin/products/new`、`/admin/products/:id/edit` 路由: 破坏 admin-module-regression、full-route-audit、i18n-cjk-leak-audit、v2-visual-baseline 等门禁
+  - 旧写端点反向同步 catalog: 引入与真相源相反的写路径，增加 Perf 写入开销且放大分叉面
+约束: 巡检脚本只执行 SELECT，默认容器 sakura-postgres/库 sakurafilter，字段差异阈值 10（允许历史投影的少量语义差异）；按净化键比对可排除 327 对历史 Meili 安全净化别名（. / " 等被替换为 -）。生产基线（2026-12-29）：catalog/public 产品均 48,733，净化键集合 catalog_only=0、legacy_only=0，mr_1 精确匹配 48,408 行，字段差异 6 行（name=5 为历史导入泛名 vs legacy 精确分类名、d1=1 为 SC60089 历史投影空值、media=0），交叉引用差 8 行、机型适配差 20 行，overrides=0、pending=0；巡检 PASS。后续路线：待 Perf 靶子与旧 E2E 退役后，下线旧版表单与 `/api/admin/products` 写端点，并让 public 完全由 catalog 派生。
+验证: 前端全量单测与 `catalog-write-boundary.test.ts`（4/4）、后端全量单测与集成测试通过；生产只读巡检脚本 PASS（exit=0），生产数据零改动。
+关联文件: scripts/check-catalog-public-consistency.sh, frontend/tests/unit/catalog-write-boundary.test.ts, .ai/decisions.md#60
