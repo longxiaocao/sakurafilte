@@ -1296,3 +1296,73 @@ export interface OrphanAppPage {
 export interface LinkOrphanRequest {
   productId: number
 }
+
+// ===== 正式 OEM 目录导入 (staging -> clean -> catalog，ADR #68) =====
+export type OemImportKind = 'specs' | 'oem-numbers' | 'applications'
+
+export interface OemImportUpload {
+  uploadId: string
+  kind: OemImportKind
+  fileName: string
+  sizeBytes: number
+}
+
+export interface OemImportStageSource {
+  sourceKind: string
+  sourceRows: number
+  stagedRows: number
+  duplicateRows: number
+  blankOemRows: number
+  issueRows: number
+}
+
+export interface OemImportStage {
+  batchId: number
+  sources: OemImportStageSource[]
+  totalIssues: number
+}
+
+export interface OemImportClean {
+  batchId: number
+  status: string
+  productSpecsRows: number
+  productSpecConflictRows: number
+  oemNumbersRows: number
+  oemNumbersMergedRows: number
+  applicationsRows: number
+}
+
+export interface OemImportPublish {
+  batchId: number
+  status: string
+  oemProductRows: number
+  crossReferenceRows: number
+  machineApplicationRows: number
+}
+
+export interface OemImportJobFile {
+  kind: OemImportKind
+  fileName: string
+  sizeBytes: number
+}
+
+export interface OemImportJob {
+  jobId: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed'
+  currentStep: string | null
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  error: string | null
+  batchId: number | null
+  stage: OemImportStage | null
+  clean: OemImportClean | null
+  publish: OemImportPublish | null
+  files: OemImportJobFile[]
+}
+
+export interface OemImportJobRequest {
+  specsUploadId: string
+  oemNumbersUploadId: string
+  applicationsUploadId: string
+}

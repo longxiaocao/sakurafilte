@@ -290,6 +290,7 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOptions<EtlOptions>>(),
             sp.GetRequiredService<IEtlProgressBroadcaster>()));
         services.AddSingleton<IEtlProgressBroadcaster, EtlProgressBroadcaster>();
+        services.AddSingleton<OemImportJobService>();
         services.AddSingleton<TypeaheadDictRebuildService>();
         return services;
     }

@@ -10,6 +10,12 @@
 
 在 legacy 入口完全下线前，保留鉴权、限流和现有兼容行为；生产导入检查清单必须明确确认没有调用这些端点。
 
+## 正式导入入口（2026-12-30，ADR #68）
+
+- 后台「数据导入」页（`/admin/etl`）顶部已提供正式导入卡片（`OemCatalogImportCard.vue`）：下载三类 Excel 模板（`specs` / `oem-numbers` / `applications`），上传后创建异步任务，按 `staging -> clean -> catalog` 顺序执行并轮询展示每阶段结果。
+- 对应 API 为 `/api/admin/oem-import/*`（`template` / `upload` / `jobs` / `jobs/latest` / `jobs/{jobId}`，见 [api-contract.md §4.3.1](./api-contract.md)），与 4.3 legacy ETL 端点、`EtlImportService` 在代码层完全隔离；`catalog-write-boundary.test.ts` 的 ADR #68 守卫锁死该隔离。
+- 客户及运维的正式数据导入一律使用该入口；旧版表单与 `/api/admin/etl/*` 仅保留为历史兼容，待阶段 D 统一下线。
+
 ## 写路径收敛状态（2026-12-29，ADR #67）
 
 - 后台 OEM 3 排序/白名单管理（`/api/admin/xrefs/reorder` 的 `POST/PUT/DELETE /items` 与 `POST /` 批量排序）已收敛到 catalog 写入：同一事务内先写 `catalog.oem_cross_references` + `catalog.oem_cross_reference_admin`，再由 `catalog.sync_public_xref` 派生同步 `public.cross_references`，并在 `public.search_index_pending` 入队索引重建。

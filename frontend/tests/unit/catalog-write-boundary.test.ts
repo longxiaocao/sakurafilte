@@ -184,4 +184,39 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
     expect(boundaryDoc).toContain('/api/admin/xrefs/reorder')
     expect(boundaryDoc).toContain('check-catalog-public-consistency.sh')
   })
+
+  it('ADR #68 正式 OEM 目录导入：新入口只走 staging -> clean -> catalog，与旧 ETL 隔离', () => {
+    const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+    const endpoints = read('../backend/src/SakuraFilter.Api/Endpoints/AdminOemImportEndpoints.cs')
+    expect(endpoints).toContain('/api/admin/oem-import')
+    expect(stripComments(endpoints)).toContain('.RequireRateLimiting("etl")')
+    expect(stripComments(endpoints)).toContain('.RequireAuthorization("Operator")')
+    expect(stripComments(endpoints)).toContain('RequestSizeLimitAttribute')
+    expect(stripComments(endpoints)).not.toContain('EtlImportService')
+
+    const jobService = read('../backend/src/SakuraFilter.Api/Services/OemImportJobService.cs')
+    const jobServiceCode = stripComments(jobService)
+    expect(jobServiceCode).not.toContain('EtlImportService')
+    expect(jobServiceCode).toContain('StagingImportService')
+    expect(jobServiceCode).toContain('StagingCleanService')
+    expect(jobServiceCode).toContain('OemCatalogPublishService')
+    // 执行顺序必须是 暂存导入 -> 清洗 -> 发布目录
+    expect(jobServiceCode.indexOf('StagingImportService')).toBeLessThan(jobServiceCode.indexOf('StagingCleanService'))
+    expect(jobServiceCode.indexOf('StagingCleanService')).toBeLessThan(jobServiceCode.indexOf('OemCatalogPublishService'))
+
+    const generator = read('../backend/src/SakuraFilter.Etl/Staging/OemImportTemplateGenerator.cs')
+    expect(generator).toContain('"oem_no_1"')
+    // applications 模板必须沿用旧客户数据的 name 列作为 machine_brand 契约
+    expect(generator).toContain('"name"')
+
+    const card = stripComments(read('src/components/OemCatalogImportCard.vue'))
+    expect(card).toContain('oemImportApi')
+    expect(card).not.toMatch(/etlApi\.(?:upload|trigger)\s*\(/)
+    expect(card).not.toContain('/admin/etl/trigger')
+    expect(read('src/views/admin/AdminEtlView.vue')).toContain('<OemCatalogImportCard')
+
+    const prodNginx = read('../docker/nginx.conf')
+    expect(prodNginx).toContain('location = /api/admin/oem-import/upload')
+    expect(prodNginx).toContain('client_max_body_size 110m')
+  })
 })

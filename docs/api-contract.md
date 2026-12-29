@@ -241,7 +241,7 @@ GET /api/public/by-type
 
 ### 4.3 ETL 任务管理
 
-> **Legacy 边界（ADR #67）**：`/api/admin/etl/trigger` 与 4.3 其余任务管理端点服务于旧版 JSONL ETL（`EtlImportService`），只写 `public` 兼容投影、不写 `catalog`；正式 OEM 三表导入必须走 `staging -> clean -> catalog`（CLI 链路），详情见 [legacy-etl-boundary.md](./legacy-etl-boundary.md)。
+> **Legacy 边界（ADR #67）**：`/api/admin/etl/trigger` 与 4.3 其余任务管理端点服务于旧版 JSONL ETL（`EtlImportService`），只写 `public` 兼容投影、不写 `catalog`；正式 OEM 三表导入已提供独立入口 `/api/admin/oem-import/*`（见 4.3.1，ADR #68），详情见 [legacy-etl-boundary.md](./legacy-etl-boundary.md)。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
@@ -253,6 +253,27 @@ GET /api/public/by-type
 | `GET` | `/api/admin/etl/progress/stream` | 实时 SSE 流（跨实例广播） |
 | `GET` | `/api/admin/etl/history` | ETL 历史记录 |
 | `GET` | `/api/admin/etl/history/aggregate` | 历史聚合统计 |
+
+### 4.3.1 正式 OEM 目录导入（staging -> clean -> catalog，ADR #68）
+
+> 与 4.3 legacy ETL 完全隔离：不引用 `EtlImportService`，只走 `StagingImportService -> StagingCleanService -> OemCatalogPublishService`，发布后写入 `catalog.oem_products / oem_cross_references / oem_machine_applications`。整组端点限流策略 `etl`。
+
+| 方法 | 路径 | 鉴权 | 用途 |
+|---|---|---|---|
+| `GET` | `/api/admin/oem-import/template?kind=specs\|oem-numbers\|applications` | ReadOnly | 下载对应 Excel 模板（缺省 `specs`，非法 kind → 400） |
+| `POST` | `/api/admin/oem-import/upload?kind=...` | Operator | 上传单个 `.xlsx`（multipart 字段 `file`），返回 `{ uploadId, kind, fileName, sizeBytes }` |
+| `POST` | `/api/admin/oem-import/jobs` | Operator | 用三个 uploadId 创建导入任务，202 + `OemImportJob` 快照（`Location: /api/admin/oem-import/jobs/{jobId}`）；已有活动任务 → 409 |
+| `GET` | `/api/admin/oem-import/jobs/latest` | ReadOnly | 最近一个任务快照 `{ job }`（无任务为 `{ job: null }`） |
+| `GET` | `/api/admin/oem-import/jobs/{jobId}` | ReadOnly | 任务快照；不存在或服务重启后丢状态 → 404 ProblemDetails |
+
+**约束与口径**：
+
+- 上传：仅接受 `.xlsx`，单文件 ≤ 100MB（端点请求体上限 110MB），文件暂存于 API 容器 `/tmp/sakurafilter-oem-import/<uploadId>/<fileName>`，24h 过期清理，任务结束即删除；`uploadId` 为 32 位小写 hex。
+- 创建任务请求体：`{ "specsUploadId": "...", "oemNumbersUploadId": "...", "applicationsUploadId": "..." }`；uploadId 非法或 kind 错位 → 400 `{ error }`；同一时刻仅允许一个活动任务 → 409 ProblemDetails `title: "导入任务进行中"`。
+- 任务快照：`{ jobId, status: "queued" \| "running" \| "succeeded" \| "failed", currentStep: "stage" \| "clean" \| "publish" \| "done" \| null, createdAt, startedAt, finishedAt, error, batchId, stage: { batchId, sources[], totalIssues } | null, clean: {...} | null, publish: {...} | null, files[] }`；前端以约 1.5s 间隔轮询 `GET /jobs/{jobId}`。
+- 任务顺序执行 stage → clean → publish，内部命令超时禁用（`CommandTimeout = 0`），避免大目录清洗/发布超过默认 30s。
+- 发布后公开目录搜索 `POST /api/public/oem-catalog/search` 直接读取 catalog 表即时可见，不自动触发 Meili 全量重建。
+- nginx：`/api/admin/oem-import/upload` 单独放宽 `client_max_body_size 110m`、读写超时 300s；其余 `/api/` 仍为 10M / 60s。
 
 ### 4.4 字典管理
 
@@ -342,7 +363,7 @@ GET /api/admin/auth/status
 
 ## 5. ETL 公开端点（X-Admin-Token，兼容旧入口）
 
-> **关系说明**: 这些是兼容旧入口端点，与 4.3 节 `/api/admin/etl/trigger` 同属旧版 JSONL ETL（`EtlImportService`）入口：只写 `public` 兼容投影、不写 `catalog`，**不是**正式 OEM 三表导入路径（正式导入走 `staging -> clean -> catalog`）。保留仅为向后兼容，新增导入功能不得复用（见 [legacy-etl-boundary.md](./legacy-etl-boundary.md)）。
+> **关系说明**: 这些是兼容旧入口端点，与 4.3 节 `/api/admin/etl/trigger` 同属旧版 JSONL ETL（`EtlImportService`）入口：只写 `public` 兼容投影、不写 `catalog`，**不是**正式 OEM 三表导入路径（正式导入走 `staging -> clean -> catalog`，API 入口为 4.3.1 `/api/admin/oem-import/*`）。保留仅为向后兼容，新增导入功能不得复用（见 [legacy-etl-boundary.md](./legacy-etl-boundary.md)）。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|

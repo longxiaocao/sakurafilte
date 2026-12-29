@@ -21,6 +21,7 @@ import EtlReasonCodePie from '@/components/EtlReasonCodePie.vue'
 import EtlPipeline from '@/components/EtlPipeline.vue'
 import EtlKpiCards from '@/components/EtlKpiCards.vue'
 import EtlAlertStatus from '@/components/EtlAlertStatus.vue'
+import OemCatalogImportCard from '@/components/OemCatalogImportCard.vue'
 import { useGlobalDragDrop, DEFAULT_ADMIN_ACCEPT } from '@/composables/useGlobalDragDrop'
 import { useEtlProgress } from '@/composables/useEtlProgress'
 
@@ -437,6 +438,9 @@ function statusTagType(s: string): 'success' | 'warning' | 'info' | 'danger' | '
 <template>
   <div class="p-3 max-w-screen-2xl mx-auto">
     <h1 class="text-lg font-medium mb-3">{{ t('admin.etlview.page_title') }}</h1>
+
+    <!-- ADR #68 正式 OEM 目录导入 (staging -> clean -> catalog)，置于旧版 ETL 之上供客户直接使用 -->
+    <OemCatalogImportCard class="mb-3" />
 
     <!-- 🔧 fix(审查): 使用引导 (用户反馈 ETL 界面难理解 — 补充"ETL 是什么"顶层说明) -->
     <el-alert type="info" :closable="false" class="mb-3">

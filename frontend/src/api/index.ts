@@ -39,7 +39,11 @@ import type {
   OemCatalogCrossReferencePage,
   OemCatalogApplicationPage,
   OemCatalogManagementRequest,
-  OemCatalogManagementPage
+  OemCatalogManagementPage,
+  OemImportKind,
+  OemImportUpload,
+  OemImportJob,
+  OemImportJobRequest
 } from './types'
 
 // ===== JWT 鉴权 API (commit aff3ac3 后端 JWT 体系) =====
@@ -743,6 +747,35 @@ export const etlApi = {
   },
   reasonCodeAggregate(): Promise<EtlReasonCodeAggregate> {
     return http.get('/admin/etl/history/aggregate').then((r) => r.data)
+  }
+}
+
+// ===== 正式 OEM 目录导入 (staging -> clean -> catalog，ADR #68) =====
+//   上传与任务创建同步返回，导入/清洗/发布在后台执行，前端轮询任务快照。
+export const oemImportApi = {
+  template(kind: OemImportKind): Promise<Blob> {
+    return http.get('/admin/oem-import/template', { params: { kind }, responseType: 'blob' }).then((r) => r.data)
+  },
+  upload(kind: OemImportKind, file: File): Promise<OemImportUpload> {
+    const fd = new FormData()
+    fd.append('file', file)
+    return http
+      .post('/admin/oem-import/upload', fd, {
+        params: { kind },
+        headers: { 'Content-Type': 'multipart/form-data' },
+        // 大 Excel 上传耗时可能超过默认 30s 超时，单请求放宽到 5 分钟
+        timeout: 300000
+      })
+      .then((r) => r.data)
+  },
+  createJob(req: OemImportJobRequest): Promise<OemImportJob> {
+    return http.post('/admin/oem-import/jobs', req).then((r) => r.data)
+  },
+  job(jobId: string): Promise<OemImportJob> {
+    return http.get(`/admin/oem-import/jobs/${encodeURIComponent(jobId)}`).then((r) => r.data)
+  },
+  latestJob(): Promise<{ job: OemImportJob | null }> {
+    return http.get('/admin/oem-import/jobs/latest').then((r) => r.data)
   }
 }
 

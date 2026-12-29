@@ -14,6 +14,7 @@ public static class EndpointRouteBuilderExtensions
         app.MapEtlEndpoints();
         app.MapAdminProductEndpoints();
         app.MapAdminEtlEndpoints();
+        app.MapAdminOemImportEndpoints();  // 正式 OEM 目录导入 (staging -> clean -> catalog)
         app.MapAdminTypeaheadEndpoints();  // 2026-08-20: typeahead 字典表重建 (ETL 后刷新)
         app.MapAdminAlertEndpoints();  // P2-1
         app.MapAdminXrefReorderEndpoints();  // V2 Task 2.1: OEM 3 排序管理
