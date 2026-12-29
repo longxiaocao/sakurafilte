@@ -210,7 +210,7 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
             });
             create.StatusCode.Should().Be(HttpStatusCode.Created);
             using var createdBody = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
-            createdBody.RootElement.GetProperty("oemNoDisplay").GetString().Should().Be(oemNo1);
+            createdBody.RootElement.GetProperty("oemNoDisplay").GetString().Should().Be(oemNo1.ToUpperInvariant());
             createdBody.RootElement.GetProperty("type").GetString().Should().Be("oil");
 
             // 主列表（产品管理）立即可见
@@ -230,7 +230,7 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
             using var batchBody = JsonDocument.Parse(await batch.Content.ReadAsStringAsync());
             batchBody.RootElement.GetProperty("hits").GetInt32().Should().Be(1);
             batchBody.RootElement.GetProperty("rows").EnumerateArray().Single()
-                .GetProperty("oemNo1").GetString().Should().Be(oemNo1);
+                .GetProperty("oemNo1").GetString().Should().Be(oemNo1.ToUpperInvariant());
 
             // 重复创建返回 409
             using var duplicate = await client.PostAsJsonAsync("/api/admin/oem-catalog/products", new { oemNo1, productName1 = "Dup" });
