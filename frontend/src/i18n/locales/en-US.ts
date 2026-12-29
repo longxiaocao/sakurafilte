@@ -864,6 +864,7 @@ export default {
         validation_failed: 'Form validation failed. Check OEM NO 1 and MR.1 format',
         oem_no1_missing: 'OEM NO 1 is missing; cannot upload image',
         slot_out_of_range: 'Detail image slot must be between 2 and 6 (current {slot})',
+        image_upload_failed: 'Product created, but image upload failed; retry in the catalog edit drawer',
 
 
 
@@ -1074,6 +1075,7 @@ export default {
         load_failed: 'Failed to load product list',
         typeahead_failed: 'Failed to load suggestions; you can still type and filter manually',
         oem_dir_notice: 'Product management reads the official OEM catalog; the new-product flow opens once OEM NO 1 anchoring is integrated.',
+        legacy_product_readonly: 'This legacy compatibility record is not in the official OEM catalog and cannot be edited here; maintain it via the formal import or catalog.',
         cat_img_load_failed: 'Failed to load catalog images',
         cat_img_saved: 'Catalog image saved',
         cat_img_save_failed: 'Failed to save catalog image',

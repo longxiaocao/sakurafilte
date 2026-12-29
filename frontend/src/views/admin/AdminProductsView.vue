@@ -401,7 +401,8 @@ async function removeCatalogImage(slot: number) {
 
 async function editProduct(row: ProductListItem) {
   if (!row.isCatalog) {
-    if (row.id) void router.push(`/admin/products/${row.id}/edit`)
+    // ADR #69: 旧产品表单路由已退役；未纳入目录的旧版兼容行只读，不再跳转 /admin/products/:id/edit
+    ElMessage.info(t('admin.productsview.string.legacy_product_readonly'))
     return
   }
   if (!row.oemNoDisplay) return
@@ -1422,8 +1423,8 @@ onBeforeUnmount(() => {
     destroy-on-close
     top="3vh"
   >
+    <!-- ADR #69：快捷添加只保留嵌入弹窗形态，组件本身只写正式目录 catalog -->
     <AdminProductFormView
-      embedded
       :initial-oem="quickAddSourceOem"
       @cancel="quickAddVisible = false"
       @saved="onFullProductSaved"

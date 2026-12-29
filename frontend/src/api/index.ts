@@ -512,6 +512,8 @@ export const publicSearchApi = {
 }
 
 // ===== 后台产品管理 (需 token) =====
+//   ADR #69（阶段 D-2）：旧 /api/admin/products 写端点（创建/编辑/下架/恢复）已下线，
+//   产品写操作统一走 oemCatalogApi（/api/admin/oem-catalog/*）；这里只保留只读方法。
 export const adminProductApi = {
   // P2-8.1: 增加 signal 透传, 支持调用方取消请求 (AdminProductsView 列表快速翻页/筛选切换时取消上一次)
   search(req: AdminSearchRequest, config?: { signal?: AbortSignal }): Promise<PageResp<ProductListItem>> {
@@ -519,18 +521,6 @@ export const adminProductApi = {
   },
   get(id: number): Promise<ProductDetail> {
     return http.get(`/admin/products/${id}`).then((r) => r.data)
-  },
-  update(id: number, form: any, by: string): Promise<ProductDetail> {
-    return http.put(`/admin/products/${id}`, form, { headers: { 'X-User': by } }).then((r) => r.data)
-  },
-  create(form: any, by: string): Promise<ProductDetail> {
-    return http.post('/admin/products', form, { headers: { 'X-User': by } }).then((r) => r.data)
-  },
-  discontinue(id: number, by: string): Promise<void> {
-    return http.delete(`/admin/products/${id}`, { headers: { 'X-User': by } }).then((r) => r.data)
-  },
-  restore(id: number, by: string): Promise<void> {
-    return http.post(`/admin/products/${id}/restore`, null, { headers: { 'X-User': by } }).then((r) => r.data)
   },
   // Day 9.3: 返回 ProductHistoryPage, total 反映筛选后真实总数
   //   Day 9.4: 加 cursor 字段, keyset 翻下一页
@@ -624,77 +614,8 @@ export const storageApi = {
   },
 }
 
-// ===== 图片管理 (V2 Task 3.3.3: 主图/详情图分层) =====
-//   改进 3.1: uploadPrimary/uploadDetail 新增 onUploadProgress 参数, 支持 UI 进度条
-//     类型 AxiosProgressEvent = { loaded: number; total?: number; progress?: number; bytes: number; rate?: number; estimated?: number; upload?: boolean; download?: boolean; event?: ProgressEvent }
-export const imageApi = {
-  // V2: 按 mr1 列出图片 (含 primary + detail, 后端已按 imageRole + slot 排序)
-  list(mr1: string): Promise<ProductDetail['images']> {
-    return http.get(`/admin/products/${encodeURIComponent(mr1)}/images`).then((r) => r.data)
-  },
-  // V2 Task 3.3.3: 上传主图 (slot=1, 按 OEM 3 命名)
-  //   改进 3.1: onUploadProgress 回调由调用方传入, 用于 UI 进度条更新
-  //   V2(2026-08-24): showDimension 参数 — 上传即指定是否叠加尺寸标注线
-  uploadPrimary(
-    mr1: string,
-    oemNo3: string,
-    file: File,
-    onProgress?: (progress: number) => void,
-    showDimension = false
-  ): Promise<import('./types').ProductImageV2> {
-    const fd = new FormData()
-    fd.append('file', file)
-    return http
-      .post(`/admin/products/${encodeURIComponent(mr1)}/images/primary`, fd, {
-        params: { oemNo3, showDimension },
-        headers: { 'Content-Type': 'multipart/form-data' },
-        onUploadProgress: onProgress
-          ? (e: any) => {
-              // e.progress 已是 0-1 之间小数 (axios 5+), 兼容老版本用 loaded/total 计算
-              const pct = e.progress != null ? e.progress * 100 : (e.total ? (e.loaded / e.total) * 100 : 0)
-              onProgress(Math.min(100, Math.max(0, Math.round(pct))))
-            }
-          : undefined
-      })
-      .then((r) => r.data)
-  },
-  // V2 Task 3.3.3: 上传详情图 (slot 2-6, 按 MR.1 命名)
-  //   改进 3.1: onUploadProgress 回调由调用方传入
-  uploadDetail(
-    mr1: string,
-    slot: number,
-    file: File,
-    onProgress?: (progress: number) => void,
-    showDimension = false
-  ): Promise<import('./types').ProductImageV2> {
-    const fd = new FormData()
-    fd.append('file', file)
-    return http
-      .post(`/admin/products/${encodeURIComponent(mr1)}/images/detail`, fd, {
-        params: { slot, showDimension },
-        headers: { 'Content-Type': 'multipart/form-data' },
-        onUploadProgress: onProgress
-          ? (e: any) => {
-              const pct = e.progress != null ? e.progress * 100 : (e.total ? (e.loaded / e.total) * 100 : 0)
-              onProgress(Math.min(100, Math.max(0, Math.round(pct))))
-            }
-          : undefined
-      })
-      .then((r) => r.data)
-  },
-  // V2(2026-08-24): 切换图片尺寸标注开关 (不重传文件)
-  setDimension(mr1: string, imageRole: 'primary' | 'detail', slot: number, showDimension: boolean): Promise<import('./types').ProductImageV2> {
-    return http
-      .post(`/admin/products/${encodeURIComponent(mr1)}/images/${imageRole}/${slot}/dimension`, { showDimension })
-      .then((r) => r.data)
-  },
-  // V2: 删除图片 (按 mr1 + imageRole + slot)
-  remove(mr1: string, imageRole: 'primary' | 'detail', slot: number): Promise<void> {
-    return http
-      .delete(`/admin/products/${encodeURIComponent(mr1)}/images/${imageRole}/${slot}`)
-      .then((r) => r.data)
-  }
-}
+// ADR #69（阶段 D-2）：旧 /api/admin/products 图片写端点已下线，原 imageApi（uploadPrimary/uploadDetail/setDimension/remove）
+//   已移除；目录图片统一走 oemCatalogApi.listImages/uploadImage/removeImage（/api/admin/oem-catalog/products/images/*）。
 
 // ===== ETL =====
 export const etlApi = {

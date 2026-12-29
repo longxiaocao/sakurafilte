@@ -1,26 +1,20 @@
 <script setup lang="ts">
-// Day 9: 后台产品表单 (新增/编辑)
-//   - 7 分区布局 (与 ProductFormDto 一致)
-//   - 行内保存
-// Day 10: 分区 2 oemBrand 改为 el-autocomplete, 从 dictApi.oemBrands.typeahead 自动补全 (P1.3)
-// Day 10+ P2.2: 7 分区全部接入 typeahead (productName1/2/type/oemNo3/media/machine/engine)
-// Day 10+ P5.1: 包装尺寸 L/W/H → Volume 自动计算 (m³), 母箱同理
-// Day 10+ P5.2: 尺寸/性能字段后挂 ? 图标, 鼠标悬停显示字段说明 (FieldHelpPopover)
-import { ref, reactive, onMounted, computed, watch, onBeforeUnmount, nextTick } from 'vue'
+// 后台产品管理「未匹配 OEM 快捷添加」专用表单（ADR #69 收口为仅嵌入模式）
+//   - 只写正式 OEM 目录 catalog（POST /api/admin/oem-catalog/products + 目录图片上传），
+//     不再调用旧 /api/admin/products 写端点，也不再承担 /admin/products/new、/admin/products/:id/edit 独立页面。
+//   - MR.1 尚未由客户定义：固定为空且禁用；主锚点取界面可见的 OEM 2（提交时覆盖 oemNo1）。
+//   - 图片先暂存本地预览，产品创建成功后按 OEM NO 1 上传到目录图片槽位（slot 1 主图，2-6 详情图）。
+//   - 保留既有 7 分区字段布局、7 字段 typeahead、体积自动计算与图片槽位能力。
+import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminProductApi, imageApi, dictApi, oemCatalogApi } from '@/api'
+import { ElMessage } from 'element-plus'
+import { dictApi, oemCatalogApi } from '@/api'
 import FieldHelpPopover from '@/components/FieldHelpPopover.vue'  // P5.2
-// V24-F48 (spec Task 5.1.25): 表单数据 localStorage 持久化, 409 冲突时恢复草稿
-import { useFormDraft } from '@/composables/useFormDraft'
 
 const props = withDefaults(defineProps<{
-  /** 嵌入高级搜索的模态框时复用完整表单，不触发路由跳转。 */
-  embedded?: boolean
+  /** 批量结果未匹配行带入的原始 OEM 编号（作为 OEM 2 输入初值）。 */
   initialOem?: string
 }>(), {
-  embedded: false,
   initialOem: ''
 })
 const emit = defineEmits<{
@@ -30,23 +24,9 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-const route = useRoute()
-const router = useRouter()
-
-const isEdit = computed(() => !!route.params.id)
-// 🔧 fix(2026-08-22 走查 P3-1): :id 非数字 (如误输 MR.1 编码) 时 Number() 得 NaN,
-//   标题显示 "Edit Product #NaN"。无效 id → null, 模板显示"产品不存在", load 不发 API 请求。
-const productId = computed(() => {
-  const n = route.params.id ? Number(route.params.id) : 0
-  return Number.isFinite(n) && n > 0 ? n : null
-})
 // 🔧 fix(审查): Tab 式分区重构 (用户反馈: 信息密度低) — el-collapse 多区展开 → el-tabs 左侧竖向 Tab
 //   默认激活基础信息分区, 切换分区保留表单状态
 const activeTab = ref('1')
-
-// P2-7 修复 v2: 保存乐观锁冲突后的 reload timer 引用, 卸载时清理
-//   WHY: 用户在 1.5s 内导航离开后, 旧 timer 仍会触发 window.location.reload() 造成意外跳转
-let reloadTimer: ReturnType<typeof setTimeout> | null = null
 
 const form = reactive<any>({
   productName1: '',
@@ -103,120 +83,48 @@ const form = reactive<any>({
 // V24-F59: 客户端稳定 uid (v-for key 用, 不提交后端)
 //   WHY: xref/machineApp 行可增删, 用 index 作 key 会导致删除中间项时输入框/校验状态错位
 //   - 统一计数器, 组件实例生命周期内全局唯一 (xref/app 共享, 避免双计数器混淆)
-//   - addXref/addApp/load 时分配, save 时剥离 (_uid 不提交后端)
+//   - addXref/addApp/初始带入时分配, save 时剥离 (_uid 不提交后端)
 let rowUidSeq = 0
 const newXrefRow = () => ({ _uid: ++rowUidSeq, oemBrand: '', oemNo3: '' }) as any
 const newAppRow = () => ({ _uid: ++rowUidSeq, machineBrand: '', machineModel: '' }) as any
 const withUid = <T,>(item: T) => ({ _uid: ++rowUidSeq, ...item }) as any
 
-// E2E BD.3 修复 v2: 乐观锁并发令牌 (PG xmin), GET 时保存, PUT 时带回
-//   后端用此值覆盖实体加载时的 xmin, 检测"先读后写"并发丢失更新
-const rowVersion = ref<number>(0)
-// 图片 API 使用 OEM NO 1 作为稳定关联锚点；MR.1 仍为空时不回退到误导性的 OEM 2。
-const imageAnchor = ref('')
-
-// V24-F48 (spec Task 5.1.25): 表单草稿管理
-//   - key 用 mr1 (编辑模式有值) 或 'new' (新增模式), 区分不同记录的草稿
-//   - startAutoSave 在 load() 完成后启动 (避免 GET 期间触发 watch)
-//   - 409 XREF_CONFLICT 时弹窗询问是否恢复本地草稿
-//   - save 成功后清理草稿 (避免下次进入表单时提示恢复旧数据)
-const draftKey = computed(() => form.mr1 || (isEdit.value ? `edit_${productId.value}` : 'new'))
-const draft = useFormDraft('product_form', () => ({ ...form, crossReferences: form.crossReferences, machineApplications: form.machineApplications }), draftKey.value)
-
 // V2 Task 1.1: MR.1 前端校验规则 (与后端 AdminProductService.ValidateForm 对齐)
-//   - required: 后端 MR1_REQUIRED 抛 ArgumentException, 前端同步拦截避免 400 往返
 //   - pattern: 后端正则 ^[A-Za-z0-9]{1,10}$, 前端同口径
 //   - max 10: maxlength 属性已限制, rules 兜底防止粘贴超长
 const mr1Rules = [
   { pattern: /^[A-Za-z0-9]{1,10}$/, message: t('admin.productformview.error.mr1_format'), trigger: 'blur' }
 ]
-// 图片使用 OEM NO 1；MR.1 仅为兼容尚未补齐 OEM NO 1 的历史记录。
-const productAnchor = computed(() => form.oemNo1?.trim() || imageAnchor.value.trim() || form.mr1?.trim() || '')
 
 // V2 Task 1.1: el-form ref, save 前调 validate() 触发 rules 校验
 const formRef = ref()
 
-const loading = ref(false)
-// V24-F101 (P2-2, 规则 8): 加 loadError 让加载失败时显示 el-result + 重试按钮
-//   WHY 不依赖拦截器 toast: 编辑模式加载失败用户看到空表单, 提交时才发现, 体验差
-const loadError = ref<string | null>(null)
 const saving = ref(false)
-const uploading = ref(false)
-const removing = ref(false)
+// 图片仅在保存成功后上传到 catalog：保存前先暂存文件与本地预览
 const pendingPrimaryFile = ref<File | null>(null)
-const pendingDetailFiles = ref<Record<number, File>>({})
 const pendingPrimaryPreview = ref('')
+const pendingDetailFiles = ref<Record<number, File>>({})
 const pendingDetailPreviews = ref<Record<number, string>>({})
 
-// 改进 3.1: 图片上传进度条 state
-//   uploadingSlot 标识当前上传位置 ('primary' | `detail-${slot}`), 用于 UI 定位进度条
-//   uploadProgress 0-100 整数, 上传开始前置 0, 完成/失败后由 finally 重置
-//   WHY 单一槽位: uploading.value 互斥锁保证同时仅一个上传, 无需多 slot 并发进度
-const uploadingSlot = ref<string>('')
-const uploadProgress = ref<number>(0)
-
-// V2 Task 3.3.1: 图片分层 (主图按 OEM 3 + 详情图按 MR.1 共享)
-//   images[0] 为主图 (slot=1, imageRole=primary)
-//   images[1..5] 为详情图 (slot=2-6, imageRole=detail)
-//   WHY 复用数组: 旧 UI 6 slot 网格布局保留, 仅语义分层
-const images = ref<Record<number, { slot: number; imageKey: string; imageUrl: string; oemNo3?: string | null; imageRole?: string; showDimension?: boolean }>>({})
-// 🔧 fix(审查): 详情图动态槽位 — 只显示已占用槽 + 1 个可添加槽 (用户反馈: 6 个空槽很丑)
-//   上传成功后自动出现下一个空槽, 最多 5 张 (slot 2-6)
+// 详情图动态槽位：只显示已暂存槽 + 1 个可添加槽，最多 5 张（slot 2-6）
 const detailSlots = computed(() => {
-  const used = [2, 3, 4, 5, 6].filter((s) => images.value[s])
-  const next = [2, 3, 4, 5, 6].find((s) => !images.value[s])
+  const used = [2, 3, 4, 5, 6].filter((s) => pendingDetailPreviews.value[s])
+  const next = [2, 3, 4, 5, 6].find((s) => !pendingDetailPreviews.value[s])
   return next ? [...used, next] : used
 })
-// V2: 主图上传时选择的 OEM 3 (从 form.crossReferences 已保存的 oemList 中选)
-const selectedOemNo3ForPrimary = ref<string>('')
 
-// 改进 3.2: 主图 OEM 3 切换拦截标志, 避免 watch 在回退赋值时递归触发
-//   WHY: 用户取消切换时需回退 selectedOemNo3ForPrimary.value = oldVal, 该赋值会再次触发 watch
-//   通过该 flag 跳过回退赋值的二次拦截, 防止"回退→触发 watch→再次判断→回退"死循环
-let primaryOemNo3Changing = false
-
-// 改进 3.2: 主图 OEM 3 切换提示 (已有主图且新 OEM 3 ≠ 当前主图 OEM 3 时弹 confirm)
-//   场景: 用户已为主图 slot=1 上传了关联 OEM 3="A" 的主图, 此时切到 "B" 会导致:
-//     - 旧主图仍以 "A" 命名存储在 MinIO, 不会自动删除
-//     - 重新上传会以 "B" 命名写入新主图, 与旧主图并存造成存储冗余
-//   解决: 切换前 confirm 让用户知晓影响, 取消则回退, 确认则提示后续需重新上传
-watch(selectedOemNo3ForPrimary, async (newVal, oldVal) => {
-  // 改进 3.2: 回退赋值时跳过, 避免递归
-  if (primaryOemNo3Changing) return
-  // 跳过初次赋值 (load 时从空 → 默认值) 或值未变化
-  if (newVal === oldVal) return
-  // 跳过从空到非空的首次设置 (load 场景)
-  if (!oldVal) return
-  const existingPrimary = images.value[1]
-  // 已有主图且切换后的 OEM 3 与现有主图 OEM 3 不同 → 提示
-  if (existingPrimary && existingPrimary.oemNo3 && existingPrimary.oemNo3 !== newVal) {
-    try {
-      await ElMessageBox.confirm(
-        t('admin.productformview.confirm.oem3_switch_body', { oem3: existingPrimary.oemNo3 }),
-        t('admin.productformview.confirm.oem3_switch_title'),
-        {
-          confirmButtonText: t('admin.productformview.confirm.continue_switch'),
-          cancelButtonText: t('common.cancel'),
-          type: 'warning'
-        }
-      )
-      // 用户确认: 保留新选择, 提示需重新上传
-      ElMessage.info(t('admin.productformview.success.oem3_switched'))
-    } catch {
-      // 用户取消: 回退到旧值 (用 flag 跳过递归 watch)
-      primaryOemNo3Changing = true
-      selectedOemNo3ForPrimary.value = oldVal
-      // nextTick 后解除 flag, 确保 watch 已完成触发周期
-      await nextTick()
-      primaryOemNo3Changing = false
-    }
-  }
-})
+// 批量结果「未匹配」行带入的原始 OEM 编号作为 OEM 2 与锚点初值（弹窗 destroy-on-close，每次挂载重新应用）
+if (props.initialOem) {
+  const oem = props.initialOem.trim()
+  form.oemNo1 = oem
+  form.oem2 = oem
+  form.crossReferences = [withUid({ oemBrand: '', oemNo3: oem, productName1: '' })]
+}
 
 // ===== P5.1: 包装/母箱体积自动计算 =====
 //   L * W * H / 1e9 m³ (mm → m → m³)
 //   任一为空 → null (不显示)
-//   后端 AdminProductService.DeriveVolume 是兜底, 这里只做实时预览
+//   后端目录创建端点按同一公式兜底, 这里只做实时预览
 function computeVolumeM3(l: number | null | undefined, w: number | null | undefined, h: number | null | undefined): number | null {
   if (l == null || w == null || h == null) return null
   if (l <= 0 || w <= 0 || h <= 0) return null
@@ -235,104 +143,8 @@ watch(cartonVolume, (v) => {
   form.volumePerCartonM3 = v == null ? null : v
 })
 
-async function load() {
-  if (!isEdit.value) {
-    if (props.initialOem) {
-      imageAnchor.value = props.initialOem.trim()
-      form.oemNo1 = props.initialOem.trim()
-      form.oem2 = props.initialOem
-      form.crossReferences = [withUid({ oemBrand: '', oemNo3: props.initialOem, productName1: '' })]
-    }
-    // 🔧 fix(审查): 新增模式无 GET 数据, 直接启动自动保存
-    //   WHY 之前 return 提前退出, load 尾部的 draft.startAutoSave() 永远执行不到 → 新增草稿失效
-    //   startAutoSave 幂等 (内部 stopWatch 判重), 重复调用安全
-    draft.startAutoSave()
-    return
-  }
-  // V24-F101 (P2-2, 规则 8): 编辑模式加载失败时显示 error UI + 重试, 不再静默吞
-  loadError.value = null
-  loading.value = true
-  // 🔧 fix(2026-08-22 走查 P3-1): 无效 id (非数字/<=0) 不发 API, 直接报"产品不存在"
-  if (productId.value == null) {
-    loadError.value = t('admin.productformview.string.product_not_found')
-    loading.value = false
-    return
-  }
-  try {
-    const p = await adminProductApi.get(productId.value)
-    imageAnchor.value = p.oemNoDisplay?.trim() || p.mr1?.trim() || ''
-    Object.assign(form, {
-      productName1: p.productName1,
-      productName2: p.productName2,
-      type: p.type,
-      mr1: p.mr1,
-      oemNo1: p.oemNoDisplay || '',
-      oem2: p.oem2,
-      isPublished: p.isPublished,
-      remark: p.remark,
-      d1Mm: p.d1Mm, d2Mm: p.d2Mm, d3Mm: p.d3Mm, d4Mm: p.d4Mm,
-      h1Mm: p.h1Mm, h2Mm: p.h2Mm, h3Mm: p.h3Mm, h4Mm: p.h4Mm,
-      d7Thread: p.d7Thread, d8Thread: p.d8Thread,
-      noCheckValves: p.noCheckValves, noBypassValves: p.noBypassValves,
-      noCheckValvesRaw: p.noCheckValvesRaw, noBypassValvesRaw: p.noBypassValvesRaw,
-      media: p.media, mediaModel: p.mediaModel,
-      bypassValveLr: p.bypassValveLr, bypassValveHr: p.bypassValveHr,
-      efficiency1: p.efficiency1, efficiency2: p.efficiency2,
-      bypassPressure: p.bypassPressure, collapsePressureBar: p.collapsePressureBar,
-      bypassValveLrRaw: p.bypassValveLrRaw, bypassValveHrRaw: p.bypassValveHrRaw,
-      bypassPressureRaw: p.bypassPressureRaw, collapsePressureBarRaw: p.collapsePressureBarRaw,
-      sealingMaterial: p.sealingMaterial, tempRange: p.tempRange,
-      qtyPerCarton: p.qtyPerCarton, weightKgs: p.weightKgs,
-      cartonLengthMm: p.cartonLengthMm, cartonWidthMm: p.cartonWidthMm, cartonHeightMm: p.cartonHeightMm,
-      masterBoxQty: p.masterBoxQty, masterBoxWeightKgs: p.masterBoxWeightKgs,
-      masterBoxLengthMm: p.masterBoxLengthMm, masterBoxWidthMm: p.masterBoxWidthMm, masterBoxHeightMm: p.masterBoxHeightMm
-    })
-    form.crossReferences = p.crossReferences.map((x) => withUid(x))
-    // V24-F105: 去重机型适配列表 (同一 product 下相同 brand+model 只保留一条)
-    //   WHY: 历史数据可能存在重复, 且前端表单展示重复行会让用户困惑
-    const seenMachineApps = new Set<string>()
-    const dedupedApps: any[] = []
-    for (const m of p.machineApplications) {
-      const key = `${m.machineBrand || ''}|${m.machineModel || ''}`
-      if (!seenMachineApps.has(key)) {
-        seenMachineApps.add(key)
-        dedupedApps.push(withUid(m))
-      }
-    }
-    form.machineApplications = dedupedApps
-    // V2 Task 3.3.1: images 改为 Record<slot, img> 结构 (主图 slot=1, 详情图 slot=2-6)
-    images.value = {}
-    if (Array.isArray(p.images)) {
-      for (const img of p.images) {
-        if (img && img.slot) {
-          images.value[img.slot] = {
-            slot: img.slot,
-            imageKey: img.imageKey,
-            imageUrl: img.imageUrl,
-            oemNo3: (img as any).oemNo3 ?? null,
-            imageRole: (img as any).imageRole ?? (img.slot === 1 ? 'primary' : 'detail')
-          }
-        }
-      }
-    }
-    // V2: 默认选中第一个上架 OEM 3 作为主图关联
-    selectedOemNo3ForPrimary.value = form.crossReferences.find((x: any) => x.oemNo3)?.oemNo3 || ''
-    // E2E BD.3 修复 v2: 保存 GET 时的 RowVersion (xmin), PUT 时带回实现乐观锁
-    rowVersion.value = p.rowVersion ?? 0
-  } catch (e: any) {
-    // V24-F101 (P2-2, 规则 8): 加载失败时记录 error, 让模板显示 el-result + 重试按钮
-    //   WHY 不静默吞: 之前 catch 块为空, 加载失败用户看到空表单, 提交时才发现, 体验差
-    loadError.value = e?.response?.data?.message || e?.message || t('admin.productformview.error.load_failed')
-  } finally {
-    loading.value = false
-  }
-    // V24-F48: load 完成后启动自动保存 (避免 GET 期间 Object.assign 触发 watch 写脏数据)
-  //   WHY 在 finally 之后: 无论 GET 成功或失败, 都启动 watch (新增模式 GET 不触发, 直接启动)
-  draft.startAutoSave()
-}
-
 async function save() {
-  // 提交前触发 el-form validate；MR.1 可为空，填写时校验格式
+  // 提交前触发 el-form validate；MR.1 固定禁用且为空，填写时校验格式
   //   WHY: rules trigger='blur' 在用户未离开输入框直接点保存时不触发, 需显式 validate
   if (formRef.value) {
     try {
@@ -351,89 +163,43 @@ async function save() {
     const validXrefs = stripUid(form.crossReferences).filter(
       (x) => Boolean(String(x.oemBrand ?? '').trim() && String(x.oemNo3 ?? '').trim())
     )
+    // 车型行与后端口径一致：品牌/型号至少填一个才算有效行，空草稿行不提交
+    const validApps = stripUid(form.machineApplications).filter(
+      (m) => Boolean(String(m.machineBrand ?? '').trim() || String(m.machineModel ?? '').trim())
+    )
     const payload = {
       ...form,
-      // 嵌入快捷添加时界面只显示「OEM 2 (必填)」，主锚点 OEM NO 1 以界面可见值为准，
+      // 快捷添加界面只显示「OEM 2 (必填)」，主锚点 OEM NO 1 以界面可见值为准，
       // 否则客户在弹窗里改正编号后仍按原始粘贴值落库。
-      ...(props.embedded ? { oemNo1: form.oem2 } : {}),
+      oemNo1: form.oem2,
       crossReferences: validXrefs,
-      machineApplications: stripUid(form.machineApplications)
+      machineApplications: validApps
     }
-    if (isEdit.value) {
-      // E2E BD.3 修复 v2: 带回 GET 时的 RowVersion, 后端用此值检测并发冲突
-      // 🔧 fix(2026-08-22 P3-1): productId 类型 number|null, 此处 isEdit + 已过 load 校验, 非空断言
-      await adminProductApi.update(productId.value!, { ...payload, rowVersion: rowVersion.value }, 'admin')
-      ElMessage.success(t('admin.productformview.success.saved'))
-    } else {
-      // 快捷添加（嵌入产品管理批量结果）必须写入正式目录 catalog：
-      // 主列表/批量查询/公开搜索都读 catalog.oem_products，旧接口只写 legacy products 会导致保存后仍不可见。
-      const created = props.embedded
-        ? await oemCatalogApi.create(payload, 'admin')
-        : await adminProductApi.create(payload, 'admin')
-      const anchor = created.oemNoDisplay?.trim() || form.oem2?.trim() || created.mr1?.trim() || ''
-      if (anchor && pendingPrimaryFile.value && selectedOemNo3ForPrimary.value) {
-        if (props.embedded) await oemCatalogApi.uploadImage(anchor, 1, pendingPrimaryFile.value)
-        else await imageApi.uploadPrimary(anchor, selectedOemNo3ForPrimary.value, pendingPrimaryFile.value)
+    // 快捷添加必须写入正式目录 catalog：主列表/批量查询/公开搜索都读 catalog.oem_products，
+    // 旧 /api/admin/products 写端点已下线（ADR #69）。
+    const created = await oemCatalogApi.create(payload, 'admin')
+    ElMessage.success(t('admin.productformview.success.created'))
+    // 产品已落库后按目录锚点上传暂存图片（slot 1 主图，2-6 详情图）。
+    //   图片上传失败不阻断已创建成功的事实：给出单条提示，父列表刷新后可在目录编辑抽屉补传/删除。
+    const anchor = created.oemNoDisplay?.trim() || form.oem2?.trim() || created.mr1?.trim() || ''
+    try {
+      if (anchor && pendingPrimaryFile.value) {
+        await oemCatalogApi.uploadImage(anchor, 1, pendingPrimaryFile.value)
       }
-      for (const [slot, file] of Object.entries(pendingDetailFiles.value)) {
-        if (!anchor) continue
-        if (props.embedded) await oemCatalogApi.uploadImage(anchor, Number(slot), file)
-        else await imageApi.uploadDetail(anchor, Number(slot), file)
+      if (anchor) {
+        for (const [slot, file] of Object.entries(pendingDetailFiles.value)) {
+          await oemCatalogApi.uploadImage(anchor, Number(slot), file)
+        }
       }
-      ElMessage.success(t('admin.productformview.success.created'))
+    } catch (imgErr: any) {
+      ElMessage.error(imgErr?.response?.data?.detail || t('admin.productformview.error.image_upload_failed'))
     }
-    // V24-F48: 保存成功后清理草稿 (避免下次进入表单时提示恢复旧数据)
-    draft.clear()
-    if (props.embedded) emit('saved')
-    else router.push('/admin/products')
+    emit('saved')
   } catch (e: any) {
     // P0-1.3: 识别 409 (产品已存在), 给出用户友好提示
-    //   后端并发场景下 AnyAsync 检查与 SaveChangesAsync 之间有 TOCTOU 窗口,
-    //   第二个请求触发 23505 唯一约束冲突, 端点映射为 409 Conflict
-    //   拦截器已展示后端原始 title/detail, 这里补充更友好的行动指引
+    //   catalog 创建端点的 409 同样表示 OEM 编号已存在；拦截器已按 suppressConflictToast 抑制通用弹窗
     if (e?.response?.status === 409 || e?.problem?.status === 409) {
-      // E2E BD.3 修复: 区分两种 409 — OEM 重复 vs 乐观锁冲突 (数据已被他人修改)
-      //   后端 ProblemDetails.title 区分: "产品已存在" / "数据已被修改"
-      const title = e?.response?.data?.title || e?.problem?.title || ''
-      const detail = e?.response?.data?.detail || e?.problem?.detail || ''
-      if (title.includes(t('admin.productformview.string.by_modify')) || detail.includes(t('admin.productformview.string.by_user_modify')) || detail.includes('lost update')) {
-        ElMessage.error(t('admin.productformview.error.data_has_been_modified_by'))
-        // V24-F48: 乐观锁冲突时检查是否有本地草稿, 弹窗询问是否恢复
-        //   WHY: 用户可能填写了大量字段, 冲突后页面会 reload 丢失数据, 草稿可恢复
-        if (draft.hasDraft()) {
-          try {
-            await ElMessageBox.confirm(
-              t('admin.productformview.string.draft_confirm_body'),
-              t('admin.productformview.string.conflict_recover_title'),
-              {
-                confirmButtonText: t('admin.productformview.string.restore_draft'),
-                cancelButtonText: t('admin.productformview.string.discard_draft'),
-                type: 'warning'
-              }
-            )
-            // 用户点击"恢复草稿": 加载草稿到表单
-            const draftData = draft.load()
-            if (draftData) {
-              Object.assign(form, draftData)
-              ElMessage.success(t('admin.productformview.success.draft_restored'))
-            }
-          } catch {
-            // 用户点击"放弃草稿": 清理草稿, 加载服务器最新数据
-            draft.clear()
-            ElMessage.info(t('admin.productformview.success.draft_discarded'))
-            // 自动重新加载最新数据, 避免用户手动刷新
-            // P2-7 修复 v2: 保存 timer 引用, 卸载时清理, 避免用户导航离开后意外 reload
-            if (reloadTimer !== null) clearTimeout(reloadTimer)
-            reloadTimer = setTimeout(() => window.location.reload(), 1500)
-          }
-        } else {
-          // 无草稿: 直接 reload 加载最新数据
-          if (reloadTimer !== null) clearTimeout(reloadTimer)
-          reloadTimer = setTimeout(() => window.location.reload(), 1500)
-        }
-      } else {
-        ElMessage.error(t('admin.productformview.error.product_already_exists_please'))
-      }
+      ElMessage.error(t('admin.productformview.error.product_already_exists_please'))
     }
   } finally {
     saving.value = false
@@ -533,49 +299,28 @@ async function queryEngineType(q: string, cb: (items: { value: string; engineTyp
   } catch { cb([]) }
 }
 
-// V2 Task 3.3.2: 上传主图 (slot=1, 需选 OEM 3)
-async function uploadPrimaryImage(e: Event) {
+// 图片暂存（只做本地预览，保存创建产品成功后按目录锚点上传）
+//   WHY 不在保存前上传：目录图片以 OEM NO 1 为锚点，产品未创建时锚点不存在
+function stagePrimaryImage(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
-  if (!isEdit.value) {
-    pendingPrimaryFile.value = file
-    pendingPrimaryPreview.value = URL.createObjectURL(file)
-    ElMessage.success(t('admin.productformview.success.main_image_staged'))
-    return
-  }
-  if (!productAnchor.value) {
-    ElMessage.error(t('admin.productformview.error.oem_no1_missing'))
-    return
-  }
-  if (!selectedOemNo3ForPrimary.value) {
-    ElMessage.error(t('admin.productformview.warning.select_oem3_first'))
-    return
-  }
-  if (uploading.value) return
-  uploading.value = true
-  // 改进 3.1: 进度条 state 初始化
-  uploadingSlot.value = 'primary'
-  uploadProgress.value = 0
-  try {
-    const r = await imageApi.uploadPrimary(productAnchor.value, selectedOemNo3ForPrimary.value, file, (p) => {
-      uploadProgress.value = p
-    })
-    ElMessage.success(t('admin.productformview.success.main_image_uploaded'))
-    images.value[1] = { slot: 1, imageKey: r.imageKey, imageUrl: r.imageUrl, oemNo3: r.oemNo3, imageRole: 'primary' }
-  } catch {
-    // 已被拦截器
-  } finally {
-    uploading.value = false
-    uploadingSlot.value = ''
-    uploadProgress.value = 0
-  }
+  if (pendingPrimaryPreview.value) URL.revokeObjectURL(pendingPrimaryPreview.value)
+  pendingPrimaryFile.value = file
+  pendingPrimaryPreview.value = URL.createObjectURL(file)
+  ElMessage.success(t('admin.productformview.success.main_image_staged'))
   input.value = ''
 }
 
-// V2 Task 3.3.2: 上传详情图 (slot 2-6, 按 MR.1 命名)
-async function uploadDetailImage(slot: number, e: Event) {
-  // V2 Task 3.3.2: 前端校验 slot 必须 2-6
+function clearPrimaryImage() {
+  if (pendingPrimaryPreview.value) URL.revokeObjectURL(pendingPrimaryPreview.value)
+  pendingPrimaryFile.value = null
+  pendingPrimaryPreview.value = ''
+  ElMessage.success(t('admin.productformview.success.main_image_deleted'))
+}
+
+function stageDetailImage(slot: number, e: Event) {
+  // 前端校验 slot 必须 2-6
   if (slot < 2 || slot > 6 || !Number.isInteger(slot)) {
     ElMessage.error(t('admin.productformview.error.slot_out_of_range', { slot }))
     return
@@ -583,80 +328,21 @@ async function uploadDetailImage(slot: number, e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
-  if (!isEdit.value) {
-    pendingDetailFiles.value[slot] = file
-    pendingDetailPreviews.value[slot] = URL.createObjectURL(file)
-    ElMessage.success(t('admin.productformview.success.detail_image_staged', { slot }))
-    return
-  }
-  if (!productAnchor.value) {
-    ElMessage.error(t('admin.productformview.error.oem_no1_missing'))
-    return
-  }
-  if (uploading.value) return
-  uploading.value = true
-  // 改进 3.1: 进度条 state 初始化
-  uploadingSlot.value = `detail-${slot}`
-  uploadProgress.value = 0
-  try {
-    const r = await imageApi.uploadDetail(productAnchor.value, slot, file, (p) => {
-      uploadProgress.value = p
-    })
-    ElMessage.success(t('admin.productformview.string.slot_slot_uploaded', { slot }))
-    images.value[slot] = { slot, imageKey: r.imageKey, imageUrl: r.imageUrl, oemNo3: null, imageRole: 'detail' }
-  } catch {
-    // 已被拦截器
-  } finally {
-    uploading.value = false
-    uploadingSlot.value = ''
-    uploadProgress.value = 0
-  }
+  const prev = pendingDetailPreviews.value[slot]
+  if (prev) URL.revokeObjectURL(prev)
+  pendingDetailFiles.value[slot] = file
+  pendingDetailPreviews.value[slot] = URL.createObjectURL(file)
+  ElMessage.success(t('admin.productformview.success.detail_image_staged', { slot }))
   input.value = ''
 }
 
-// V2: 删除主图
-async function removePrimaryImage() {
-  if (removing.value) return
-  if (!productAnchor.value) return
-  removing.value = true
-  try {
-    await imageApi.remove(productAnchor.value, 'primary', 1)
-    delete images.value[1]
-    ElMessage.success(t('admin.productformview.success.main_image_deleted'))
-  } catch {
-    // 已被拦截器
-  } finally {
-    removing.value = false
-  }
-}
-
-// V2: 删除详情图
-async function removeDetailImage(slot: number) {
+function clearDetailImage(slot: number) {
   if (slot < 2 || slot > 6) return
-  if (removing.value) return
-  if (!productAnchor.value) return
-  removing.value = true
-  try {
-    await imageApi.remove(productAnchor.value, 'detail', slot)
-    delete images.value[slot]
-    ElMessage.success(t('admin.productformview.string.slot_slot_deleted', { slot }))
-  } catch {
-    // 已被拦截器
-  } finally {
-    removing.value = false
-  }
-}
-
-// V2(2026-08-24): 切换图片尺寸标注开关 (不重传文件, 详情页据此渲染尺寸线)
-async function toggleDimension(slot: number, imageRole: 'primary' | 'detail', show: boolean) {
-  if (!productAnchor.value) return
-  try {
-    const r = await imageApi.setDimension(productAnchor.value, imageRole, slot, !!show)
-    if (images.value[slot]) images.value[slot].showDimension = !!r.showDimension
-    ElMessage.success(show ? t('admin.productformview.success.dim_line_on') : t('admin.productformview.success.dim_line_off'))
-  } catch {
-    // 已被拦截器
-  }
+  const prev = pendingDetailPreviews.value[slot]
+  if (prev) URL.revokeObjectURL(prev)
+  delete pendingDetailFiles.value[slot]
+  delete pendingDetailPreviews.value[slot]
+  ElMessage.success(t('admin.productformview.string.slot_slot_deleted', { slot }))
 }
 
 function isAppRowDirty(m: any): boolean {
@@ -664,43 +350,25 @@ function isAppRowDirty(m: any): boolean {
   return !!(m.machineBrand?.trim() || m.machineModel?.trim() || m.modelName?.trim() || m.engineBrand?.trim() || m.engineType?.trim())
 }
 
-onMounted(load)
-
-// P2-7 修复 v2: 组件卸载时清理 reloadTimer, 避免用户导航离开后意外 reload
+// 组件卸载时释放本地预览 object URL，避免内存泄漏
 onBeforeUnmount(() => {
-  if (reloadTimer !== null) {
-    clearTimeout(reloadTimer)
-    reloadTimer = null
+  if (pendingPrimaryPreview.value) URL.revokeObjectURL(pendingPrimaryPreview.value)
+  for (const url of Object.values(pendingDetailPreviews.value)) {
+    if (url) URL.revokeObjectURL(url)
   }
-  // V24-F48: 停止草稿自动保存 (清理 watch + debounce timer, 避免内存泄漏)
-  draft.stopAutoSave()
 })
 </script>
 
 <template>
-  <div class="p-3 w-full" v-loading="loading" data-testid="full-product-form">
+  <div class="p-3 w-full" data-testid="full-product-form">
     <div class="flex items-center gap-2 mb-3">
-      <el-button v-if="!props.embedded" @click="router.back()" size="small">{{ t('common.back') }}</el-button>
-      <el-button v-else @click="emit('cancel')" size="small">{{ t('common.cancel') }}</el-button>
-      <h1 class="text-lg font-medium">{{ props.embedded ? t('admin.productformview.string.full_product_info') : (isEdit ? (productId == null ? t('admin.productformview.string.product_not_found') : t('admin.productformview.string.edit_product_id', { id: productId })) : t('admin.productformview.templatetext.add_product')) }}</h1>
+      <el-button @click="emit('cancel')" size="small">{{ t('common.cancel') }}</el-button>
+      <h1 class="text-lg font-medium">{{ t('admin.productformview.string.full_product_info') }}</h1>
       <div class="flex-1" />
       <el-button type="primary" @click="save" :loading="saving">{{ t('common.save') }}</el-button>
     </div>
 
-    <!-- V24-F101 (P2-2, 规则 8): 编辑模式加载失败时显示 error UI + 重试, 不显示空表单 -->
-    <el-result
-      v-if="loadError"
-      icon="error"
-      :title="loadError"
-      :sub-title="t('admin.productformview.string.load_failed_subtitle')"
-    >
-      <template #extra>
-        <el-button type="primary" @click="load" :loading="loading">{{ t('common.retry') }}</el-button>
-        <el-button @click="router.back()">{{ t('admin.productformview.string.back_to_list') }}</el-button>
-      </template>
-    </el-result>
-
-    <el-form v-else ref="formRef" :model="form" label-position="top" label-width="100px" size="small">
+    <el-form ref="formRef" :model="form" label-position="top" label-width="100px" size="small">
       <el-tabs v-model="activeTab" tab-position="left" class="w-full form-tabs">
         <!-- 分区 1: 基础信息 -->
         <el-tab-pane :label="t('admin.productformview.title.basic_info')" name="1">
@@ -721,14 +389,14 @@ onBeforeUnmount(() => {
             <!-- V2 Task 1.1: MR.1 输入校验 (与后端 AdminProductService.ValidateForm 对齐)
                  - maxlength=10: 防止超长 (后端 PG 22001 + ArgumentException 双兜底)
                  - pattern=[A-Za-z0-9]{1,10}: 前端拦截非法字符, 与后端正则 ^[A-Za-z0-9]{1,10}$ 一致
-                 - MR.1 暂为可选；填写时按 1-10 位字母+数字校验 -->
+                 - ADR #69: 快捷添加流程 MR.1 固定为空且禁用（待客户定义） -->
             <el-form-item label="MR.1" prop="mr1" :rules="mr1Rules">
               <el-input
                 v-model="form.mr1"
                 maxlength="10"
                 pattern="[A-Za-z0-9]{1,10}"
-                :disabled="embedded && !isEdit"
-                :placeholder="embedded && !isEdit ? t('admin.productformview.mr1_pending') : t('admin.productformview.mr1_optional')"
+                :disabled="true"
+                :placeholder="t('admin.productformview.mr1_pending')"
                 show-word-limit
               />
             </el-form-item>
@@ -902,85 +570,34 @@ onBeforeUnmount(() => {
           <el-button @click="addApp" size="small">{{ t('admin.productformview.string.add_machine_app') }}</el-button>
         </el-tab-pane>
 
-        <!-- 图片分区：新建时展示，保存产品后即可使用 OEM NO 1 上传 -->
+        <!-- 图片分区：本地暂存预览，保存创建产品成功后按 OEM NO 1 上传目录图片槽位 -->
         <el-tab-pane :label="t('admin.productformview.title.image')" name="8">
-          <!-- 主图区: 按 OEM 3 命名, slot=1, 同 OEM 3 仅 1 张 -->
+          <!-- 主图区: slot=1 -->
           <div class="mb-4 hairline p-3">
             <div class="text-sm font-medium mb-2">{{ t('admin.productformview.main_image_title') }}</div>
-            <div class="flex items-center gap-2 mb-2">
-              <span class="text-xs text-muted">{{ t('admin.productformview.linked_oem3') }}</span>
-              <el-select
-                v-model="selectedOemNo3ForPrimary"
-                :placeholder="t('admin.productformview.select_oem3')"
-                size="small"
-                style="width: 240px"
-                filterable
-              >
-                <el-option
-                  v-for="x in form.crossReferences.filter((x: any) => x.oemNo3)"
-                  :key="x.oemNo3"
-                  :label="`${x.oemBrand || ''} - ${x.oemNo3}`"
-                  :value="x.oemNo3"
-                />
-              </el-select>
-            </div>
-            <div v-if="images[1] || pendingPrimaryPreview" class="mb-2">
-              <img :src="images[1]?.imageUrl || pendingPrimaryPreview" class="w-full h-32 object-contain bg-[var(--color-bg-hover)]" />
-              <div class="text-xs text-muted mt-1">OEM 3: {{ images[1]?.oemNo3 || selectedOemNo3ForPrimary || '-' }}</div>
-              <!-- V2(2026-08-24): 主图尺寸标注开关 — 开启后详情页在该图上叠加 D1 x H1 标注线 -->
-              <div class="flex items-center justify-between mt-1">
-                <span class="text-xs text-muted">{{ t('admin.productformview.overlay_dimension') }}</span>
-                <el-switch
-                  :model-value="!!images[1].showDimension"
-                  size="small"
-                  @change="(v: any) => toggleDimension(1, 'primary', v)"
-                />
-              </div>
-              <el-button text type="danger" size="small" @click="removePrimaryImage" class="mt-1 w-full">{{ t('admin.productformview.delete_main_image') }}</el-button>
+            <div v-if="pendingPrimaryPreview" class="mb-2">
+              <img :src="pendingPrimaryPreview" class="w-full h-32 object-contain bg-[var(--color-bg-hover)]" />
+              <div class="text-xs text-muted mt-1">OEM NO 1: {{ form.oem2 || '-' }}</div>
+              <el-button text type="danger" size="small" @click="clearPrimaryImage" class="mt-1 w-full">{{ t('admin.productformview.delete_main_image') }}</el-button>
             </div>
             <div v-else>
-              <input type="file" accept="image/*" @change="uploadPrimaryImage" class="text-xs" />
-              <!-- 改进 3.1: 主图上传进度条 -->
-              <el-progress
-                v-if="uploadingSlot === 'primary'"
-                :percentage="uploadProgress"
-                :stroke-width="6"
-                :status="uploadProgress >= 100 ? 'success' : ''"
-                class="mt-2"
-              />
+              <input type="file" accept="image/*" @change="stagePrimaryImage" class="text-xs" />
             </div>
           </div>
 
-          <!-- 详情图区: 按 MR.1 共享, slot 2-6 -->
+          <!-- 详情图区: slot 2-6 -->
           <div class="hairline p-3">
-          <div class="text-sm font-medium mb-2">{{ t('admin.productformview.detail_image_title') }}</div>
+            <div class="text-sm font-medium mb-2">{{ t('admin.productformview.detail_image_title') }}</div>
             <div class="grid grid-cols-3 gap-3">
               <!-- 🔧 fix(审查): 动态槽位 (detailSlots = 已占用 + 1 个可添加) -->
               <div v-for="slot in detailSlots" :key="slot" class="hairline p-2">
                 <div class="text-xs text-muted mb-1">Slot {{ slot }}</div>
-                <div v-if="images[slot] || pendingDetailPreviews[slot]" class="mb-2">
-                  <img :src="images[slot]?.imageUrl || pendingDetailPreviews[slot]" class="w-full h-24 object-contain bg-[var(--color-bg-hover)]" />
-                  <!-- V2(2026-08-24): 详情图尺寸标注开关 (预留, 主图生效) -->
-                  <div class="flex items-center justify-between mt-1">
-                    <span class="text-xs text-muted">{{ t('admin.productformview.dimension_line') }}</span>
-                    <el-switch
-                      :model-value="!!images[slot].showDimension"
-                      size="small"
-                      @change="(v: any) => toggleDimension(slot, 'detail', v)"
-                    />
-                  </div>
-                  <el-button text type="danger" size="small" @click="removeDetailImage(slot)" class="mt-1 w-full">{{ t('common.delete') }}</el-button>
+                <div v-if="pendingDetailPreviews[slot]" class="mb-2">
+                  <img :src="pendingDetailPreviews[slot]" class="w-full h-24 object-contain bg-[var(--color-bg-hover)]" />
+                  <el-button text type="danger" size="small" @click="clearDetailImage(slot)" class="mt-1 w-full">{{ t('common.delete') }}</el-button>
                 </div>
-            <div v-else>
-                  <input type="file" accept="image/*" @change="uploadDetailImage(slot, $event)" class="text-xs" />
-                  <!-- 改进 3.1: 详情图上传进度条 -->
-                  <el-progress
-                    v-if="uploadingSlot === `detail-${slot}`"
-                    :percentage="uploadProgress"
-                    :stroke-width="6"
-                    :status="uploadProgress >= 100 ? 'success' : ''"
-                    class="mt-1"
-                  />
+                <div v-else>
+                  <input type="file" accept="image/*" @change="stageDetailImage(slot, $event)" class="text-xs" />
                 </div>
               </div>
             </div>

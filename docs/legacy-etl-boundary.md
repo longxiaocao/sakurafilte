@@ -24,3 +24,10 @@
   - 禁止对已有 catalog 数据的生产库调用 legacy ETL；生产迁移/补数一律走 `staging -> clean -> catalog`。
   - 如历史运维任务必须调用，调用前备份、调用后执行 `scripts/check-catalog-public-consistency.sh` 只读巡检并人工核对差异；出现分叉时以 catalog 为准修复 public 投影。
 - 写边界由 `frontend/tests/unit/catalog-write-boundary.test.ts` 的 ADR #67 守卫锁死：xref 管理端点不得再出现直接写 `public.cross_references` 的 DML，legacy ETL 端点必须保留鉴权与限流，正式导入链路（`StagingImportService` / `StagingCleanService` / `OemCatalogPublishService`）不得引用 `EtlImportService`。
+
+## 旧写面收口（2026-12-30，ADR #69 阶段 D-2）
+
+- 旧产品写端点与旧图片写端点已下线：`POST /api/admin/products`、`PUT /api/admin/products/{id}`、`DELETE /api/admin/products/{id}`、`POST /api/admin/products/{id}/restore`、`POST /api/admin/products/{mr1}/images/primary`、`POST /api/admin/products/{mr1}/images/detail`、`DELETE /api/admin/products/{mr1}/images/{imageRole}/{slot}`、`POST /api/admin/products/{mr1}/images/{imageRole}/{slot}/dimension`、`POST /api/admin/products/images/import-folder`（请求返回 405/404）。`AdminProductEndpoints` 只保留只读兼容端点（列表/搜索/对比/详情/历史/旧图片只读列表，策略 `ReadOnly`），写操作统一走 `/api/admin/oem-catalog/*`。
+- 前端旧产品表单路由 `/admin/products/new`、`/admin/products/:id/edit` 已退役并重定向到 `/admin/products`；`AdminProductFormView.vue` 仅作为「批量粘贴 → 未匹配行 → 快捷添加」弹窗内表单，只调用 `oemCatalogApi.create` 与 `oemCatalogApi.uploadImage`，不再引用旧写 API。
+- `AdminProductService` 写方法（`CreateAsync/UpdateAsync/DeleteAsync/RestoreAsync`）保留为领域逻辑与测试覆盖对象，但不再由 HTTP 暴露；`EtlImportService` 仍是唯一直接写 `public` 的兼容写入方（只写 public 投影、不反向写 catalog）。
+- 守卫：`frontend/tests/unit/catalog-write-boundary.test.ts` 的 ADR #69 用例锁死旧端点不可回归、旧路由仅重定向、列表页非目录行只提示只读。

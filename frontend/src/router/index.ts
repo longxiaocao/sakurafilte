@@ -1,10 +1,9 @@
 // Day 9: 路由
 //   /search                  — 前台产品搜索
 //   /products/:pn1/:pn2/:brand/:oem3 — V2 SEO URL (主要走后端 Razor SSR, SPA 路由仅作预览兜底)
-//   /admin/products          — 后台产品管理列表
-//   /admin/products/new      — 后台新增产品
-//   /admin/products/:id/edit — 后台编辑产品
-//   /admin/etl               — 后台 ETL 触发 + 进度
+//   /admin/products          — 后台产品管理列表（编辑走目录编辑抽屉）
+//   /admin/products/new、/admin/products/:id/edit — ADR #69 已退役，仅保留重定向到主列表
+//   /admin/etl               — 后台正式 OEM 目录导入 + 旧版 ETL 监控
 //
 // V2 Task 4.4: 移除 /product/:oem 路由 (交由后端 Razor SSR 处理 + /product/{oem} 301 重定向)
 //   浏览器访问 /product/{oem} 时, 后端 PublicProductController.LegacyRedirect 301 到新 SEO URL
@@ -115,17 +114,17 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/admin/AdminProductsView.vue'),
     meta: { title: '后台产品管理', requireAuth: true }
   },
+  // ADR #69（阶段 D-2）：旧产品表单路由已退役，产品创建仅走「批量粘贴 → 未匹配行 → 快捷添加」写 catalog，
+  //   编辑统一走目录编辑抽屉；旧书签重定向回主列表，不再挂载 AdminProductFormView 页面。
   {
     path: '/admin/products/new',
-    name: 'AdminProductNew',
-    component: () => import('@/views/admin/AdminProductFormView.vue'),
-    meta: { title: '新增产品', requireAuth: true }
+    redirect: '/admin/products',
+    meta: { title: '后台产品管理', requireAuth: true }
   },
   {
-    path: '/admin/products/:id/edit',
-    name: 'AdminProductEdit',
-    component: () => import('@/views/admin/AdminProductFormView.vue'),
-    meta: { title: '编辑产品', requireAuth: true }
+    path: '/admin/products/:id(\\d+)/edit',
+    redirect: '/admin/products',
+    meta: { title: '后台产品管理', requireAuth: true }
   },
   {
     path: '/admin/etl',

@@ -125,24 +125,25 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
   })
 
   it('快捷新建复用完整产品表单并保持 MR.1 为空且不可编辑', () => {
-    // 覆盖: AC-9 完整字段与图片在同一流程内
+    // 覆盖: AC-9 完整字段与图片在同一流程内；ADR #69 收口为仅嵌入模式且只写 catalog
     const dialog = admin.slice(admin.indexOf('v-model="quickAddVisible"'))
     expect(dialog).toContain('<AdminProductFormView')
-    expect(dialog).toContain('embedded')
     expect(dialog).toContain(':initial-oem="quickAddSourceOem"')
-    expect(form).toContain(':disabled="embedded && !isEdit"')
+    expect(dialog).not.toContain('embedded')
+    expect(form).toContain(':disabled="true"')
     expect(form).toContain("t('admin.productformview.mr1_pending')")
-    // 图片槽位随完整表单一起提供，不允许另开页面
-    expect(form).toContain('imageApi')
-    expect(form).toContain('images.value[1]')
+    // 图片槽位随完整表单一起提供（本地暂存 + 创建成功后上传 catalog），不另开页面
+    expect(form).toContain('pendingPrimaryPreview')
+    expect(form).toContain('pendingDetailPreviews')
+    expect(form).not.toContain('imageApi')
+    expect(form).not.toContain('props.embedded')
     // 基础信息即可保存：未填完的 xref 草稿行在提交前过滤，避免 DB NOT NULL 23502
     expect(form).toContain('validXrefs')
     // 快捷添加必须写入正式目录 catalog（主列表/批量查询/公开搜索同源），不能只写 legacy products
-    expect(form).toContain('props.embedded')
     expect(form).toContain('oemCatalogApi.create(payload')
     expect(form).toContain('oemCatalogApi.uploadImage(anchor')
     // 快捷添加界面只暴露 OEM 2，主锚点必须取界面可见值
-    expect(form).toContain('...(props.embedded ? { oemNo1: form.oem2 } : {})')
+    expect(form).toContain('oemNo1: form.oem2')
     expect(form).not.toContain('::placeholder')
   })
 

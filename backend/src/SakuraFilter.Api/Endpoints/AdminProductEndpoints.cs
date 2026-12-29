@@ -1,17 +1,16 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using SakuraFilter.Api.DTOs;
 using SakuraFilter.Api.Extensions;
 using SakuraFilter.Api.Services;
 using SakuraFilter.Core.DTOs;
-using SakuraFilter.Infrastructure.Data;
 
 namespace SakuraFilter.Api.Endpoints;
 
 /// <summary>
-/// 后台产品管理端点 (admin 角色)。
+/// 后台产品管理只读兼容端点 (admin 角色)。
+/// ADR #69（阶段 D-2）：旧版产品写端点（POST/PUT/DELETE/restore 及旧图片写端点）已下线，
+/// 产品创建/编辑/图片统一走 catalog 接口（/api/admin/oem-catalog/*）。
+/// 本文件只保留读端点（列表/搜索/对比/详情/历史/旧图片只读列表），供后台只读页与兼容调用方使用。
 /// </summary>
 public static class AdminProductEndpoints
 {
@@ -20,32 +19,9 @@ public static class AdminProductEndpoints
         // WHY: 权限细分 (user-manual.md: operator=产品增删改, viewer=只读浏览后台)。
         //      group 不设策略 (避免与端点级 RequireAuthorization AND 叠加导致 viewer 仍 403),
         //      各端点按角色单独声明: ReadOnly=admin/operator/viewer, Operator=admin/operator, Admin=仅 admin。
+        // ADR #69：旧写端点（POST / PUT /{id} / DELETE /{id} / POST /{id}/restore 与全部旧图片写端点）已下线，
+        //   产品创建统一走 POST /api/admin/oem-catalog/products，编辑走 /api/admin/oem-catalog/products/override/*。
         var group = app.MapGroup("/api/admin/products").WithTags("AdminProducts");
-
-        // 新增产品
-        group.MapPost("/", async (ProductFormDto form, AdminProductService svc, HttpContext ctx, CancellationToken ct) =>
-        {
-            try
-            {
-                var user = ResolveUser(ctx);
-                var p = await svc.CreateAsync(form, user, ct);
-                return Results.Created($"/api/admin/products/{p.Id}", p);
-            }
-            catch (DbUpdateException ex) when (
-                ex.InnerException is PostgresException pgEx && pgEx.SqlState == "23505")
-            {
-                return Results.Conflict(new ProblemDetails
-                {
-                    Title = "产品已存在",
-                    Status = StatusCodes.Status409Conflict,
-                    Detail = $"OEM 号已存在: {pgEx.Detail}"
-                });
-            }
-            catch (InvalidOperationException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-            catch (ArgumentException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-        })
-        .WithSummary("后台创建产品 (含 cross-references + machine-applications 嵌套创建)").WithName("AdminCreateProduct")
-        .RequireAuthorization("Operator");
 
         // 列表
         group.MapGet("/", async (
@@ -132,218 +108,13 @@ public static class AdminProductEndpoints
         .WithSummary("后台产品详情 (含全部字段, 不排除下架)").WithName("AdminGetProduct")
         .RequireAuthorization("ReadOnly");
 
-        // 更新
-        group.MapPut("/{id:long}", async (long id, ProductFormDto form, AdminProductService svc, HttpContext ctx, CancellationToken ct) =>
-        {
-            try
-            {
-                var user = ResolveUser(ctx);
-                var p = await svc.UpdateAsync(id, form, user, ct);
-                return Results.Ok(p);
-            }
-            catch (DbUpdateException ex) when (
-                ex.InnerException is PostgresException pgEx && pgEx.SqlState == "23505")
-            {
-                return Results.Conflict(new ProblemDetails
-                {
-                    Title = "产品已存在",
-                    Status = StatusCodes.Status409Conflict,
-                    Detail = $"OEM 号已存在: {pgEx.Detail}"
-                });
-            }
-            catch (InvalidOperationException ex) when (ex.Message.Contains("已被其他用户修改") || ex.Message.Contains("lost update"))
-            {
-                return Results.Conflict(new ProblemDetails
-                {
-                    Title = "数据已被修改",
-                    Status = StatusCodes.Status409Conflict,
-                    Detail = ex.Message
-                });
-            }
-            catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-            catch (InvalidOperationException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-            catch (ArgumentException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-        })
-        .WithSummary("后台更新产品 (xmin 乐观锁, 409 冲突)").WithName("AdminUpdateProduct")
-        .RequireAuthorization("Operator");
+        // ADR #69: 旧 PUT /{id} 写端点已下线；产品编辑统一走 /api/admin/oem-catalog/products/override/*
 
-        // 软删除
-        group.MapDelete("/{id:long}", async (long id, AdminProductService svc, HttpContext ctx, CancellationToken ct) =>
-        {
-            try
-            {
-                var user = ResolveUser(ctx);
-                await svc.DeleteAsync(id, user, ct);
-                return Results.Ok(new { id, discontinued = true });
-            }
-            catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-            catch (InvalidOperationException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-        })
-        .WithSummary("后台软删除产品 (is_discontinued=true, 保留历史)").WithName("AdminDeleteProduct")
-        .RequireAuthorization("Operator");
 
-        // 恢复
-        group.MapPost("/{id:long}/restore", async (long id, AdminProductService svc, HttpContext ctx, CancellationToken ct) =>
-        {
-            try
-            {
-                var user = ResolveUser(ctx);
-                await svc.RestoreAsync(id, user, ct);
-                return Results.Ok(new { id, restored = true });
-            }
-            catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-            catch (InvalidOperationException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-        })
-        .WithSummary("后台恢复已下架产品 (is_discontinued=false)").WithName("AdminRestoreProduct")
-        .RequireAuthorization("Operator");
-
-        // V2 Task 3.2.5/3.2.8: 旧端点 POST /{id}/images/{slot} 拆为两个分层端点
-        //   - POST /{mr1}/images/primary?oemNo3=...  (主图, slot=1)
-        //   - POST /{mr1}/images/detail?slot=2       (详情图, slot 2-6)
-        //   WHY 拆分: 主图按 OEM 3 命名 + 唯一约束 (OEM 3 维度), 详情图按 MR.1 共享 + 唯一约束 (MR.1 + slot 维度)
-        //             两者校验逻辑差异大, 拆分后签名清晰, 前端 UI 也分层
-
-        // V2 主图上传
-        group.MapPost("/{mr1}/images/primary", async (
-            string mr1, [FromQuery(Name = "oemNo3")] string oemNo3,
-            HttpRequest req, AdminProductImageService svc, HttpContext ctx, CancellationToken ct,
-            [FromQuery(Name = "showDimension")] bool showDimension = false) =>
-        {
-            if (string.IsNullOrWhiteSpace(oemNo3))
-                return Results.BadRequest(new { error = "oemNo3 参数必填 (主图关联的 OEM 3)" });
-            if (!req.HasFormContentType) return Results.BadRequest(new { error = "需 multipart/form-data" });
-            var form = await req.ReadFormAsync(ct);
-            var file = form.Files.GetFile("file");
-            if (file == null) return Results.BadRequest(new { error = "缺 file 字段" });
-            var user = ResolveUser(req, ctx);
-            try
-            {
-                using var stream = file.OpenReadStream();
-                // V2: slot=1 固定 (主图), imageRole="primary"; showDimension 控制详情页尺寸标注线
-                var img = await svc.UploadAsync(mr1, "primary", oemNo3, 1, stream, file.ContentType ?? "image/jpeg", user, ct, showDimension);
-                return Results.Ok(img);
-            }
-            catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-            catch (InvalidOperationException ex) when (ex.Message.Contains("图片超过最大尺寸") || ex.Message.Contains("超过最大"))
-            {
-                return Results.Problem(
-                    detail: ex.Message,
-                    statusCode: StatusCodes.Status413RequestEntityTooLarge,
-                    title: "Payload Too Large");
-            }
-            catch (InvalidOperationException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-            // 🔧 fix (联调发现真实业务 bug): 并发上传同 slot 触发 23505 unique_violation
-            //   原代码仅捕获 KeyNotFoundException/InvalidOperationException, DbUpdateException 落到 500 兜底
-            //   AdminProductImageService.UploadAsync 注释 (L181) 明确说"并发竞态第二个会撞 23505 → 409 ERR_DB_CONFLICT"
-            //   但实际未实现, E2E real-optimistic-lock 用例 4 验证时返回 500 而非 409
-            //   修复: 显式捕获 DbUpdateException, 走 ProblemDetailsFactory 映射为 409 ERR_DB_CONFLICT
-            catch (DbUpdateException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-        })
-        .WithSummary("V2 上传主图 (slot=1, 按 OEM 3 命名, 唯一约束 uq_product_images_primary)")
-        .WithName("AdminUploadPrimaryImage")
-        .RequireAuthorization("Operator")
-        .DisableAntiforgery();
-
-        // V2 详情图上传
-        group.MapPost("/{mr1}/images/detail", async (
-            string mr1, [FromQuery(Name = "slot")] int slot,
-            HttpRequest req, AdminProductImageService svc, HttpContext ctx, CancellationToken ct,
-            [FromQuery(Name = "showDimension")] bool showDimension = false) =>
-        {
-            if (slot < 2 || slot > 6) return Results.BadRequest(new { error = "详情图 slot 必须在 2-6 之间" });
-            if (!req.HasFormContentType) return Results.BadRequest(new { error = "需 multipart/form-data" });
-            var form = await req.ReadFormAsync(ct);
-            var file = form.Files.GetFile("file");
-            if (file == null) return Results.BadRequest(new { error = "缺 file 字段" });
-            var user = ResolveUser(req, ctx);
-            try
-            {
-                using var stream = file.OpenReadStream();
-                // V2: imageRole="detail", slot 2-6; showDimension 预留
-                var img = await svc.UploadAsync(mr1, "detail", null, (short)slot, stream, file.ContentType ?? "image/jpeg", user, ct, showDimension);
-                return Results.Ok(img);
-            }
-            catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-            catch (InvalidOperationException ex) when (ex.Message.Contains("图片超过最大尺寸") || ex.Message.Contains("超过最大"))
-            {
-                return Results.Problem(
-                    detail: ex.Message,
-                    statusCode: StatusCodes.Status413RequestEntityTooLarge,
-                    title: "Payload Too Large");
-            }
-            catch (InvalidOperationException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-            // 🔧 fix (联调发现真实业务 bug): 详情图并发上传同 slot 撞 23505, 显式捕获 DbUpdateException → 409
-            catch (DbUpdateException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-        })
-        .WithSummary("V2 上传详情图 (slot 2-6, 按 MR.1 命名, 唯一约束 uq_product_images_detail_slot)")
-        .WithName("AdminUploadDetailImage")
-        .RequireAuthorization("Operator")
-        .DisableAntiforgery();
-
-        // V2 删除产品图 (按 mr1 + imageRole + slot)
-        group.MapDelete("/{mr1}/images/{imageRole}/{slot:int}", async (
-            string mr1, string imageRole, int slot,
-            AdminProductImageService svc, HttpContext ctx, CancellationToken ct) =>
-        {
-            if (imageRole != "primary" && imageRole != "detail")
-                return Results.BadRequest(new { error = "imageRole 必须为 primary 或 detail" });
-            if (imageRole == "primary" && slot != 1) return Results.BadRequest(new { error = "主图 slot 必须为 1" });
-            if (imageRole == "detail" && (slot < 2 || slot > 6)) return Results.BadRequest(new { error = "详情图 slot 必须在 2-6 之间" });
-            try
-            {
-                await svc.DeleteAsync(mr1, imageRole, (short)slot, ct);
-                return Results.Ok(new { mr1, imageRole, slot, deleted = true });
-            }
-            catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-            catch (InvalidOperationException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-        })
-        .WithName("AdminDeleteProductImage")
-        .RequireAuthorization("Operator");
-
-        // V2(2026-08-24): 切换图片尺寸标注开关 (show_dimension), 不重传图片文件
-        //   管理后台逐图开启"叠加长宽高标注线", 详情页 primary 主图据此渲染 SVG 尺寸线
-        group.MapPost("/{mr1}/images/{imageRole}/{slot:int}/dimension", async (
-            string mr1, string imageRole, int slot,
-            [FromBody] SetDimensionRequest? body,
-            AdminProductImageService svc, HttpContext ctx, CancellationToken ct) =>
-        {
-            if (imageRole != "primary" && imageRole != "detail")
-                return Results.BadRequest(new { error = "imageRole 必须为 primary 或 detail" });
-            if (imageRole == "primary" && slot != 1) return Results.BadRequest(new { error = "主图 slot 必须为 1" });
-            if (imageRole == "detail" && (slot < 2 || slot > 6)) return Results.BadRequest(new { error = "详情图 slot 必须在 2-6 之间" });
-            try
-            {
-                var img = await svc.SetShowDimensionAsync(mr1, imageRole, (short)slot, body?.ShowDimension ?? false, ct);
-                return Results.Ok(img);
-            }
-            catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-            catch (InvalidOperationException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-        })
-        .WithName("AdminSetImageDimension")
-        .DisableAntiforgery();
-
-        // V2 列出产品图 (按 mr1)
         group.MapGet("/{mr1}/images", async (string mr1, AdminProductImageService svc, CancellationToken ct) =>
             Results.Ok(await svc.ListAsync(mr1, ct)))
         .WithName("AdminListProductImages")
         .RequireAuthorization("ReadOnly");
-
-        group.MapPost("/images/import-folder", async (
-            ImageFolderImportRequest body, AdminProductImageService svc, HttpContext ctx, CancellationToken ct) =>
-        {
-            if (string.IsNullOrWhiteSpace(body.FolderPath))
-                return Results.BadRequest(new { error = "folderPath 不能为空" });
-            try
-            {
-                var result = await svc.ImportFolderAsync(body.FolderPath, ResolveUser(ctx), ct);
-                return Results.Ok(result);
-            }
-            catch (ArgumentException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
-            catch (DirectoryNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
-        })
-        .WithSummary("按 OEM3-1 与 MR1-2..6 文件名批量导入图片")
-        .WithName("AdminImportProductImages")
-        .RequireAuthorization("Operator");
 
         // 变更历史
         group.MapGet("/{id:long}/history", async (
@@ -385,16 +156,4 @@ public static class AdminProductEndpoints
 
         return app;
     }
-
-    private static string ResolveUser(HttpContext ctx) =>
-        ctx.User.FindFirst(ClaimTypes.NameIdentifier)?.Value
-        ?? ctx.User.FindFirst("sub")?.Value
-        ?? ctx.Request.Headers["X-User"].FirstOrDefault()
-        ?? "system";
-
-    private static string ResolveUser(HttpRequest req, HttpContext ctx) =>
-        ctx.User.FindFirst(ClaimTypes.NameIdentifier)?.Value
-        ?? ctx.User.FindFirst("sub")?.Value
-        ?? req.Headers["X-User"].FirstOrDefault()
-        ?? "system";
 }

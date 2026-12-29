@@ -24,14 +24,54 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
     expect(adminView).not.toContain('adminProductApi.remove(')
   })
 
-  it('嵌入模式快捷添加写 catalog；非嵌入旧版表单保留兼容（待退役旧写入）', () => {
-    expect(formView).toContain('props.embedded')
+  it('ADR #69 阶段 D-2：快捷添加只写 catalog；旧产品写端点、旧图片写端点与旧表单路由已下线', () => {
+    const endpoints = read('../backend/src/SakuraFilter.Api/Endpoints/AdminProductEndpoints.cs')
+    const apiCode = endpoints.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+    const router = read('src/router/index.ts')
+
+    // 表单组件：只调目录创建/上传，不再引用旧写 API、旧图片 API 或编辑态
     expect(formView).toContain('await oemCatalogApi.create(payload, \'admin\')')
-    expect(formView).toContain('await adminProductApi.create(payload, \'admin\')')
-    expect(formView).toContain('await adminProductApi.update(productId.value!')
+    expect(formView).toContain('await oemCatalogApi.uploadImage(anchor')
     // 以界面可见的 OEM 2 作为主锚点，避免改号后仍按原粘贴值落库
     expect(formView).toContain('oemNo1: form.oem2')
+    expect(formView).toContain('validXrefs')
+    expect(formView).not.toContain('adminProductApi')
+    expect(formView).not.toContain('imageApi')
+    expect(formView).not.toContain('props.embedded')
+    expect(formView).not.toContain('isEdit')
+
+    // API 契约层：旧写方法与整个 imageApi 已删除，只保留只读查询；目录写接口仍在
+    const adminApiBlock = api.slice(api.indexOf('export const adminProductApi = {'), api.indexOf('// ===== V2 Task 2.2.7'))
+    expect(adminApiBlock).toContain('search(')
+    expect(adminApiBlock).toContain('get(')
+    expect(adminApiBlock).not.toMatch(/\b(?:create|update|discontinue|restore)\s*\(/)
+    expect(api).not.toContain('export const imageApi')
     expect(api).toContain("http.post('/admin/oem-catalog/products'")
+    expect(api).toContain('/admin/oem-catalog/products/images/')
+
+    // 后端：旧产品写端点与旧图片写端点全部移除，只读端点保留
+    expect(apiCode).not.toMatch(/group\.MapPost\("\/"/)
+    expect(apiCode).not.toContain('group.MapPut(')
+    expect(apiCode).not.toContain('group.MapDelete(')
+    expect(apiCode).not.toContain('images/primary')
+    expect(apiCode).not.toContain('images/detail')
+    expect(apiCode).not.toContain('/dimension')
+    expect(apiCode).not.toContain('import-folder')
+    expect(apiCode).not.toContain('/restore')
+    expect(apiCode).toContain('group.MapGet("/"')
+    expect(apiCode).toContain('group.MapGet("/search"')
+    expect(apiCode).toContain('RequireAuthorization("ReadOnly")')
+
+    // 路由：旧表单路由退役为回主列表重定向，不再挂载 AdminProductFormView
+    expect(router).toContain("path: '/admin/products/new'")
+    expect(router).toContain("path: '/admin/products/:id(\\\\d+)/edit'")
+    expect(router).not.toContain("import('@/views/admin/AdminProductFormView.vue')")
+    expect(router).not.toContain('AdminProductNew')
+    expect(router).not.toContain('AdminProductEdit')
+
+    // 产品列表页：旧版非目录行只提示只读说明，不再跳旧编辑路由
+    expect(adminView).not.toContain("router.push(`/admin/products/${row.id}/edit`)")
+    expect(adminView).toContain("t('admin.productsview.string.legacy_product_readonly')")
   })
 
   it('catalog 侧所有写入口同事务同步 public 与 Meili 派生层', () => {

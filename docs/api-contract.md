@@ -196,18 +196,16 @@ GET /api/public/by-type
 
 ### 4.1 产品 CRUD
 
+> **ADR #69（阶段 D-2）**：旧版产品写端点 `POST /api/admin/products`、`PUT /api/admin/products/{id}`、`DELETE /api/admin/products/{id}`、`POST /api/admin/products/{id}/restore` 已下线（请求返回 404/405）。产品创建统一走 `POST /api/admin/oem-catalog/products`（后台产品管理「批量粘贴 → 未匹配行 → 快捷添加」唯一入口），产品编辑统一走 `/api/admin/oem-catalog/products/override/*` 等目录端点。本节仅保留只读兼容端点：
+
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| `POST` | `/api/admin/products` | 新增产品 |
 | `GET` | `/api/admin/products` | 产品列表（分页） |
 | `GET` | `/api/admin/products/search` | 后台搜索（含 ILike + EscapeLikePattern） |
 | `POST` | `/api/admin/products/compare` | 产品对比 |
 | `GET` | `/api/admin/products/{id}` | 产品详情 |
-| `PUT` | `/api/admin/products/{id}` | 更新产品 |
-| `DELETE` | `/api/admin/products/{id}` | 软删除（`is_discontinued = true`，非幂等：重复删除返回 409 + `InvalidOperationException`） |
-| `POST` | `/api/admin/products/{id}/restore` | 恢复下架产品（非幂等：重复恢复返回 409 + `InvalidOperationException`） |
 
-**ProductFormDto 请求体**（13 字段长度校验，P2-2 修复）：
+**ProductFormDto 请求体**（13 字段长度校验，P2-2 修复；目录创建端点 `POST /api/admin/oem-catalog/products` 沿用该结构，`oemNo1` 由目录端点写入）：
 
 ```json
 {
@@ -232,11 +230,11 @@ GET /api/public/by-type
 
 ### 4.2 产品图片
 
+> **ADR #69（阶段 D-2）**：旧图片写端点（`POST /{mr1}/images/primary`、`POST /{mr1}/images/detail`、`DELETE /{mr1}/images/{imageRole}/{slot}`、`POST /{mr1}/images/{imageRole}/{slot}/dimension`、`POST /images/import-folder`）已下线。目录图片统一走 `/api/admin/oem-catalog/products/images/{oemNo1}`（`POST` 上传，`?slot=` 1 主图 / 2-6 详情图；`DELETE` 删除；`GET` 列表）。
+
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| `POST` | `/api/admin/products/{id}/images/{slot}` | 上传图片（slot 1-6） |
-| `DELETE` | `/api/admin/products/{id}/images/{slot}` | 删除图片 |
-| `GET` | `/api/admin/products/{id}/images` | 查询所有图片 |
+| `GET` | `/api/admin/products/{mr1}/images` | 查询旧兼容图片列表（只读） |
 | `GET` | `/api/admin/products/{id}/history` | 变更历史 |
 
 ### 4.3 ETL 任务管理
