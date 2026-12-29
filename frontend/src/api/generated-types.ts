@@ -293,6 +293,12 @@ export interface OemBrandUpdateRequest {
   sortOrder?: number | null
 }
 
+export interface OemImportJobRequest {
+  specsUploadId?: string | null
+  oemNumbersUploadId?: string | null
+  applicationsUploadId?: string | null
+}
+
 export interface OemMr1MappingRequest {
   mr1?: string | null
   changeReason?: string | null
@@ -554,4 +560,4 @@ export interface XrefReorderRequest {
   oemBrand?: string | null
   items?: XrefReorderItem[] | null
 }
-// 共生成 74 个 interface (跳过 1 个框架内置 schema)
+// 共生成 75 个 interface (跳过 1 个框架内置 schema)
