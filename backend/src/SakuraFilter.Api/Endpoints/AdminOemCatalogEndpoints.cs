@@ -808,7 +808,9 @@ public static class AdminOemCatalogEndpoints
                            'seal_material', o.override_values->'sealingMaterial',
                            'efficiency_1', o.override_values->'efficiency1', 'efficiency_2', o.override_values->'efficiency2')),
                        p.spec_conflict_field_count, p.source_batch_id, p.created_at, p.updated_at,
-                       o.override_values, o.xmin::text, o.updated_at,
+                       -- WHY 与 apply_oem_product_override 的 v_actual 保持同一口径：无覆盖行时返回产品行 xmin，
+                       --   否则首次编辑拿到 null rowVersion，两个管理员并发首改会双双成功、后写静默覆盖前写。
+                       o.override_values, COALESCE(o.xmin, p.xmin)::text, o.updated_at,
                        (SELECT COUNT(*) FROM catalog.oem_cross_references x WHERE x.oem_product_id = p.id),
                        (SELECT COUNT(*) FROM catalog.oem_machine_applications a WHERE a.oem_product_id = p.id),
                        (SELECT m.mr1 FROM catalog.oem_mr1_mappings m

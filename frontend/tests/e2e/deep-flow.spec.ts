@@ -316,17 +316,21 @@ test.describe('v30-22 深度 E2E: 产品管理', () => {
     await page.screenshot({ path: 'test-results/deep-admin-products.png' })
   })
 
-  test('6.2 新增产品表单加载 + 必填字段', async ({ page }) => {
+  test('6.2 产品管理目录编辑抽屉加载 + 字段', async ({ page }) => {
+    // ADR #64: 产品编辑已收敛到主列表抽屉（原 /admin/products/new 表单路由待退役）
     await injectAdminToken(page)
-    await page.goto(`${BASE}/admin/products/new`, { waitUntil: 'domcontentloaded', timeout: 20000 })
-    await page.waitForSelector('.el-form, form, .el-input', { timeout: 10000 })
-    // 等待表单异步渲染完成 (字典数据加载后 MR.1/OEM2 等 el-input 才挂载)
-    await page.waitForSelector('.el-input', { timeout: 8000 })
-    // MR.1 目前可选，不能依赖 Element Plus 的 is-required class；用稳定业务标签验证表单已挂载。
-    await expect(page.locator('.el-form-item').filter({ hasText: 'MR.1' }).first()).toBeVisible({ timeout: 10000 })
-    const inputCount = await page.locator('.el-input, input').count()
-    expect(inputCount).toBeGreaterThanOrEqual(3)
-    await page.screenshot({ path: 'test-results/deep-admin-product-form.png' })
+    await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 20000 })
+    await page.waitForSelector('.el-table, .el-input, .el-empty', { timeout: 15000 })
+    const editBtn = page.getByRole('button', { name: '编辑' }).first()
+    await expect(editBtn).toBeVisible({ timeout: 15000 })
+    await editBtn.click()
+    const drawer = page.getByTestId('catalog-edit-drawer')
+    await expect(drawer).toBeVisible({ timeout: 15000 })
+    // 抽屉加载目录详情后渲染基础信息表单（OEM 2 输入 + 保存覆盖值按钮）
+    const oem2Input = drawer.locator('.el-form-item').filter({ hasText: 'OEM 2' }).locator('input').first()
+    await expect(oem2Input).toBeVisible({ timeout: 15000 })
+    await expect(drawer.getByRole('button', { name: '保存覆盖值' })).toBeVisible()
+    await page.screenshot({ path: 'test-results/deep-admin-catalog-drawer.png' })
   })
 })
 

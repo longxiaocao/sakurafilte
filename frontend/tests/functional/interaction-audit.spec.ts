@@ -239,7 +239,9 @@ test.describe('交互深度审计', () => {
   test('表单空提交给出可读校验, 不静默失败', async ({ page }) => {
     test.setTimeout(240000)
     const issues: string[] = []
-    const FORM_PAGES = ['/admin/products/new', '/admin/site-content', '/login']
+    // ADR #64: 产品编辑改为 /admin/products 主列表内的目录编辑抽屉（非独立路由表单），
+    //   空提交校验路径由 /admin/site-content 与 /login 覆盖
+    const FORM_PAGES = ['/admin/site-content', '/login']
 
     for (const path of FORM_PAGES) {
       await injectAdminAuth(page, adminAuth)
@@ -363,16 +365,17 @@ test.describe('交互深度审计', () => {
 
     // ⚠️ 列表里的"编辑"打开的是 el-drawer (URL 不变, 不产生历史记录),
     //   用它做 goBack 会把整个应用退出 → 白屏。必须用真正的路由跳转。
-    await page.goto(`${BASE}/admin/products/1/edit`, { waitUntil: 'domcontentloaded' })
+    // ADR #64: 旧 /admin/products/:id/edit 表单路由待退役，改用真实路由 /admin/oem-catalog 验证后退恢复。
+    await page.goto(`${BASE}/admin/oem-catalog`, { waitUntil: 'domcontentloaded' })
     await page.waitForTimeout(1800)
-    const editUrl = page.url()
+    const detailUrl = page.url()
 
     await page.goBack({ waitUntil: 'domcontentloaded' })
     await page.waitForTimeout(1800)
 
     const bodyText = (await page.locator('body').innerText()).trim()
     if (bodyText.length < 10) {
-      issues.push(`后退后白屏 (从 ${editUrl} 返回列表)`)
+      issues.push(`后退后白屏 (从 ${detailUrl} 返回列表)`)
     }
     if (new URL(page.url()).pathname !== '/admin/products') {
       issues.push(`后退后未回到列表页, 当前 ${new URL(page.url()).pathname}`)

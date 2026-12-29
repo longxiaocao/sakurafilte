@@ -40,6 +40,8 @@ public sealed class CatalogManualOverrideContractTests
         source.Should().Contain("/products/override/{**oemNo1}");
         source.Should().Contain("catalog.apply_oem_product_override");
         source.Should().Contain("CATALOG_OVERRIDE_CONFLICT");
+        // 无覆盖行的产品也必须返回可比较的 rowVersion（产品行 xmin），否则首次覆盖无乐观锁保护
+        source.Should().Contain("COALESCE(o.xmin, p.xmin)::text");
         source.Should().Contain("LEFT JOIN catalog.oem_product_overrides");
         source.Should().Contain("overrideValues");
         source.Should().Contain("SELECT id FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@oem_no_1)");

@@ -1258,7 +1258,9 @@ export const oemCatalogApi = {
     return http.put(`/admin/oem-catalog/products/mr1/${encodeURIComponent(oemNo1)}`, data).then(() => undefined)
   },
   updateOverride(oemNo1: string, data: { values: Record<string, string | null>; rowVersion?: string | null; changeReason?: string | null }): Promise<{ oemNo1: string; rowVersion: string; values: Record<string, unknown> }> {
-    return http.put(`/admin/oem-catalog/products/override/${encodeURIComponent(oemNo1)}`, data).then((r) => r.data)
+    // 409 并发冲突由目录编辑抽屉展示单条业务提示（cat_override_conflict），
+    // 抑制拦截器通用弹窗，避免同一次冲突弹出「资源已存在 (冲突)」+「目录已被其他用户修改」两条。
+    return http.put(`/admin/oem-catalog/products/override/${encodeURIComponent(oemNo1)}`, data, { suppressConflictToast: true }).then((r) => r.data)
   },
   listImages(oemNo1: string): Promise<import('./types').OemCatalogImage[]> {
     return http.get(`/admin/oem-catalog/products/images/${encodeURIComponent(oemNo1)}`).then((r) => r.data)

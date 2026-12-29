@@ -40,7 +40,7 @@ const PAGES = [
   '/contact',
   '/login',
   '/admin/products',
-  '/admin/products/new',
+  // ADR #64: 产品编辑已收敛到主列表内的目录编辑抽屉，旧 /admin/products/new 路由不再纳入审计
   '/admin/users',
   '/admin/etl',
   '/admin/ops',

@@ -62,7 +62,8 @@ test.describe.serial('管理员模块串行回归（单次 JWT）', () => {
   })
 
   test('核心产品、搜索、目录模块', async ({ page }) => {
-    for (const path of ['/admin/products', '/admin/products/new', '/admin/oem-catalog', '/admin/oem-compare', '/admin/compare']) {
+    // ADR #64: 产品编辑收敛到目录编辑抽屉，旧 /admin/products/new 路由不再纳入回归
+    for (const path of ['/admin/products', '/admin/oem-catalog', '/admin/oem-compare', '/admin/compare']) {
       const result = await openAsAdmin(page, path)
       expect(result.errors, `${path} 页面异常`).toEqual([])
       expect(result.badResponses, `${path} 接口异常`).toEqual([])

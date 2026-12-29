@@ -24,7 +24,7 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
     expect(adminView).not.toContain('adminProductApi.remove(')
   })
 
-  it('嵌入模式快捷添加写 catalog；非嵌入旧版表单保留兼容（Perf/E2E 靶子）', () => {
+  it('嵌入模式快捷添加写 catalog；非嵌入旧版表单保留兼容（待退役旧写入）', () => {
     expect(formView).toContain('props.embedded')
     expect(formView).toContain('await oemCatalogApi.create(payload, \'admin\')')
     expect(formView).toContain('await adminProductApi.create(payload, \'admin\')')
@@ -50,7 +50,7 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
     expect(guardScript).not.toMatch(/\b(DELETE|UPDATE|INSERT|TRUNCATE|DROP|ALTER)\b/)
   })
 
-  it('目录编辑抽屉全字段回填（防止覆盖值被清空）且快捷添加 409 只弹一条提示', () => {
+  it('目录编辑抽屉全字段回填（防止覆盖值被清空）且快捷添加/覆盖保存 409 只弹一条提示', () => {
     // 抽屉提交全量 catalogEditForm，未回填的键会以 null 覆盖已有 override
     const editBlock = adminView.slice(adminView.indexOf('async function editProduct'), adminView.indexOf('async function viewHistory'))
     for (const field of ['productName1', 'type', 'oemBrand', 'oemNo3', 'oem2', 'mediaModel', 'sealingMaterial', 'efficiency1', 'efficiency2', 'remark']) {
@@ -58,11 +58,39 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
     }
     expect(editBlock).toContain("['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4', 'd7', 'd8', 'media']")
     expect(editBlock).toContain('catalogEditForm[key] = read(key)')
-    // 409 静默仅作用于 catalog 创建请求，不改动 legacy 乐观锁 E2E 的双提示行为
+    // 409 静默：catalog 创建与覆盖保存都由调用方展示业务提示，不改动 legacy 乐观锁行为
     expect(api).toContain("http.post('/admin/oem-catalog/products'")
     expect(api).toContain('suppressConflictToast: true')
+    expect(api).toMatch(/updateOverride\([\s\S]*?suppressConflictToast: true/)
     expect(httpUtil).toContain('suppressConflictToast?: boolean')
     expect(httpUtil).toContain('!(status === 409 && cfg?.suppressConflictToast)')
     expect(formView).toContain("ElMessage.error(t('admin.productformview.error.product_already_exists_please'))")
+    expect(adminView).toContain("error?.response?.data?.code === 'CATALOG_OVERRIDE_CONFLICT'")
+  })
+
+  it('乐观锁靶子已迁至 catalog 覆盖 rowVersion，审计用例不再访问旧产品表单路由', () => {
+    const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+    const lockSpec = read('tests/e2e/real-optimistic-lock.spec.ts')
+    const lockCode = stripComments(lockSpec)
+    // 靶子必须打 catalog 覆盖接口 + overrideRowVersion 冲突码，而不是旧 public.products xmin
+    expect(lockSpec).toContain('/api/admin/oem-catalog/products/override/')
+    expect(lockSpec).toContain('CATALOG_OVERRIDE_CONFLICT')
+    expect(lockSpec).toContain('overrideRowVersion')
+    expect(lockSpec).toContain('/api/admin/oem-catalog/products/images/')
+    expect(lockCode).not.toContain('/api/admin/products/')
+    expect(lockCode).not.toMatch(/\/admin\/products\/\$\{[^}]+\}\/edit/)
+
+    // CI 审计用例只允许保留产品管理主列表路由 /admin/products
+    const auditedSpecs = [
+      'tests/functional/full-route-audit.spec.ts',
+      'tests/functional/i18n-cjk-leak-audit.spec.ts',
+      'tests/functional/interaction-audit.spec.ts',
+      'tests/e2e/deep-flow.spec.ts',
+    ]
+    for (const spec of auditedSpecs) {
+      const code = stripComments(read(spec))
+      expect(code, `${spec} 仍访问旧产品表单路由`).not.toMatch(/\/admin\/products\/(?:new\b|\$\{[^}]+\}\/edit|\d+\/edit)/)
+      expect(code, `${spec} 仍访问旧产品写接口`).not.toMatch(/\/api\/admin\/products\/(?!search\b|compare\b)/)
+    }
   })
 })

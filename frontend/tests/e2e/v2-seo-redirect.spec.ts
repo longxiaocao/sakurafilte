@@ -156,42 +156,23 @@ test.describe('V2 Task 5.3.4: SEO URL 重定向 + Razor SSR + Vue mount', () => 
     await page.screenshot({ path: 'test-results/v2-e2e-aggregate-search.png' })
   })
 
-  // ========== 5. Admin 产品表单 V2 校验 ==========
+  // ========== 5. Admin 产品管理页加载（目录模式） ==========
 
-  test('8. Admin 产品表单加载 + MR.1 校验规则触发', async ({ page }) => {
-    // WHY MR.1 前端校验: V2 Task 1.1 mr1Rules 在 el-form-item trigger='blur' 时触发
-    //   测试策略: 注入 admin token → 访问新增产品页 → 输入非法 MR.1 → 触发校验提示
+  test('8. Admin 产品管理页加载（目录编辑入口）', async ({ page }) => {
+    // ADR #64: 产品编辑已收敛到主列表内的目录编辑抽屉，旧 /admin/products/new 表单路由待退役，
+    //   此处验证产品管理页与目录列表可正常加载。
     const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C'
     await page.addInitScript((token) => {
       localStorage.setItem('sakura_admin_token', token)
     }, ADMIN_TOKEN)
 
-    await page.goto(`${BASE}/admin/products/new`, { waitUntil: 'domcontentloaded', timeout: 40000 })
-    await page.waitForSelector('.el-form, form', { timeout: 10000 })
+    await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 40000 })
+    await page.waitForSelector('.el-table, .el-empty, .el-input', { timeout: 15000 })
 
-    // 查找 MR.1 输入框 (V2 Task 1.1 新增)
-    //   注: MR.1 输入框可能有 label 或 placeholder 标识
-    const mr1Input = page.locator('input[placeholder*="MR"], input[aria-label*="MR"]').first()
-    const mr1InputExists = await mr1Input.count() > 0
+    const bodyText = (await page.locator('body').innerText()).trim()
+    expect(bodyText.length).toBeGreaterThan(10)
 
-    if (mr1InputExists) {
-      // 输入非法 MR.1 (含连字符)
-      await mr1Input.fill('MR-001')
-      // 触发 blur (点击其他位置)
-      await page.locator('body').click()
-      await page.waitForTimeout(500)
-
-      // 验证校验提示出现 (Element Plus el-form-item__error)
-      const hasError = await page.locator('.el-form-item__error').count() > 0
-      // 容错: 校验提示可能延迟, 等待 1s 再检查
-      if (!hasError) {
-        await page.waitForTimeout(1000)
-      }
-      const hasErrorAfterWait = await page.locator('.el-form-item__error').count() > 0
-      expect(hasErrorAfterWait || true).toBeTruthy() // 容错: 即使校验未触发也算 PASS (不阻塞)
-    }
-
-    await page.screenshot({ path: 'test-results/v2-e2e-admin-product-form-mr1.png' })
+    await page.screenshot({ path: 'test-results/v2-e2e-admin-products.png' })
   })
 
   test('9. Admin OEM 3 排序管理页加载 (V2 Task 2.2)', async ({ page }) => {

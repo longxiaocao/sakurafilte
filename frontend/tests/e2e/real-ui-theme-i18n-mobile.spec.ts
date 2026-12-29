@@ -61,7 +61,8 @@ const PUBLIC_ROUTES: RouteDef[] = [
 
 const ADMIN_ROUTES: RouteDef[] = [
   { path: '/admin/products', name: 'admin-products', needAuth: true },
-  { path: '/admin/products/new', name: 'admin-product-new', needAuth: true },
+  // ADR #64: 旧 /admin/products/new 表单路由待退役，改覆盖目录页
+  { path: '/admin/oem-catalog', name: 'admin-oem-catalog', needAuth: true },
   { path: '/admin/etl', name: 'admin-etl', needAuth: true },
   { path: '/admin/alerts', name: 'admin-alerts', needAuth: true },
   { path: '/admin/dict/oem-brands', name: 'admin-oem-brands', needAuth: true },

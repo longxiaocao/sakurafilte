@@ -46,8 +46,9 @@ const ROUTES: Array<{ path: string; expectRedirect?: string }> = [
   //   /seo/ 才是真实用户点击路径。
   { path: '/admin' },
   { path: '/admin/products' },
-  { path: '/admin/products/new' },
-  { path: '/admin/products/33995/edit' },
+  // ADR #64: 旧 /admin/products/new 与 /admin/products/:id/edit 表单路由已从审计清单移除，
+  //   产品编辑统一走 /admin/products 主列表内的目录编辑抽屉（交互与字段由 deep-flow、
+  //   admin-oem-catalog-edit-images 与目录写边界契约覆盖），不再为待退役旧路由保留审计项。
   { path: '/admin/etl' },
   { path: '/admin/perf' },
   { path: '/admin/ops' },
@@ -119,10 +120,9 @@ async function auditRoute(
       issues.push({ route, kind: 'REDIRECT', detail: `被重定向到 /login (鉴权/守卫异常)` })
     }
 
-    // fix(2026-12-16): /admin/products/:id/edit 在 Element Plus 大表单下
-    //   locator('body').innerText() 会卡在 Playwright 可操作性等待 (10s 超时),
-    //   而 DOM 早已 ready、document.body.innerText 立即可读 (实测 186 字符)。
-    //   全路由审计只需读取整页文本, 用 evaluate 直取 DOM 避免定位器等待。
+    // 用 evaluate 直取 DOM innerText，避免大表格/抽屉页面在定位器可操作性等待上卡 10s 超时
+    //   （DOM 早已 ready 时 document.body.innerText 立即可读）。
+    //   全路由审计只需读取整页文本。
     const bodyText = (await page.evaluate(() => document.body?.innerText ?? '')).trim()
 
     // 3. 白屏

@@ -174,15 +174,23 @@ test.describe('P1-E2E-3 管理员产品管理流程 (用户视角)', () => {
     await expect(page.getByText('共 1 条')).toBeVisible()
   })
 
-  test('6. 新增产品表单加载', async ({ page }) => {
+  test('6. 产品管理目录编辑抽屉加载', async ({ page }) => {
+    // ADR #64: 旧 /admin/products/new 表单路由待退役；产品编辑统一走目录编辑抽屉
     await injectAdminToken(page)
-    await page.goto(`${BASE}/admin/products/new`, { waitUntil: 'domcontentloaded', timeout: 15000 })
-    // 等待表单加载
-    await page.waitForSelector('h1, .el-form, .el-input', { timeout: 10000 })
-    // 验证表单存在
-    const formCount = await page.locator('.el-form, form').count()
-    expect(formCount).toBeGreaterThanOrEqual(0)
-    // 截图
+    await page.route('**/api/admin/oem-catalog/product-management**', async (route) => {
+      await route.fulfill({ json: { page: 1, pageSize: 50, total: 1, items: [{ id: 0, isCatalog: true, oemNoDisplay: '6IOA 35/6', oemBrand: 'MANN', mr1: null, type: 'hydraulic', d1Mm: 80, updatedAt: '2026-09-28T00:00:00Z' }] } })
+    })
+    await page.route('**/api/admin/oem-catalog/products/6IOA%2035%2F6', async (route) => {
+      await route.fulfill({ json: { oemNo1: '6IOA 35/6', oemNo1Display: '6IOA 35/6', productNameCandidates: ['Hydraulic Filter'], specPayload: { d1: '80' }, overrideValues: {}, overrideRowVersion: '123' } })
+    })
+    await page.route('**/api/admin/oem-catalog/products/images/**', async (route) => {
+      await route.fulfill({ json: [] })
+    })
+    await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 15000 })
+    await page.getByRole('button', { name: '编辑' }).click()
+    const drawer = page.getByTestId('catalog-edit-drawer')
+    await expect(drawer).toBeVisible({ timeout: 10000 })
+    await expect(drawer.locator('.el-form-item').filter({ hasText: 'OEM 2' }).locator('input').first()).toBeVisible()
     await page.screenshot({ path: 'test-results/e2e-admin-product-form.png' })
   })
 

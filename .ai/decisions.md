@@ -1039,3 +1039,24 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 把低优先级优化拆成多个提交推送: 逐提交触发多轮 CI 与失败邮件噪音（ADR #62 已复盘）
 验证: 前端 `npm run build` 0 error；vitest unit+contract 全通过（含 `catalog-write-boundary.test.ts` 5/5、`admin-products-route-contract.test.ts` 4/4）；后端单测与集成测试全通过；生产真实浏览器截图检查目录编辑抽屉 OEM 字段回填与重复快捷添加 409 单提示；500 OEM 极端批量压力测试通过；只读一致性巡检 PASS；单提交推送后 CI 全绿。
 关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/views/admin/AdminProductFormView.vue, frontend/src/utils/http.ts, frontend/src/api/index.ts, frontend/tests/unit/catalog-write-boundary.test.ts, frontend/tests/e2e/real-optimistic-lock.spec.ts, .github/workflows/frontend-audit-regression.yml, docs/api-contract.md
+
+#64 双存储第三步阶段 A：乐观锁与 CI 审计迁至 catalog，修复目录覆盖 409 双提示与首次覆盖无锁 (2026-12-29)
+决策: 按 ADR #63 解除清单第 1、2 项推进第三步阶段 A，同时修复迁移靶子过程中暴露的两个真实缺陷，全部合并为单提交推送：①`AdminOemCatalogEndpoints` 目录详情端点 `overrideRowVersion` 由 `o.xmin::text` 改为 `COALESCE(o.xmin, p.xmin)::text`，与 `catalog.apply_oem_product_override` 的 `COALESCE(o.xmin, p.xmin)` 口径一致；②`oemCatalogApi.updateOverride` 增加 `suppressConflictToast: true`，避免 409 时拦截器全局弹窗与抽屉内表单提示重复出现；③`real-optimistic-lock.spec.ts` 4 个用例的靶子从旧 `/api/admin/products` 的 xmin 迁至 catalog 覆盖 `overrideRowVersion` 与目录图片并发上转换；④`full-route-audit`、`i18n-cjk-leak-audit`、`interaction-audit`、`deep-flow`、`admin-module-regression`、`real-ui-theme-i18n-mobile`、`admin-products-flow`、`v2-seo-redirect` 中访问 `/admin/products/new`、`/admin/products/:id/edit` 的用例改指向 `/admin/products` 目录页与编辑抽屉；⑤`catalog-write-boundary.test.ts` 新增 LINE 级契约断言，锁死乐观锁靶子与审计用例不得回退到旧写端点/旧表单路由。
+理由:
+  - 缺陷 1（首次覆盖无锁）是真实并发缺陷：目录产品尚无 override 行时，详情端点返回 `o.xmin::text` 为 null，两个管理员同时打开首次编辑都会拿到 null rowVersion，双方保存都命中 `v_actual = COALESCE(o.xmin, p.xmin)` 的空值分支而双双成功，后写静默覆盖前写。无 override 行时返回产品行 xmin 才与覆盖函数同口径。
+  - 缺陷 2（409 双提示）是迁移到目录覆盖后的体验回归：`updateOverride` 未抑制拦截器 409 弹窗，而抽屉本身已展示「目录已被其他用户修改，请关闭后重新打开再保存」的表单提示，导致同一冲突出现两条提示。与 #63 快捷添加的修法保持一致。
+  - 靶子迁移保留原有并发语义且覆盖面更强：同一 rowVersion 并发两次 PUT 必须 `[200,409]` 且 409 业务码为 `CATALOG_OVERRIDE_CONFLICT`；双浏览器 context 验证冲突方拿到 409 后抽屉不关闭、输入保留、赢家数据不被覆盖；目录图片并发上传依赖 `ON CONFLICT DO UPDATE` 收敛为单行；每个用例结束都用最新 rowVersion 恢复原始覆盖值并清理槽位图，保证可重复执行。
+  - 审计迁移的目标是让 CI 不再依赖旧表单路由，为阶段 B 下线旧路由与旧写端点解除硬阻塞，同时这些用例由此真实覆盖 catalog 路径，而不是简单删除断言。
+  - 契约守卫用去注释后正则匹配，防止未来有人在注释里提旧路径绕过，也防止审计用例悄悄复活旧表单访问。
+迁移面对齐原则: 旧表单能做的事在目录抽屉中必须有等价可断言点；旧用例只删「路由存在性」类断言，不删「功能可用性」类断言；乐观锁与并发这类核心语义必须以更强或等价的断言迁到新靶子，不得降级为只测单次成功。
+排除方案:
+  - 只改测试不改后端详情 SQL: 首改并发无锁缺陷继续存在，靶子用例 1 的 `overrideRowVersion` 断言会失败，属于掩盖问题
+  - 给 `updateOverride` 单独包 try/catch 抑制弹窗: 与 `http.ts` 现有 `suppressConflictToast` 机制重复，且 catch 后无法阻止拦截器已排队的全局 toast
+  - 审计用例直接删除旧路由访问: 丢失 admin 页面加载/主题/i18n/交互/深链回归覆盖，后续页面回归无人发现
+  - 把阶段 A 与阶段 B（`admin-product-image-upload.spec.ts`、`real-meili-failover.spec.ts` 用例 4–6、`v2-visual-baseline.spec.ts` 用例 3、`helpers/temporary-product.ts`、`EtlImportService`、`AdminXrefReorderEndpoints` 直接写 public）一起做完: 触及 ETL 与 OEM 排序两条独立写路径和视觉基线快照，变更面与回滚风险显著放大，违背单提交低风险原则
+阶段 B/C 剩余阻塞清单（待后续排期）:
+  1. 阶段 B（剩余靶子迁移）：`admin-product-image-upload.spec.ts`、`real-meili-failover.spec.ts` 用例 4–6、`tests/visual/v2-visual-baseline.spec.ts` 用例 3、`helpers/temporary-product.ts` 仍依赖旧 `/api/admin/products` 或旧表单；
+  2. 阶段 C（写路径收敛）：`EtlImportService` 与 `AdminXrefReorderEndpoints` 仍直接写 `public`，需收敛到 catalog 写入/派生同步；之后才能让 public 完全由 catalog 派生，并修订 `docs/api-contract.md §3.0`；
+  3. 阶段 D：以上全绿后，一次性下线 `/admin/products/new`、`/admin/products/:id/edit` 与 `/api/admin/products` 写端点，删除双写。
+验证: 开工时 Docker Desktop 未运行（npipe 不存在），重启后生产/Perf 栈（5148/5175）恢复；CI 定时审计 run 52506091360 因 `actions/checkout` 阶段 `CONNECT tunnel failed, response 502` 失败，属网络抖动，`gh run rerun --failed` 后 completed success。本地：①Perf 栈 4 个迁移审计 spec 40 passed；②隔离 E2E 栈（项目 `sakurafilter-e2e`，PG 55432 / backend 55148 / frontend 58080 / meili 57710）重写靶子 `real-optimistic-lock.spec.ts` 4/4 passed，产出真实截图 `_backups/e2e-lock-conflict-20261229.png`（抽屉内单条红色提示「目录已被其他用户修改，请关闭后重新打开再保存」，无「资源已存在」重复弹窗，抽屉保持打开）；③mock 目录 E2E `admin-products-flow.spec.ts` 13 passed；④`admin-module-regression` 与 `real-ui-theme-i18n-mobile` 69 passed；⑤后端单测 Api 767 + Etl 97、PG 集成 Api 113 + Etl 1 全通过；⑥前端 `type-check` 与 `build` 0 error，vitest 40 files / 395 passed / 1 skipped；⑦写边界与路由契约单测 10 passed。生产只读一致性巡检 PASS。
+关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/CatalogManualOverrideContractTests.cs, frontend/src/api/index.ts, frontend/tests/e2e/real-optimistic-lock.spec.ts, frontend/tests/e2e/admin-products-flow.spec.ts, frontend/tests/e2e/deep-flow.spec.ts, frontend/tests/e2e/admin-module-regression.spec.ts, frontend/tests/e2e/real-ui-theme-i18n-mobile.spec.ts, frontend/tests/e2e/v2-seo-redirect.spec.ts, frontend/tests/functional/full-route-audit.spec.ts, frontend/tests/functional/i18n-cjk-leak-audit.spec.ts, frontend/tests/functional/interaction-audit.spec.ts, frontend/tests/unit/catalog-write-boundary.test.ts
