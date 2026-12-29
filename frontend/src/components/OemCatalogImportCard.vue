@@ -209,10 +209,10 @@ onBeforeUnmount(() => {
       >
         <div class="flex items-center justify-between gap-2 mb-2">
           <span class="text-sm font-medium">{{ t(KIND_LABEL_KEYS[kind]) }}</span>
+          <!-- WHY 不用 link 按钮：link 高度仅 18px，不满足 WCAG 2.5.8 触控目标 24px 下限（mobile-viewport 审计） -->
           <el-button
-            link
             type="primary"
-            size="small"
+            plain
             :loading="downloadingKind === kind"
             :data-testid="`oem-import-template-${kind}`"
             @click="downloadTemplate(kind)"
