@@ -15,6 +15,7 @@ import { useCompareStore } from '@/composables/useCompareStore'
 import { consumeAdminProductListState, saveAdminProductListState, clearAdminProductListState } from '@/utils/admin-product-list-state'
 import { createCatalogSuggester } from '@/utils/catalog-suggest'
 import AdminProductFormView from '@/views/admin/AdminProductFormView.vue'
+import { resolveBatchRenderLimit } from '@/config/runtime'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -581,8 +582,9 @@ function batchRowClassName({ row }: { row: BatchLookupRow }): string {
 }
 const visibleBatchRows = computed(() => batchRows.value.filter((r) => !batchRemovedKeys.value.has(batchRowKey(r))))
 // 极端场景（如重复粘贴 400 个高配对 OEM）后端最多返回 12000 行，全量渲染 el-table 会卡死页面；
-// 只渲染前 1500 行并明确提示，结果/移除/恢复状态仍完整保留，可减少粘贴数量或用「查看」逐项核对。
-const BATCH_RENDER_LIMIT = 1500
+// 只渲染前 BATCH_RENDER_LIMIT 行并明确提示，结果/移除/恢复状态仍完整保留，可减少粘贴数量或用「查看」逐项核对。
+// 上限可配置：运行时 /config.js（容器 BATCH_RENDER_LIMIT 环境变量）优先，其次 VITE_BATCH_RENDER_LIMIT，默认 1000。
+const BATCH_RENDER_LIMIT = resolveBatchRenderLimit()
 const renderedBatchRows = computed(() => visibleBatchRows.value.slice(0, BATCH_RENDER_LIMIT))
 const batchRenderTruncated = computed(() => Math.max(0, visibleBatchRows.value.length - BATCH_RENDER_LIMIT))
 // 单个 OEM 命中超过 30 个配对时后端只返回前 30 行，需明确告知客户并可进「查看」分页浏览全部

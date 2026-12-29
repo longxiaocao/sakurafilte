@@ -52,6 +52,9 @@ COPY docker/nginx.conf /etc/nginx/conf.d/sakurafilter.conf
 COPY docker/security-headers.conf /etc/nginx/conf.d/security-headers.conf
 # Cloudflare 真实客户端 IP 信任边界（由站点配置显式 include，避免 conf.d glob 重复加载）
 COPY docker/cloudflare-realip.conf /etc/nginx/cloudflare-realip.conf
+# 运行时配置入口：按 BATCH_RENDER_LIMIT 生成 /config.js 后再启动 nginx
+COPY docker/entrypoint-web.sh /docker-entrypoint-web.sh
+RUN chmod +x /docker-entrypoint-web.sh
 
 # 复制构建产物
 COPY --from=build /app/dist /usr/share/nginx/html
@@ -66,5 +69,5 @@ EXPOSE 80 443
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD wget --quiet --tries=1 --spider http://127.0.0.1/health || exit 1
 
-# 使用官方 nginx 镜像默认入口
-CMD ["nginx", "-g", "daemon off;"]
+# 自定义入口脚本写入 /config.js 后 exec 官方 entrypoint（保留官方 init 脚本）
+ENTRYPOINT ["/docker-entrypoint-web.sh"]

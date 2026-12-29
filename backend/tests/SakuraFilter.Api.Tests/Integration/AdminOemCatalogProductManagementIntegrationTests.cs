@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Reflection;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
@@ -178,6 +179,71 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
         finally
         {
             await DeleteFixtureAsync(oemNo1, batchId);
+        }
+    }
+
+    [Fact]
+    public async Task CreateManualProduct_PersistsToCatalogAndIsVisibleEverywhere()
+    {
+        if (_connectionString is null)
+        {
+            _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests");
+            return;
+        }
+
+        var oemNo1 = $"MANUAL-{Guid.NewGuid():N}"[..20];
+        var oemNo3 = $"OEM3-{Guid.NewGuid():N}"[..20];
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        try
+        {
+            using var host = await CreateHostAsync(dataSource);
+            var client = host.GetTestClient();
+
+            using var create = await client.PostAsJsonAsync("/api/admin/oem-catalog/products", new
+            {
+                oemNo1,
+                productName1 = "Manual Filter",
+                type = "oil",
+                d1Mm = 10.5m,
+                remark = "manual remark",
+                crossReferences = new[] { new { oemBrand = "BRANDX", oemNo3, productName1 = "" } }
+            });
+            create.StatusCode.Should().Be(HttpStatusCode.Created);
+            using var createdBody = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
+            createdBody.RootElement.GetProperty("oemNoDisplay").GetString().Should().Be(oemNo1);
+            createdBody.RootElement.GetProperty("type").GetString().Should().Be("oil");
+
+            // 主列表（产品管理）立即可见
+            using var management = await client.GetAsync($"/api/admin/oem-catalog/product-management?q={oemNo1}&page=1&pageSize=50");
+            management.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var managementBody = JsonDocument.Parse(await management.Content.ReadAsStringAsync());
+            managementBody.RootElement.GetProperty("total").GetInt64().Should().Be(1);
+            var item = managementBody.RootElement.GetProperty("items").EnumerateArray().Single();
+            item.GetProperty("productName1").GetString().Should().Be("Manual Filter");
+            item.GetProperty("d1Mm").GetDecimal().Should().Be(10.5m);
+            item.GetProperty("oemRefs").EnumerateArray().Single()
+                .GetProperty("oemBrand").GetString().Should().Be("BRANDX");
+
+            // 批量粘贴查询立即命中（原缺陷：保存成功仍显示未命中）
+            using var batch = await client.PostAsJsonAsync("/api/admin/oem-catalog/batch-lookup", new { oems = new[] { oemNo3 } });
+            batch.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var batchBody = JsonDocument.Parse(await batch.Content.ReadAsStringAsync());
+            batchBody.RootElement.GetProperty("hits").GetInt32().Should().Be(1);
+            batchBody.RootElement.GetProperty("rows").EnumerateArray().Single()
+                .GetProperty("oemNo1").GetString().Should().Be(oemNo1);
+
+            // 重复创建返回 409
+            using var duplicate = await client.PostAsJsonAsync("/api/admin/oem-catalog/products", new { oemNo1, productName1 = "Dup" });
+            duplicate.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        }
+        finally
+        {
+            await using var connection = new NpgsqlConnection(_connectionString);
+            await connection.OpenAsync();
+            await using var delete = new NpgsqlCommand(
+                "DELETE FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@oem)", connection);
+            delete.Parameters.AddWithValue("oem", oemNo1);
+            await delete.ExecuteNonQueryAsync();
         }
     }
 

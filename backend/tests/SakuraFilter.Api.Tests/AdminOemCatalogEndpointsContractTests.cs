@@ -65,9 +65,11 @@ public class AdminOemCatalogEndpointsContractTests
         endpoint.Should().Contain("LEFT JOIN catalog.oem_product_overrides o");
         endpoint.Should().Contain("COALESCE(o.override_values->>'{overrideKey}'");
         endpoint.Should().Contain("WITH filtered AS");
-        endpoint.Should().NotContain("INSERT INTO catalog");
-        endpoint.Should().NotContain("UPDATE catalog");
-        endpoint.Should().NotContain("DELETE FROM catalog");
+        // 快捷添加（POST /products）会写入 catalog；只读查询路由本身不得包含写语句。
+        endpoint.Should().Contain("MapPost(\"/products\"");
+        endpoint.Should().Contain("CreateManualCatalogProductAsync");
+        managementRoute.Should().NotContain("INSERT INTO catalog");
+        detailRoute.Should().NotContain("INSERT INTO catalog");
         registration.Should().Contain("app.MapAdminOemCatalogEndpoints()");
     }
 

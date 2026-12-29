@@ -18,6 +18,8 @@ interface ImportMetaEnv {
   readonly VITE_PUBLIC_ABOUT_TEXT?: string
   readonly VITE_PUBLIC_NEWS_TEXT?: string
   readonly VITE_PUBLIC_CONTACT_TEXT?: string
+  // 批量结果渲染上限（构建期回退值；运行时可用 /config.js 的 window.__SAKURA_CONFIG__.batchRenderLimit 覆盖）
+  readonly VITE_BATCH_RENDER_LIMIT?: string
 }
 
 interface ImportMeta {

@@ -137,6 +137,10 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(form).toContain('images.value[1]')
     // 基础信息即可保存：未填完的 xref 草稿行在提交前过滤，避免 DB NOT NULL 23502
     expect(form).toContain('validXrefs')
+    // 快捷添加必须写入正式目录 catalog（主列表/批量查询/公开搜索同源），不能只写 legacy products
+    expect(form).toContain('props.embedded')
+    expect(form).toContain('oemCatalogApi.create(payload')
+    expect(form).toContain('oemCatalogApi.uploadImage(anchor')
     expect(form).not.toContain('::placeholder')
   })
 
@@ -213,7 +217,8 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
 
   it('批量结果渲染上限、重复预览口径与操作列不换行（极端大数据保护）', () => {
     // 400 个重复高配对 OEM 后端最多返回 12000 行，必须限制渲染量并给出明确提示
-    expect(admin).toContain('const BATCH_RENDER_LIMIT = 1500')
+    expect(admin).toContain('const BATCH_RENDER_LIMIT = resolveBatchRenderLimit()')
+    expect(admin).toContain("from '@/config/runtime'")
     expect(admin).toContain('const renderedBatchRows = computed(() => visibleBatchRows.value.slice(0, BATCH_RENDER_LIMIT))')
     expect(admin).toContain(':data="renderedBatchRows"')
     expect(admin).toContain('data-testid="batch-render-hint"')

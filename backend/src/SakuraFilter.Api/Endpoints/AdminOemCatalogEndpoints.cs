@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 using NpgsqlTypes;
 using SakuraFilter.Etl.Staging;
+using SakuraFilter.Core.DTOs;
+using System.Text.RegularExpressions;
 using SakuraFilter.Api.Services;
 
 namespace SakuraFilter.Api.Endpoints;
@@ -1016,7 +1018,278 @@ public static class AdminOemCatalogEndpoints
             catch (InvalidOperationException ex) { return Results.BadRequest(new { code = "CATALOG_IMAGE_INVALID", detail = ex.Message }); }
         }).WithName("AdminDeleteOemCatalogImage").RequireAuthorization("Admin").WithOpenApi();
 
+        // ===== 产品管理「快捷添加」：写入正式目录 catalog =====
+        // WHY: 产品管理主列表、批量查询与公开搜索均读取 catalog.oem_products；
+        //   旧实现复用 legacy /api/admin/products 只写 public.products，保存成功后主列表搜不到、
+        //   批量查询仍显示未命中，形成「提示已创建但业务不可见」的双存储割裂。
+        group.MapPost("/products", async (ProductFormDto form, HttpContext context, NpgsqlDataSource dataSource, CancellationToken ct) =>
+        {
+            try
+            {
+                var created = await CreateManualCatalogProductAsync(form, context, dataSource, ct);
+                return Results.Created($"/api/admin/oem-catalog/products/{Uri.EscapeDataString(created.OemNoDisplay)}", created);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { code = "CATALOG_PRODUCT_INVALID", title = "产品信息不合法", detail = ex.Message });
+            }
+            catch (CatalogProductConflictException ex)
+            {
+                return Results.Conflict(new { code = "OEM_CATALOG_PRODUCT_EXISTS", title = "产品已存在", detail = ex.Message });
+            }
+        }).WithName("AdminCreateOemCatalogProduct").WithOpenApi();
+
         return app;
+    }
+
+    private sealed class CatalogProductConflictException(string message) : Exception(message);
+
+    private static void CheckMaxLength(string label, string? value, int max)
+    {
+        if (!string.IsNullOrEmpty(value) && value.Length > max)
+            throw new ArgumentException($"{label} 不能超过 {max} 字符 (当前 {value.Length})");
+    }
+
+    private static string XrefKey(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "" : Regex.Replace(value.Trim().ToUpperInvariant(), @"\s+", " ");
+
+    private static void PutDecimal(Dictionary<string, object?> target, string key, decimal? value)
+    {
+        if (value is not null) target[key] = value;
+    }
+
+    private static void PutText(Dictionary<string, object?> target, string key, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value)) target[key] = value.Trim();
+    }
+
+    private sealed record ManualCatalogProductCreated(
+        long Id, string OemNoDisplay, string OemNo1, string? Oem2, string? ProductName1, string Type, string? Mr1);
+
+    private static async Task<ManualCatalogProductCreated> CreateManualCatalogProductAsync(
+        ProductFormDto form, HttpContext context, NpgsqlDataSource dataSource, CancellationToken ct)
+    {
+        var rawAnchor = string.IsNullOrWhiteSpace(form.OemNo1) ? form.Oem2 : form.OemNo1;
+        var display = StagingKeyNormalizer.NormalizeOemNo1(rawAnchor) ?? throw new ArgumentException("OEM NO 1 必填");
+        CheckMaxLength("OEM NO 1", display, 100);
+        var oemKey = Regex.Replace(display, @"\s+", "");
+
+        CheckMaxLength("产品名 1", form.ProductName1, 100);
+        CheckMaxLength("产品名 2", form.ProductName2, 100);
+        CheckMaxLength("类型", form.Type, 50);
+        CheckMaxLength("Media", form.Media, 100);
+        CheckMaxLength("MediaModel", form.MediaModel, 100);
+        CheckMaxLength("D7", form.D7Thread, 100);
+        CheckMaxLength("D8", form.D8Thread, 100);
+        CheckMaxLength("Efficiency1", form.Efficiency1, 100);
+        CheckMaxLength("Efficiency2", form.Efficiency2, 100);
+        CheckMaxLength("SealingMaterial", form.SealingMaterial, 100);
+        CheckMaxLength("TempRange", form.TempRange, 100);
+
+        string? mr1 = null;
+        if (!string.IsNullOrWhiteSpace(form.Mr1))
+        {
+            mr1 = form.Mr1.Trim().ToUpperInvariant();
+            if (!Regex.IsMatch(mr1, "^[A-Za-z0-9_-]{1,10}$"))
+                throw new ArgumentException("MR.1 格式必须为 1-10 位字母/数字/下划线/连字符");
+        }
+
+        // 交叉引用：仅保留品牌与号码都填写的有效行；按归一化键去重，避免撞 catalog 唯一约束。
+        var xrefRows = new List<(string NameKey, string? Name, string BrandKey, string Brand, string No3Key, string No3)>();
+        var seenXref = new HashSet<string>();
+        foreach (var x in form.CrossReferences)
+        {
+            var brand = x.OemBrand?.Trim();
+            var no3 = x.OemNo3?.Trim();
+            if (string.IsNullOrEmpty(brand) || string.IsNullOrEmpty(no3)) continue;
+            CheckMaxLength("OEM Brand", brand, 100);
+            CheckMaxLength("OEM NO.3", no3, 100);
+            var name = x.ProductName1?.Trim();
+            CheckMaxLength("交叉引用产品名", name, 100);
+            var nameKey = XrefKey(name);
+            var brandKey = XrefKey(brand);
+            var no3Key = XrefKey(no3);
+            if (!seenXref.Add($"{nameKey}\u0001{brandKey}\u0001{no3Key}")) continue;
+            xrefRows.Add((nameKey, string.IsNullOrEmpty(name) ? null : name, brandKey, brand, no3Key, no3));
+        }
+
+        var appRows = form.MachineApplications
+            .Where(a => !string.IsNullOrWhiteSpace(a.MachineBrand) || !string.IsNullOrWhiteSpace(a.MachineModel))
+            .ToList();
+
+        // 规格字段沿用 catalog 现有 spec_payload 键名，公开搜索/管理列表/编辑抽屉共用同一读取口径。
+        var spec = new Dictionary<string, object?>();
+        PutDecimal(spec, "d1", form.D1Mm); PutDecimal(spec, "d2", form.D2Mm);
+        PutDecimal(spec, "d3", form.D3Mm); PutDecimal(spec, "d4", form.D4Mm);
+        PutDecimal(spec, "h1", form.H1Mm); PutDecimal(spec, "h2", form.H2Mm);
+        PutDecimal(spec, "h3", form.H3Mm); PutDecimal(spec, "h4", form.H4Mm);
+        PutText(spec, "d7", form.D7Thread); PutText(spec, "d8", form.D8Thread);
+        PutText(spec, "media", form.Media); PutText(spec, "media_model", form.MediaModel);
+        PutText(spec, "seal_material", form.SealingMaterial);
+        PutText(spec, "efficiency_1", form.Efficiency1); PutText(spec, "efficiency_2", form.Efficiency2);
+        // 其余表单字段原样保存在 spec_payload，避免快捷添加录入的信息丢失。
+        PutDecimal(spec, "no_check_valves", form.NoCheckValves);
+        PutDecimal(spec, "no_bypass_valves", form.NoBypassValves);
+        PutDecimal(spec, "bypass_valve_lr", form.BypassValveLr);
+        PutDecimal(spec, "bypass_valve_hr", form.BypassValveHr);
+        PutDecimal(spec, "bypass_pressure", form.BypassPressure);
+        PutDecimal(spec, "collapse_pressure_bar", form.CollapsePressureBar);
+        PutText(spec, "temp_range", form.TempRange);
+        PutDecimal(spec, "qty_per_carton", form.QtyPerCarton);
+        PutDecimal(spec, "weight_kgs", form.WeightKgs);
+        PutDecimal(spec, "carton_length_mm", form.CartonLengthMm);
+        PutDecimal(spec, "carton_width_mm", form.CartonWidthMm);
+        PutDecimal(spec, "carton_height_mm", form.CartonHeightMm);
+        PutDecimal(spec, "master_box_qty", form.MasterBoxQty);
+        PutDecimal(spec, "master_box_weight_kgs", form.MasterBoxWeightKgs);
+        PutDecimal(spec, "master_box_length_mm", form.MasterBoxLengthMm);
+        PutDecimal(spec, "master_box_width_mm", form.MasterBoxWidthMm);
+        PutDecimal(spec, "master_box_height_mm", form.MasterBoxHeightMm);
+        if (form.CartonLengthMm is not null && form.CartonWidthMm is not null && form.CartonHeightMm is not null)
+            spec["volume_per_carton_m3"] = Math.Round(form.CartonLengthMm.Value * form.CartonWidthMm.Value * form.CartonHeightMm.Value / 1_000_000_000m, 6);
+
+        var names = new List<string>();
+        if (!string.IsNullOrWhiteSpace(form.ProductName1)) names.Add(form.ProductName1.Trim());
+
+        // 手工录入的主信息字段写入 override，与目录编辑抽屉/覆盖审计保持同一存储。
+        var overrideValues = new Dictionary<string, object?>();
+        if (!string.IsNullOrWhiteSpace(form.ProductName2)) overrideValues["productName2"] = form.ProductName2.Trim();
+        if (!string.IsNullOrWhiteSpace(form.Type)) overrideValues["type"] = form.Type.Trim();
+        if (!string.IsNullOrWhiteSpace(form.Remark)) overrideValues["remark"] = form.Remark.Trim();
+
+        var changedBy = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value
+            ?? context.User.FindFirst("sub")?.Value
+            ?? "admin";
+
+        await using var conn = await dataSource.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        await using (var lockCmd = new NpgsqlCommand("SELECT pg_advisory_xact_lock(7740003)", conn, tx))
+            await lockCmd.ExecuteNonQueryAsync(ct);
+
+        await using (var existsCmd = new NpgsqlCommand(
+            "SELECT 1 FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@oem)", conn, tx))
+        {
+            existsCmd.Parameters.AddWithValue("oem", display);
+            if (await existsCmd.ExecuteScalarAsync(ct) is not null)
+                throw new CatalogProductConflictException($"产品已存在 (OEM NO 1={display})");
+        }
+
+        long batchId;
+        await using (var batchCmd = new NpgsqlCommand(
+            "SELECT id FROM staging.import_batches WHERE specs_file_name = '__manual_admin__' ORDER BY id LIMIT 1", conn, tx))
+        {
+            batchId = await batchCmd.ExecuteScalarAsync(ct) is long id
+                ? id
+                : throw new InvalidOperationException("手动录入批次未初始化，请先执行迁移 064_catalog_manual_products.sql");
+        }
+
+        long productId;
+        string category;
+        await using (var insertProduct = new NpgsqlCommand("""
+            INSERT INTO catalog.oem_products
+                (oem_no_1_normalized, oem_no_1_display, product_name_candidates, spec_payload,
+                 spec_conflict_field_count, source_batch_id, product_category, updated_at)
+            VALUES (@norm, @display, @names::jsonb, @spec::jsonb, 0, @batch,
+                    COALESCE(NULLIF(@category, ''), catalog.product_family_of(COALESCE(@product_name, '')), 'others'),
+                    now())
+            RETURNING id, product_category;
+            """, conn, tx))
+        {
+            insertProduct.Parameters.AddWithValue("norm", oemKey);
+            insertProduct.Parameters.AddWithValue("display", display);
+            insertProduct.Parameters.AddWithValue("names", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(names));
+            insertProduct.Parameters.AddWithValue("spec", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(spec));
+            insertProduct.Parameters.AddWithValue("batch", batchId);
+            insertProduct.Parameters.AddWithValue("category", NpgsqlDbType.Text,
+                string.IsNullOrWhiteSpace(form.Type) ? DBNull.Value : form.Type.Trim().ToLowerInvariant());
+            insertProduct.Parameters.AddWithValue("product_name", NpgsqlDbType.Text,
+                string.IsNullOrWhiteSpace(form.ProductName1) ? DBNull.Value : form.ProductName1.Trim());
+            await using var reader = await insertProduct.ExecuteReaderAsync(ct);
+            await reader.ReadAsync(ct);
+            productId = reader.GetInt64(0);
+            category = reader.GetString(1);
+        }
+
+        if (overrideValues.Count > 0)
+        {
+            await using var insertOverride = new NpgsqlCommand("""
+                INSERT INTO catalog.oem_product_overrides (oem_product_id, override_values, updated_by, change_reason)
+                VALUES (@pid, @values::jsonb, @by, 'manual_create');
+                """, conn, tx);
+            insertOverride.Parameters.AddWithValue("pid", productId);
+            insertOverride.Parameters.AddWithValue("values", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(overrideValues));
+            insertOverride.Parameters.AddWithValue("by", changedBy);
+            await insertOverride.ExecuteNonQueryAsync(ct);
+        }
+
+        var rowNo = 0;
+        foreach (var x in xrefRows)
+        {
+            rowNo++;
+            await using var insertXref = new NpgsqlCommand("""
+                INSERT INTO catalog.oem_cross_references
+                    (oem_product_id, source_batch_id, product_name_key, product_name_1,
+                     oem_brand_key, oem_brand, oem_no_3_key, oem_no_3, source_row_nos, merged_source_row_count)
+                VALUES (@pid, @batch, @pk, @pn, @bk, @brand, @nk, @no3, ARRAY[@rowno]::integer[], 1);
+                """, conn, tx);
+            insertXref.Parameters.AddWithValue("pid", productId);
+            insertXref.Parameters.AddWithValue("batch", batchId);
+            insertXref.Parameters.AddWithValue("pk", x.NameKey);
+            insertXref.Parameters.AddWithValue("pn", NpgsqlDbType.Text, (object?)x.Name ?? DBNull.Value);
+            insertXref.Parameters.AddWithValue("bk", x.BrandKey);
+            insertXref.Parameters.AddWithValue("brand", x.Brand);
+            insertXref.Parameters.AddWithValue("nk", x.No3Key);
+            insertXref.Parameters.AddWithValue("no3", x.No3);
+            insertXref.Parameters.AddWithValue("rowno", rowNo);
+            await insertXref.ExecuteNonQueryAsync(ct);
+        }
+
+        rowNo = 0;
+        foreach (var a in appRows)
+        {
+            rowNo++;
+            var rowHash = StagingKeyNormalizer.ComputeRowHash([
+                a.MachineBrand, a.MachineModel, a.ModelName, a.EngineBrand, a.EngineType, a.EngineModel
+            ]);
+            await using var insertApp = new NpgsqlCommand("""
+                INSERT INTO catalog.oem_machine_applications
+                    (oem_product_id, source_batch_id, source_application_id, source_row_no,
+                     machine_brand, machine_model, model_name, engine_brand, engine_type, engine_energy,
+                     production_date, power, engine_model, row_hash, raw_payload)
+                VALUES (@pid, @batch, nextval('catalog.manual_machine_application_seq'), @rowno,
+                        @mb, @mm, @model, @eb, @et, @energy, @pdate, @power, @emodel, @hash, @raw::jsonb);
+                """, conn, tx);
+            insertApp.Parameters.AddWithValue("pid", productId);
+            insertApp.Parameters.AddWithValue("batch", batchId);
+            insertApp.Parameters.AddWithValue("rowno", rowNo);
+            insertApp.Parameters.AddWithValue("mb", NpgsqlDbType.Text, (object?)a.MachineBrand?.Trim() ?? DBNull.Value);
+            insertApp.Parameters.AddWithValue("mm", NpgsqlDbType.Text, (object?)a.MachineModel?.Trim() ?? DBNull.Value);
+            insertApp.Parameters.AddWithValue("model", NpgsqlDbType.Text, (object?)a.ModelName?.Trim() ?? DBNull.Value);
+            insertApp.Parameters.AddWithValue("eb", NpgsqlDbType.Text, (object?)a.EngineBrand?.Trim() ?? DBNull.Value);
+            insertApp.Parameters.AddWithValue("et", NpgsqlDbType.Text, (object?)a.EngineType?.Trim() ?? DBNull.Value);
+            insertApp.Parameters.AddWithValue("energy", NpgsqlDbType.Text, (object?)a.EngineEnergy?.Trim() ?? DBNull.Value);
+            insertApp.Parameters.AddWithValue("pdate", NpgsqlDbType.Text,
+                (object?)a.ProductionDateStart?.ToString("yyyy-MM-dd") ?? DBNull.Value);
+            insertApp.Parameters.AddWithValue("power", NpgsqlDbType.Text, (object?)a.Power?.Trim() ?? DBNull.Value);
+            insertApp.Parameters.AddWithValue("emodel", NpgsqlDbType.Text, (object?)a.EngineModel?.Trim() ?? DBNull.Value);
+            insertApp.Parameters.AddWithValue("hash", rowHash);
+            insertApp.Parameters.AddWithValue("raw", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(a));
+            await insertApp.ExecuteNonQueryAsync(ct);
+        }
+
+        if (mr1 is not null)
+        {
+            await using var mr1Cmd = new NpgsqlCommand(
+                "SELECT catalog.set_oem_mr1_mapping(@norm, @mr1, @by, 'manual_create')", conn, tx);
+            mr1Cmd.Parameters.AddWithValue("norm", oemKey);
+            mr1Cmd.Parameters.AddWithValue("mr1", mr1);
+            mr1Cmd.Parameters.AddWithValue("by", changedBy);
+            await mr1Cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+        return new ManualCatalogProductCreated(productId, display, oemKey, form.Oem2?.Trim(), names.FirstOrDefault(), category, mr1);
     }
 
     private static JsonElement ReadJson(NpgsqlDataReader reader, int ordinal) =>

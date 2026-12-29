@@ -10,7 +10,7 @@ import { ref, reactive, onMounted, computed, watch, onBeforeUnmount, nextTick } 
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminProductApi, imageApi, dictApi } from '@/api'
+import { adminProductApi, imageApi, dictApi, oemCatalogApi } from '@/api'
 import FieldHelpPopover from '@/components/FieldHelpPopover.vue'  // P5.2
 // V24-F48 (spec Task 5.1.25): 表单数据 localStorage 持久化, 409 冲突时恢复草稿
 import { useFormDraft } from '@/composables/useFormDraft'
@@ -362,12 +362,21 @@ async function save() {
       await adminProductApi.update(productId.value!, { ...payload, rowVersion: rowVersion.value }, 'admin')
       ElMessage.success(t('admin.productformview.success.saved'))
     } else {
-      const created = await adminProductApi.create(payload, 'admin')
+      // 快捷添加（嵌入产品管理批量结果）必须写入正式目录 catalog：
+      // 主列表/批量查询/公开搜索都读 catalog.oem_products，旧接口只写 legacy products 会导致保存后仍不可见。
+      const created = props.embedded
+        ? await oemCatalogApi.create(payload, 'admin')
+        : await adminProductApi.create(payload, 'admin')
       const anchor = created.oemNoDisplay?.trim() || form.oem2?.trim() || created.mr1?.trim() || ''
-      if (anchor && pendingPrimaryFile.value && selectedOemNo3ForPrimary.value)
-        await imageApi.uploadPrimary(anchor, selectedOemNo3ForPrimary.value, pendingPrimaryFile.value)
-      for (const [slot, file] of Object.entries(pendingDetailFiles.value))
-        if (anchor) await imageApi.uploadDetail(anchor, Number(slot), file)
+      if (anchor && pendingPrimaryFile.value && selectedOemNo3ForPrimary.value) {
+        if (props.embedded) await oemCatalogApi.uploadImage(anchor, 1, pendingPrimaryFile.value)
+        else await imageApi.uploadPrimary(anchor, selectedOemNo3ForPrimary.value, pendingPrimaryFile.value)
+      }
+      for (const [slot, file] of Object.entries(pendingDetailFiles.value)) {
+        if (!anchor) continue
+        if (props.embedded) await oemCatalogApi.uploadImage(anchor, Number(slot), file)
+        else await imageApi.uploadDetail(anchor, Number(slot), file)
+      }
       ElMessage.success(t('admin.productformview.success.created'))
     }
     // V24-F48: 保存成功后清理草稿 (避免下次进入表单时提示恢复旧数据)

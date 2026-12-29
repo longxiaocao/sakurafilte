@@ -146,6 +146,9 @@ services:
     image: sakurafilter-web:${WEB_IMAGE_TAG:?WEB_IMAGE_TAG is required - immutable tag format semver-git-short-sha}
     container_name: sakura-web
     restart: unless-stopped
+    environment:
+      # 批量结果渲染上限（运行时写入 /config.js，改后重启 web 容器即可生效，无需重建镜像）
+      BATCH_RENDER_LIMIT: ${BATCH_RENDER_LIMIT:-1000}
     depends_on:
       api:
         condition: service_healthy

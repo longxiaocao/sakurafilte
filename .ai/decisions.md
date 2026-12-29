@@ -965,3 +965,23 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 主列表操作列改用下拉菜单: 改动过大，操作入口应保持一眼可见
 约束: 正常场景（400 个不同 OEM 实测 632 行）不受影响；渲染上限只截断 DOM，不移除状态；1500 行数值需与单测契约一致。
 关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/aggregate-batch-view-contract.test.ts
+
+#58 批量结果渲染上限配置化，默认 1000 (2026-12-29)
+决策: 批量逐行结果渲染上限从硬编码 1500 改为运行时配置：优先读取 `window.__SAKURA_CONFIG__.batchRenderLimit`（生产由 `docker/entrypoint-web.sh` 在容器启动时按 `BATCH_RENDER_LIMIT` 环境变量写入 `/usr/share/nginx/html/config.js`），其次 `VITE_BATCH_RENDER_LIMIT` 构建变量，默认 1000；非法/非正数回退默认值。
+理由: 1500 为拍脑袋常量，不同客户终端性能与数据形态不同；运行时注入让运维只改 `.env.prod` 的 `BATCH_RENDER_LIMIT` 并重启 web 容器即可调整，无需重建镜像；默认下调到 1000 降低极端批量下的首屏渲染压力。
+排除方案:
+  - 仅用 `VITE_` 构建变量: 每次调整都要重建并发布前端镜像，成本高
+  - 管理界面可编辑并入库: 需要新表/新接口与权限审计，超出当前需求
+约束: 配置仅限制 DOM 渲染行数，不丢弃批量结果与移除/恢复状态；`/config.js` 由同源加载，符合现有 CSP `script-src 'self'`；测试断言上限解析与非法值回退。
+关联文件: frontend/src/config/runtime.ts, frontend/public/config.js, frontend/index.html, docker/entrypoint-web.sh, docker/Dockerfile.web, docker-compose.prod.yml, .env.prod, frontend/tests/unit/runtime-config.test.ts
+
+#59 快捷添加改写入正式目录 catalog，修复「保存成功但业务不可见」(2026-12-29)
+决策: 产品管理批量结果「快捷添加」（嵌入模式 AdminProductFormView）改为调用新接口 `POST /api/admin/oem-catalog/products`，在单个事务内写入 `catalog.oem_products`（含 spec_payload、product_category、product_name_candidates）、`catalog.oem_product_overrides`（productName2/type/remark）、`catalog.oem_cross_references`、`catalog.oem_machine_applications` 及可选 MR.1 映射；图片上传同步改走目录图片接口；非嵌入的旧版产品表单仍保留 legacy 接口。迁移 064 种入 `staging.import_batches` 手动来源批次（`specs_file_name='__manual_admin__'`）与手工机型适配序列。
+理由: 生产真实 UI 验证发现旧实现只写 `public.products`（legacy），而产品管理主列表、批量粘贴查询、公开搜索/详情均读取 `catalog.oem_products`：保存后提示「已创建」，但批量查询仍显示未命中、主列表搜不到、前台搜不到——双存储割裂。此缺陷在单测与仅检查接口 200/提示的冒烟中都不会暴露，只有真实 UI 全链路核对才可见。
+排除方案:
+  - 继续写 legacy 并让主列表/批量查询 UNION legacy 表: 公开搜索、目录编辑、图片、类型筛选等全链路都要兼容两套模型，长期分叉更大
+  - 让快捷添加写 legacy 后异步同步 catalog: 同步延迟与失败不可见，客户仍会遇到「刚加完查不到」
+  - 放宽 catalog.source_batch_id NOT NULL: 破坏导入来源审计链，影响面大于种入一条手动批次
+约束: 交叉引用按归一化键去重后再写入（避免撞 catalog 唯一约束）；空品牌/空号码草稿行静默跳过；重复 OEM NO.1 返回 409「产品已存在」；手工来源批次/序列由迁移 064 幂等创建；已核对生产 legacy 与 catalog 差异仅 3 行（2 行本次测试数据 + 1 行历史测试 ZZ），无客户数据需回填。
+验证: 真实生产 UI 全链路（登录→批量查询未命中→快捷添加基础信息保存→再次批量查询命中→主列表搜索可见→公开目录搜索可见）；重复添加返回 409 且表单保留；验证数据已清理。
+关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/migrations/064_catalog_manual_products.sql, frontend/src/views/admin/AdminProductFormView.vue, frontend/src/api/index.ts, backend/tests/SakuraFilter.Api.Tests/Integration/AdminOemCatalogProductManagementIntegrationTests.cs
