@@ -142,6 +142,7 @@ DECLARE
     v_brand_key TEXT;
     v_no3_key TEXT;
     v_name_key TEXT;
+    v_name TEXT;
 BEGIN
     SELECT cr.* INTO v_cr
       FROM public.cross_references cr
@@ -181,13 +182,16 @@ BEGIN
          WHERE ib.specs_file_name = '__manual_admin__'
          ORDER BY ib.id
          LIMIT 1;
-        v_name_key := catalog.normalize_xref_key(COALESCE(v_cr.product_name_1, ''));
+        v_name := COALESCE(NULLIF(btrim(v_cr.product_name_1), ''),
+                           (SELECT NULLIF(btrim(p.product_name_1), '')
+                              FROM public.products p WHERE p.id = v_cr.product_id));
+        v_name_key := catalog.normalize_xref_key(COALESCE(v_name, ''));
         INSERT INTO catalog.oem_cross_references
             (oem_product_id, source_batch_id, product_name_key, product_name_1,
              oem_brand_key, oem_brand, oem_no_3_key, oem_no_3,
              source_row_nos, merged_source_row_count, created_at)
         VALUES
-            (v_cpid, v_batch, v_name_key, v_cr.product_name_1,
+            (v_cpid, v_batch, v_name_key, v_name,
              v_brand_key, NULLIF(btrim(v_cr.oem_brand), ''),
              v_no3_key, NULLIF(btrim(v_cr.oem_no_3), ''),
              ARRAY[0], 1, now())
@@ -219,12 +223,22 @@ DECLARE
     v_batch BIGINT;
     v_brand_key TEXT := catalog.normalize_xref_key(p_brand);
     v_no3_key TEXT := catalog.normalize_xref_key(p_no3);
-    v_name_key TEXT := catalog.normalize_xref_key(COALESCE(p_product_name_1, ''));
+    v_name_key TEXT;
+    v_prod_name TEXT;
 BEGIN
     v_cpid := catalog.resolve_catalog_product_id(p_legacy_product_id);
     IF v_cpid IS NULL THEN
         RAISE EXCEPTION '产品未进入目录层: productId=%', p_legacy_product_id USING ERRCODE = 'P0002';
     END IF;
+
+    -- 兼容旧行为：新增交叉号时回填产品名（原实现从 products.ProductName1 复制），
+    -- 否则导出投影后 public.cross_references.product_name_1 变 NULL，旧读端点会丢失名称。
+    SELECT NULLIF(btrim(p.product_name_1), '')
+      INTO v_prod_name
+      FROM public.products p
+     WHERE p.id = p_legacy_product_id;
+    v_prod_name := COALESCE(NULLIF(btrim(p_product_name_1), ''), v_prod_name);
+    v_name_key := catalog.normalize_xref_key(COALESCE(v_prod_name, ''));
 
     SELECT x.id
       INTO v_cxid
@@ -247,7 +261,7 @@ BEGIN
              oem_brand_key, oem_brand, oem_no_3_key, oem_no_3,
              source_row_nos, merged_source_row_count, created_at)
         VALUES
-            (v_cpid, v_batch, v_name_key, NULLIF(btrim(p_product_name_1), ''),
+            (v_cpid, v_batch, v_name_key, v_prod_name,
              v_brand_key, NULLIF(btrim(p_brand), ''),
              v_no3_key, NULLIF(btrim(p_no3), ''),
              ARRAY[0], 1, now())
@@ -278,6 +292,7 @@ DECLARE
     v_legacy_xid BIGINT;
     v_brand TEXT;
     v_no3 TEXT;
+    v_pname TEXT;
     v_xmin TEXT;
 BEGIN
     SELECT x.* INTO v_x FROM catalog.oem_cross_references x WHERE x.id = p_catalog_xref_id;
@@ -309,6 +324,10 @@ BEGIN
 
     v_brand := COALESCE(NULLIF(btrim(v_x.oem_brand), ''), v_x.oem_brand_key);
     v_no3 := COALESCE(NULLIF(btrim(v_x.oem_no_3), ''), v_x.oem_no_3_key);
+    SELECT NULLIF(btrim(p.product_name_1), '')
+      INTO v_pname
+      FROM public.products p
+     WHERE p.id = v_legacy_pid;
 
     SELECT cr.id
       INTO v_legacy_xid
@@ -330,7 +349,7 @@ BEGIN
     IF v_legacy_xid IS NOT NULL THEN
         UPDATE public.cross_references cr
            SET product_id = v_legacy_pid,
-               product_name_1 = v_x.product_name_1,
+               product_name_1 = COALESCE(v_x.product_name_1, cr.product_name_1),
                oem_brand = v_brand,
                oem_no_3 = v_no3,
                oem_2 = v_a.oem_2,
@@ -346,7 +365,7 @@ BEGIN
             (product_id, product_name_1, oem_brand, oem_no_3, is_discontinued,
              created_at, is_published, machine_type, oem_2, sort_order, is_whitelisted, catalog_xref_id)
         VALUES
-            (v_legacy_pid, v_x.product_name_1, v_brand, v_no3, v_a.is_discontinued,
+            (v_legacy_pid, COALESCE(v_x.product_name_1, v_pname), v_brand, v_no3, v_a.is_discontinued,
              (now() AT TIME ZONE 'UTC'), v_a.is_published, v_a.machine_type, v_a.oem_2,
              v_a.sort_order, v_a.is_whitelisted, p_catalog_xref_id)
         RETURNING id INTO v_legacy_xid;

@@ -78,7 +78,8 @@ public sealed class AdminXrefReorderCatalogConvergenceIntegrationTests : PgInteg
                 await conn.OpenAsync();
                 await using (var cmd = new NpgsqlCommand("""
                     SELECT x.id, a.is_whitelisted, a.sort_order, a.machine_type, a.is_published,
-                           p.catalog_xref_id, p.is_whitelisted, p.sort_order, p.machine_type
+                           p.catalog_xref_id, p.is_whitelisted, p.sort_order, p.machine_type,
+                           x.product_name_1, p.product_name_1
                     FROM catalog.oem_cross_references x
                     JOIN catalog.oem_cross_reference_admin a ON a.catalog_xref_id = x.id
                     JOIN public.cross_references p ON p.catalog_xref_id = x.id
@@ -101,6 +102,9 @@ public sealed class AdminXrefReorderCatalogConvergenceIntegrationTests : PgInteg
                     reader.GetBoolean(6).Should().BeTrue();
                     reader.GetInt32(7).Should().Be(1);
                     reader.GetString(8).Should().Be("agriculture");
+                    // 兼容旧行为：新增交叉号回填产品名，避免派生投影把 public 名称写成 NULL
+                    reader.GetString(9).Should().Be("Test Filter");
+                    reader.GetString(10).Should().Be("Test Filter");
                 }
 
                 await using var pending = new NpgsqlCommand(
@@ -438,8 +442,8 @@ public sealed class AdminXrefReorderCatalogConvergenceIntegrationTests : PgInteg
         long publicProductId;
         await using (var cmd = new NpgsqlCommand("""
             INSERT INTO public.products
-                (oem_no_normalized, oem_no_display, type, mr_1, updated_at, catalog_product_id)
-            VALUES (@oemNorm, @oemDisp, 'oil', @mr1, now(), @cpid)
+                (oem_no_normalized, oem_no_display, product_name_1, type, mr_1, updated_at, catalog_product_id)
+            VALUES (@oemNorm, @oemDisp, 'Test Filter', 'oil', @mr1, now(), @cpid)
             RETURNING id
             """, conn))
         {
