@@ -1007,3 +1007,13 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 约束: 巡检脚本只执行 SELECT，默认容器 sakura-postgres/库 sakurafilter，字段差异阈值 10（允许历史投影的少量语义差异）；按净化键比对可排除 327 对历史 Meili 安全净化别名（. / " 等被替换为 -）。生产基线（2026-12-29）：catalog/public 产品均 48,733，净化键集合 catalog_only=0、legacy_only=0，mr_1 精确匹配 48,408 行，字段差异 6 行（name=5 为历史导入泛名 vs legacy 精确分类名、d1=1 为 SC60089 历史投影空值、media=0），交叉引用差 8 行、机型适配差 20 行，overrides=0、pending=0；巡检 PASS。后续路线：待 Perf 靶子与旧 E2E 退役后，下线旧版表单与 `/api/admin/products` 写端点，并让 public 完全由 catalog 派生。
 验证: 前端全量单测与 `catalog-write-boundary.test.ts`（4/4）、后端全量单测与集成测试通过；生产只读巡检脚本 PASS（exit=0），生产数据零改动。
 关联文件: scripts/check-catalog-public-consistency.sh, frontend/tests/unit/catalog-write-boundary.test.ts, .ai/decisions.md#60
+
+#62 CI 失败批量复盘与分级处理规则 (2026-12-29)
+决策: 邮箱累积的 6 次 CI 失败按「代码级 → 环境/standing 栈漂移 → 历史邮件去重」分级处理，先于后续功能任务执行；历史中间提交上的失败不重复排障，一律以 master 最新提交为判定基准。
+失败盘点（2026-12-29 11:12–12:13 北京时间）:
+  - 5 次 `CI / Backend Build & Smoke Test` 失败（7495daf / 3f64816 / a48df66 / e03b54d / 1cd70ec）：均为逐步开发推送的中间提交，依次为集成测试 OEM 大写断言、快捷添加 OEM 锚点、legacy 镜像同步、集成测试大小写断言、064 迁移头注释缺 idempotent 标注；全部已在 94bd57f / 6b9482f / d7d7865 修复，最新 master 上该检查 success。
+  - 1 次 `Perf Regression` 失败（94bd57f）：`preflight-schema-check.ps1` 闸门报 `spike_test_v3` 未登记 063/064 迁移。根因是常驻 standing Perf 库只登记到 062，新增迁移未同步应用，非代码缺陷。已向 `spike_test_v3` 应用并登记 063/064/065，闸门复跑 PASS（迁移登记 55/55、表 27 张、列 8 列、语义契约 3/3）。
+理由: 逐提交推送会在中间提交触发多封失败通知，造成「CI 大量失败」的错觉；而 standing Perf 栈的 schema 漂移若不补齐会持续使定时门禁失败、掩盖真实性能回归。先处理 CI 可保证后续交付始终建立在全绿基线上。
+规则: ①代码级失败立即修并补测试，不在失败之上继续堆功能；②standing 栈/网络/代理类失败先补齐环境或重跑，确认非代码问题后记录根因，不改动业务代码去绕开；③收到历史失败邮件先按 head SHA 对照当前 master 的 check-runs，已修复的不重复排障；④定时 Perf 门禁依赖 standing 库迁移登记，新增迁移时同步应用到 `spike_test_v3`。
+附带清理: 删除 `_backups` 中含异常字符 `\uf00d` 的 0 字节失败备份 `sakurafilter_20261216_032000.dump`，避免将来误用于恢复；现存全部 .dump 均约 234MB 正常。
+关联文件: .github/workflows/perf-regression.yml, scripts/preflight-schema-check.ps1, backend/migrations/063_batch_lookup_norm_indexes.sql, backend/migrations/064_catalog_manual_products.sql, backend/migrations/065_catalog_override_public_sync.sql
