@@ -9,3 +9,12 @@
 `EtlImportService` 以及 `/api/etl/*`、`/api/admin/etl/trigger` 是旧版 JSONL 导入兼容入口，只能用于历史运维任务。它们直接写入 legacy `products/xrefs/apps` 表，不是本次三份 Excel 的正式导入路径。新增导入功能不得复用这些入口。
 
 在 legacy 入口完全下线前，保留鉴权、限流和现有兼容行为；生产导入检查清单必须明确确认没有调用这些端点。
+
+## 写路径收敛状态（2026-12-29，ADR #67）
+
+- 后台 OEM 3 排序/白名单管理（`/api/admin/xrefs/reorder` 的 `POST/PUT/DELETE /items` 与 `POST /` 批量排序）已收敛到 catalog 写入：同一事务内先写 `catalog.oem_cross_references` + `catalog.oem_cross_reference_admin`，再由 `catalog.sync_public_xref` 派生同步 `public.cross_references`，并在 `public.search_index_pending` 入队索引重建。
+- `public.products.catalog_product_id` 与 `public.cross_references.catalog_xref_id` 是投影回指列：前者在迁移 066 中按 `catalog.normalize_oem_no1(oem_no_normalized)` 回填，后者在首次经管理端写某条交叉号时按「目录交叉号收编/补建」回填。
+- `EtlImportService` 是当前唯一保留的「直接写 public」兼容写入方，只写 public 投影、**不反向写 catalog**（反向写会让真相源出现第二写入口，ADR #61 已排除该方案）。因此 legacy ETL 被显式排除在「public 完全由 catalog 派生」的保证之外：
+  - 禁止对已有 catalog 数据的生产库调用 legacy ETL；生产迁移/补数一律走 `staging -> clean -> catalog`。
+  - 如历史运维任务必须调用，调用前备份、调用后执行 `scripts/check-catalog-public-consistency.sh` 只读巡检并人工核对差异；出现分叉时以 catalog 为准修复 public 投影。
+- 写边界由 `frontend/tests/unit/catalog-write-boundary.test.ts` 的 ADR #67 守卫锁死：xref 管理端点不得再出现直接写 `public.cross_references` 的 DML，legacy ETL 端点必须保留鉴权与限流，正式导入链路（`StagingImportService` / `StagingCleanService` / `OemCatalogPublishService`）不得引用 `EtlImportService`。

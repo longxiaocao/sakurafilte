@@ -126,4 +126,62 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
     expect(tempHelper).toContain('DELETE FROM catalog.oem_products')
     expect(tempHelper).toContain('DELETE FROM public.products')
   })
+
+  it('ADR #67 阶段 C：OEM 3 排序/白名单写路径收敛到 catalog，legacy ETL 边界保持隔离', () => {
+    const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+    const xrefEndpoints = read('../backend/src/SakuraFilter.Api/Endpoints/AdminXrefReorderEndpoints.cs')
+    const xrefCode = stripComments(xrefEndpoints)
+    const migration066 = read('../backend/migrations/066_catalog_xref_admin_public_sync.sql')
+
+    // 四个写端点全部经 catalog SQL 函数：白名单/编辑/移除/批量排序
+    expect(xrefCode).toContain('catalog.whitelist_admin_xref(')
+    expect(xrefCode).toContain('catalog.update_admin_xref(')
+    expect(xrefCode).toContain('catalog.remove_admin_xref(')
+    expect(xrefCode).toContain('catalog.set_admin_xref_sort_order(')
+    // 写路径收敛后，端点自身不得再直接 DML public.cross_references（只可经函数派生同步）
+    expect(xrefCode).not.toMatch(/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:public\.)?cross_references\b/i)
+    // 对外契约保持：409 XREF_CONFLICT + search_index_pending 重建入队
+    expect(xrefEndpoints).toContain('XREF_CONFLICT')
+    expect(xrefEndpoints).toContain("trigger = \"xref_item_change\"")
+
+    // 迁移 066：投影回指列 + catalog 交叉号管理表 + 派生同步函数
+    expect(migration066).toContain('ADD COLUMN IF NOT EXISTS catalog_product_id BIGINT')
+    expect(migration066).toContain('ADD COLUMN IF NOT EXISTS catalog_xref_id BIGINT')
+    expect(migration066).toContain('CREATE TABLE IF NOT EXISTS catalog.oem_cross_reference_admin')
+    for (const fn of [
+      'catalog.ensure_catalog_xref_for_legacy(',
+      'catalog.ensure_catalog_xref(',
+      'catalog.sync_public_xref(',
+      'catalog.whitelist_admin_xref(',
+      'catalog.update_admin_xref(',
+      'catalog.remove_admin_xref(',
+      'catalog.set_admin_xref_sort_order(',
+    ]) {
+      expect(migration066, `迁移 066 缺少 ${fn}`).toContain(`FUNCTION ${fn}`)
+    }
+    // 投影回填以 oem_no_normalized 规范化键匹配，不依赖 Meili 净化后的 mr_1
+    expect(migration066).toContain('catalog.normalize_oem_no1(p.oem_no_normalized)')
+
+    // legacy 边界：EtlImportService 仍是唯一直接写 public 的兼容写入方，且不得被正式导入链路引用
+    const etlService = read('../backend/src/SakuraFilter.Etl/EtlImportService.cs')
+    expect(etlService).toContain('staging -> clean -> catalog')
+    expect(etlService).toContain('唯一保留的「直接写 public」兼容写入方')
+    expect(etlService).toContain('不反向写 catalog')
+    const etlEndpoints = read('../backend/src/SakuraFilter.Api/Endpoints/EtlEndpoints.cs')
+    expect(etlEndpoints).toContain('.RequireAuthorization(')
+    expect(etlEndpoints).toContain('.RequireRateLimiting("etl")')
+    const adminEtlEndpoints = read('../backend/src/SakuraFilter.Api/Endpoints/AdminEtlEndpoints.cs')
+    expect(adminEtlEndpoints).toContain('.RequireRateLimiting("etl")')
+    expect(adminEtlEndpoints).toMatch(/MapPost\("\/trigger"[\s\S]*?\.RequireAuthorization\("Operator"\)/)
+    for (const formal of [
+      '../backend/src/SakuraFilter.Etl/Staging/StagingImportService.cs',
+      '../backend/src/SakuraFilter.Etl/Staging/StagingCleanService.cs',
+      '../backend/src/SakuraFilter.Etl/Staging/OemCatalogPublishService.cs',
+    ]) {
+      expect(read(formal), `${formal} 不得引用 EtlImportService`).not.toContain('EtlImportService')
+    }
+    const boundaryDoc = read('../docs/legacy-etl-boundary.md')
+    expect(boundaryDoc).toContain('/api/admin/xrefs/reorder')
+    expect(boundaryDoc).toContain('check-catalog-public-consistency.sh')
+  })
 })

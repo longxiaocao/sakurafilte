@@ -121,6 +121,12 @@ HTTP 500 Internal Server Error
 2. **不得回连**：前台主路径与新功能一律只用 `oem-catalog/*`；仅 `/public/search` 页已标注的 legacy 分支（featured 明细表、搜索行对比）暂留旧表，待该页整体退役时一并清理。
 3. **注释与契约同步**：端点注释、`api-contract.md`、契约测试三者口径保持一致，防止"改字段时对着注释改错端点"复发。
 
+**写路径收敛状态（2026-12-29，ADR #67）**：
+
+- `catalog` 是唯一真相源。后台 OEM 3 排序/白名单管理（`/api/admin/xrefs/reorder` 的 `POST/PUT/DELETE /items` 与 `POST /` 批量排序）已收敛为「先写 `catalog.oem_cross_references` + `catalog.oem_cross_reference_admin`，同事务经 `catalog.sync_public_xref` 派生 `public.cross_references`」，`public.products.catalog_product_id` / `public.cross_references.catalog_xref_id` 为投影回指列。
+- 旧 `/api/etl/*` 与 `/api/admin/etl/trigger` 是 legacy JSONL 兼容入口，仅写 `public` 兼容投影、不反向写 `catalog`，不是正式导入路径（见 [legacy-etl-boundary.md](./legacy-etl-boundary.md)）；禁止作为新功能接入点，对已有 catalog 数据的生产库禁止调用。
+- 本节遗留只读端点的「不得关闭 / 不得回连」规则不变；后续让 `public` 完全由 `catalog` 派生（或改为 catalog 派生视图）并下线旧写端点，须待 Perf 靶子与旧 E2E 退役的独立阶段执行。
+
 ### 3.1 产品搜索
 
 ```
@@ -235,9 +241,11 @@ GET /api/public/by-type
 
 ### 4.3 ETL 任务管理
 
+> **Legacy 边界（ADR #67）**：`/api/admin/etl/trigger` 与 4.3 其余任务管理端点服务于旧版 JSONL ETL（`EtlImportService`），只写 `public` 兼容投影、不写 `catalog`；正式 OEM 三表导入必须走 `staging -> clean -> catalog`（CLI 链路），详情见 [legacy-etl-boundary.md](./legacy-etl-boundary.md)。
+
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| `POST` | `/api/admin/etl/trigger` | 触发 ETL（拖拽 XLSX） |
+| `POST` | `/api/admin/etl/trigger` | 触发旧版 JSONL ETL（legacy 兼容入口，非正式导入） |
 | `DELETE` | `/api/admin/etl/task` | 取消 ETL 任务 |
 | `POST` | `/api/admin/etl/pause` | 暂停 ETL |
 | `POST` | `/api/admin/etl/resume` | 恢复 ETL |
@@ -334,7 +342,7 @@ GET /api/admin/auth/status
 
 ## 5. ETL 公开端点（X-Admin-Token，兼容旧入口）
 
-> **关系说明**: 这些是兼容旧入口端点，新调用请走 4.3 节 `/api/admin/etl/trigger` + `entityType` 参数。旧端点保留是为了向后兼容，功能等价于新端点。
+> **关系说明**: 这些是兼容旧入口端点，与 4.3 节 `/api/admin/etl/trigger` 同属旧版 JSONL ETL（`EtlImportService`）入口：只写 `public` 兼容投影、不写 `catalog`，**不是**正式 OEM 三表导入路径（正式导入走 `staging -> clean -> catalog`）。保留仅为向后兼容，新增导入功能不得复用（见 [legacy-etl-boundary.md](./legacy-etl-boundary.md)）。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|

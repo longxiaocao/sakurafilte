@@ -1,8 +1,11 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Npgsql;
+using NpgsqlTypes;
 using SakuraFilter.Api.Extensions;
 using SakuraFilter.Api.Services;
 using SakuraFilter.Core.Entities;
@@ -342,12 +345,13 @@ public static class AdminXrefReorderEndpoints
         group.MapPost("/items", async (
             XrefItemCreatePayload req,
             ProductDbContext db,
+            NpgsqlDataSource dataSource,
             IMemoryCache cache,
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
             var logger = loggerFactory.CreateLogger("AdminXrefReorder");
-            // 参数校验
+            // 参数校验 (与原实现一致)
             if (req.ProductId <= 0)
                 return Results.BadRequest(new ProblemDetails
                 {
@@ -364,7 +368,7 @@ public static class AdminXrefReorderEndpoints
                     Title = "缺少参数", Status = StatusCodes.Status400BadRequest, Detail = "oemNo3 必填"
                 });
 
-            // 校验 product_id 存在 (同时取 ProductName1 回填, 保持数据一致)
+            // 校验 product_id 存在于 public 投影 (同时取 ProductName1 回填响应, 保持数据一致)
             var product = await db.Products.AsNoTracking()
                 .Where(p => p.Id == req.ProductId)
                 .Select(p => new { p.Id, p.ProductName1 })
@@ -377,77 +381,59 @@ public static class AdminXrefReorderEndpoints
                     Detail = $"productId={req.ProductId} 在 products 表中未找到"
                 });
 
-            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // 阶段 C-1: 写路径收敛到 catalog：
+            //   catalog.whitelist_admin_xref 在同一事务内把既有投影行收编为 catalog 交叉号
+            //   (或按产品+品牌+OEM3 新建目录交叉号) → 写 catalog.oem_cross_reference_admin →
+            //   派生同步 public.cross_references 投影并返回最新 id/rowVersion。
+            await using var conn = await dataSource.OpenConnectionAsync(ct);
+            await using var tx = await conn.BeginTransactionAsync(ct);
             try
             {
-                // V3(2026-08-24): 源数据已全量存在 OEM 3, "添加到白名单"对已有 OEM 3 应升级标记而非新增
-                //   (原实现直接 INSERT, 唯一约束 uq_xrefs_brand_oem3 冲突 → 409, 用户无法添加已有 OEM 3)
-                //   upsert 语义: 已存在 → 置 is_whitelisted=true + sort_order=max+1; 不存在 → 新增
-                var existingXref = await db.CrossReferences
-                    .Where(x => x.OemBrand == req.OemBrand && x.OemNo3 == req.OemNo3)
-                    .FirstOrDefaultAsync(ct);
-
-                // 白名单改造: 新增/升级时自动设置 SortOrder = 当前最大值 + 1, 排到白名单末尾
-                //   WHY max+1: 新增的产品默认应在白名单末尾, 管理员后续拖拽调整
-                //   边界: 该 brand 下尚无白名单产品 (max 为 null) → SortOrder = 1 (白名单首条)
-                //   并发: 两个管理员同时新增可能拿到相同 max → sort_order 重复, 后端拖拽排序时
-                //         通过 orderby sort_order, oem_no_3 兜底, 不影响功能正确性
-                var maxSortOrder = await db.CrossReferences
-                    .Where(x => x.OemBrand == req.OemBrand && x.IsWhitelisted)
-                    .Select(x => (int?)x.SortOrder)
-                    .MaxAsync(ct) ?? 0;
-                var newSortOrder = maxSortOrder + 1;
-
-                CrossReference entity;
-                if (existingXref != null)
+                // 既有实现按 (oem_brand, oem_no_3) 找已有行升级为白名单；保持相同匹配语义
+                long? existingLegacyId = null;
+                await using (var findCmd = new NpgsqlCommand(
+                    "SELECT id FROM public.cross_references WHERE oem_brand = @brand AND oem_no_3 = @no3 ORDER BY id LIMIT 1;",
+                    conn, tx))
                 {
-                    // 已存在 (源数据或曾新增): 升级为白名单
-                    entity = existingXref;
-                    entity.IsWhitelisted = true;
-                    entity.SortOrder = newSortOrder;
-                    entity.IsDiscontinued = false;
-                    entity.IsPublished = req.IsPublished;
-                    entity.MachineType = string.IsNullOrWhiteSpace(req.MachineType) ? "others" : req.MachineType;
-                    entity.Oem2 = req.Oem2 ?? entity.Oem2;
-                    entity.ProductName1 ??= product.ProductName1;
+                    findCmd.Parameters.AddWithValue("brand", req.OemBrand);
+                    findCmd.Parameters.AddWithValue("no3", req.OemNo3);
+                    if (await findCmd.ExecuteScalarAsync(ct) is long foundId)
+                        existingLegacyId = foundId;
                 }
-                else
-                {
-                    // 新增 cross_reference 行
-                    //   WHY 从 product 表回填 ProductName1: 表单不收集此字段, 但实体需保持一致便于审计
-                    entity = new CrossReference
-                    {
-                        ProductId = req.ProductId,
-                        ProductName1 = product.ProductName1,
-                        OemBrand = req.OemBrand,
-                        OemNo3 = req.OemNo3,
-                        Oem2 = req.Oem2,
-                        SortOrder = newSortOrder,  // 白名单改造: max+1, 新增即入白名单
-                        IsWhitelisted = true,      // V3: 显式标记白名单 (与源数据 sort_order 解耦)
-                        MachineType = string.IsNullOrWhiteSpace(req.MachineType) ? "others" : req.MachineType,
-                        IsPublished = req.IsPublished,
-                        IsDiscontinued = false,
-                        CreatedAt = DateTime.UtcNow
-                    };
-                    db.CrossReferences.Add(entity);
-                }
-                await db.SaveChangesAsync(ct);
 
-                // WHY 重新查询 rowVersion: EF Core SaveChanges 后 xmin 自动刷新, 但 uint 字段需显式读取
-                var newId = entity.Id;
-                var newRowVersion = await db.CrossReferences.AsNoTracking()
-                    .Where(x => x.Id == newId)
-                    .Select(x => x.RowVersion)
-                    .FirstAsync(ct);
+                long newId;
+                uint newRowVersion;
+                int newSortOrder;
+                await using (var cmd = new NpgsqlCommand(
+                    "SELECT legacy_xref_id, row_version, sort_order FROM catalog.whitelist_admin_xref(@pid, @existing, @brand, @no3, @oem2, @mt, @pub);",
+                    conn, tx))
+                {
+                    cmd.Parameters.AddWithValue("pid", req.ProductId);
+                    cmd.Parameters.AddWithValue("existing", NpgsqlDbType.Bigint,
+                        (object?)existingLegacyId ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("brand", req.OemBrand);
+                    cmd.Parameters.AddWithValue("no3", req.OemNo3);
+                    cmd.Parameters.AddWithValue("oem2", NpgsqlDbType.Text,
+                        (object?)(string.IsNullOrWhiteSpace(req.Oem2) ? null : req.Oem2) ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("mt", NpgsqlDbType.Text,
+                        (object?)(string.IsNullOrWhiteSpace(req.MachineType) ? null : req.MachineType) ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("pub", req.IsPublished);
+                    await using var reader = await cmd.ExecuteReaderAsync(ct);
+                    if (!await reader.ReadAsync(ct))
+                        throw new InvalidOperationException("whitelist_admin_xref 未返回结果");
+                    newId = reader.GetInt64(0);
+                    newRowVersion = uint.Parse(reader.GetString(1), CultureInfo.InvariantCulture);
+                    newSortOrder = reader.GetInt32(2);
+                }
 
                 // V24-F51: 触发 search_index_pending 重建该产品 Meili 文档
-                await EnqueueIndexRebuildAsync(db, req.ProductId, logger, ct);
+                await EnqueueIndexRebuildAsync(conn, tx, req.ProductId, logger, ct);
 
                 await tx.CommitAsync(ct);
                 // 清 brand 列表缓存 (oem3Count 变化)
                 cache.Remove("xref.brands.list");
 
-                logger.LogInformation("OEM 3 新增到白名单成功: id={Id} brand={Brand} oemNo3={OemNo3} productId={ProductId} sortOrder={SortOrder}",
+                logger.LogInformation("OEM 3 新增到白名单成功(catalog): id={Id} brand={Brand} oemNo3={OemNo3} productId={ProductId} sortOrder={SortOrder}",
                     newId, req.OemBrand, req.OemNo3, req.ProductId, newSortOrder);
 
                 return Results.Created($"/api/admin/xrefs/reorder/items/{newId}", new
@@ -459,10 +445,32 @@ public static class AdminXrefReorderEndpoints
                     oemNo3 = req.OemNo3,
                     oem2 = req.Oem2,
                     sortOrder = newSortOrder,
-                    machineType = entity.MachineType,
+                    machineType = string.IsNullOrWhiteSpace(req.MachineType) ? "others" : req.MachineType,
                     isPublished = req.IsPublished,
                     isDiscontinued = false,
                     rowVersion = newRowVersion
+                });
+            }
+            catch (PostgresException ex) when (ex.SqlState == "P0002")
+            {
+                await tx.RollbackAsync(ct);
+                return Results.BadRequest(new ProblemDetails
+                {
+                    Title = "产品未进入目录层",
+                    Status = StatusCodes.Status400BadRequest,
+                    Detail = $"productId={req.ProductId} 尚未映射到 catalog 目录产品，无法维护 OEM 3 白名单"
+                });
+            }
+            catch (PostgresException ex) when (ex.SqlState == "23505")
+            {
+                await tx.RollbackAsync(ct);
+                return Results.Conflict(new ProblemDetails
+                {
+                    Type = "https://sakurafilter.com/errors/xref-conflict",
+                    Title = "OEM 3 已存在",
+                    Status = StatusCodes.Status409Conflict,
+                    Detail = $"品牌 '{req.OemBrand}' 下的 OEM 3 '{req.OemNo3}' 在该产品目录中已存在或冲突",
+                    Extensions = { ["errorCode"] = "XREF_CONFLICT" }
                 });
             }
             catch (Exception ex)
@@ -480,6 +488,7 @@ public static class AdminXrefReorderEndpoints
             long id,
             XrefItemUpdatePayload req,
             ProductDbContext db,
+            NpgsqlDataSource dataSource,
             IMemoryCache cache,
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>
@@ -491,7 +500,7 @@ public static class AdminXrefReorderEndpoints
                     Title = "缺少参数", Status = StatusCodes.Status400BadRequest, Detail = "oemNo3 必填"
                 });
 
-            // 先取 productId (用于触发索引重建, 不受乐观锁影响)
+            // 先取 productId (用于 404 判断与触发索引重建, 不受乐观锁影响)
             var productId = await db.CrossReferences.AsNoTracking()
                 .Where(x => x.Id == id)
                 .Select(x => (long?)x.ProductId)
@@ -502,20 +511,35 @@ public static class AdminXrefReorderEndpoints
                     Title = "OEM 3 不存在", Status = StatusCodes.Status404NotFound, Detail = $"id={id} 未找到"
                 });
 
-            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await using var conn = await dataSource.OpenConnectionAsync(ct);
+            await using var tx = await conn.BeginTransactionAsync(ct);
             try
             {
-                // xmin 乐观锁 (与 POST / 批量排序同模式: text→xid 中转, 修复 42883/42846)
-                //   0 行受影响 → xmin 不匹配 (他人改过) 或记录不存在 → 409 XREF_CONFLICT
-                var rowsAffected = await db.Database.ExecuteSqlInterpolatedAsync($@"
-                    UPDATE cross_references
-                    SET oem_no_3 = {req.OemNo3},
-                        is_published = {req.IsPublished},
-                        machine_type = {req.MachineType}
-                    WHERE id = {id}
-                      AND xmin = CAST(CAST({req.RowVersion} AS text) AS xid)", ct);
+                // 阶段 C-1: xmin 乐观锁校验与 catalog 写入/投影同步在同一个 catalog 函数事务内完成。
+                //   UPDATE catalog.oem_cross_references.oem_no_3 / admin.is_published,machine_type
+                //   → sync_public_xref 派生更新 public 投影并返回新 xmin。
+                bool ok;
+                string rowVersionText;
+                long legacyProductId;
+                await using (var cmd = new NpgsqlCommand(
+                    "SELECT ok, row_version, legacy_product_id FROM catalog.update_admin_xref(@id, @rv, @no3, @pub, @mt);",
+                    conn, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", id);
+                    cmd.Parameters.AddWithValue("rv", req.RowVersion.ToString(CultureInfo.InvariantCulture));
+                    cmd.Parameters.AddWithValue("no3", req.OemNo3);
+                    cmd.Parameters.AddWithValue("pub", req.IsPublished);
+                    cmd.Parameters.AddWithValue("mt", NpgsqlDbType.Text,
+                        (object?)(string.IsNullOrWhiteSpace(req.MachineType) ? null : req.MachineType) ?? DBNull.Value);
+                    await using var reader = await cmd.ExecuteReaderAsync(ct);
+                    if (!await reader.ReadAsync(ct))
+                        throw new InvalidOperationException("update_admin_xref 未返回结果");
+                    ok = reader.GetBoolean(0);
+                    rowVersionText = reader.IsDBNull(1) ? "" : reader.GetString(1);
+                    legacyProductId = reader.IsDBNull(2) ? productId.Value : reader.GetInt64(2);
+                }
 
-                if (rowsAffected == 0)
+                if (!ok)
                 {
                     await tx.RollbackAsync(ct);
                     return Results.Conflict(new ProblemDetails
@@ -529,19 +553,36 @@ public static class AdminXrefReorderEndpoints
                 }
 
                 // V24-F51: 触发索引重建 (oemNo3 / isPublished / machineType 变化影响搜索文档)
-                await EnqueueIndexRebuildAsync(db, productId.Value, logger, ct);
+                await EnqueueIndexRebuildAsync(conn, tx, legacyProductId, logger, ct);
 
                 await tx.CommitAsync(ct);
                 cache.Remove("xref.brands.list");
 
-                // 查询最新 rowVersion 返回给前端 (xmin 已变)
-                var newRowVersion = await db.CrossReferences.AsNoTracking()
-                    .Where(x => x.Id == id)
-                    .Select(x => x.RowVersion)
-                    .FirstAsync(ct);
-
-                logger.LogInformation("OEM 3 编辑成功: id={Id} oemNo3={OemNo3}", id, req.OemNo3);
+                var newRowVersion = uint.Parse(rowVersionText, CultureInfo.InvariantCulture);
+                logger.LogInformation("OEM 3 编辑成功(catalog): id={Id} oemNo3={OemNo3}", id, req.OemNo3);
                 return Results.Ok(new { id, rowVersion = newRowVersion });
+            }
+            catch (PostgresException ex) when (ex.SqlState == "23505")
+            {
+                await tx.RollbackAsync(ct);
+                return Results.Conflict(new ProblemDetails
+                {
+                    Type = "https://sakurafilter.com/errors/xref-conflict",
+                    Title = "OEM 3 编辑冲突",
+                    Status = StatusCodes.Status409Conflict,
+                    Detail = $"目标 OEM 3 '{req.OemNo3}' 在该产品目录中已存在, 无法重复编辑",
+                    Extensions = { ["errorCode"] = "XREF_CONFLICT" }
+                });
+            }
+            catch (PostgresException ex) when (ex.SqlState == "P0002")
+            {
+                await tx.RollbackAsync(ct);
+                return Results.BadRequest(new ProblemDetails
+                {
+                    Title = "产品未进入目录层",
+                    Status = StatusCodes.Status400BadRequest,
+                    Detail = $"id={id} 关联产品尚未映射到 catalog 目录产品，无法编辑 OEM 3"
+                });
             }
             catch (Exception ex)
             {
@@ -562,13 +603,14 @@ public static class AdminXrefReorderEndpoints
             long id,
             [FromQuery(Name = "rowVersion")] uint? rowVersion,
             ProductDbContext db,
+            NpgsqlDataSource dataSource,
             IMemoryCache cache,
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
             var logger = loggerFactory.CreateLogger("AdminXrefReorder");
 
-            // 先取 productId + 当前状态 (用于触发索引重建 + 校验是否已在白名单外)
+            // 先取 productId + 当前状态 (用于 404/400 校验 + 触发索引重建)
             var info = await db.CrossReferences.AsNoTracking()
                 .Where(x => x.Id == id)
                 .Select(x => new { x.ProductId, x.SortOrder, x.IsDiscontinued, x.IsWhitelisted })
@@ -591,30 +633,28 @@ public static class AdminXrefReorderEndpoints
                     Detail = $"id={id} 当前未在白名单内 (is_whitelisted=false), 无需移除"
                 });
 
-            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await using var conn = await dataSource.OpenConnectionAsync(ct);
+            await using var tx = await conn.BeginTransactionAsync(ct);
             try
             {
-                // 从白名单移除: SET is_whitelisted = false + sort_order = 0 (保留 is_discontinued 不变, 产品本身不删)
-                //   WHY 可选乐观锁: DELETE 场景前端可能仅持 id, rowVersion 缺省时不阻断
-                int rowsAffected;
-                if (rowVersion.HasValue)
+                // 阶段 C-1: 白名单移除先写 catalog 管理字段 (is_whitelisted=false, sort_order=0)
+                //   → sync_public_xref 派生同步 public 投影；可选 xmin 由 catalog 函数校验。
+                bool ok;
+                long legacyProductId;
+                await using (var cmd = new NpgsqlCommand(
+                    "SELECT ok, legacy_product_id FROM catalog.remove_admin_xref(@id, @rv);", conn, tx))
                 {
-                    var rv = rowVersion.Value;
-                    rowsAffected = await db.Database.ExecuteSqlInterpolatedAsync($@"
-                        UPDATE cross_references
-                        SET sort_order = 0, is_whitelisted = false
-                        WHERE id = {id}
-                          AND xmin = CAST(CAST({rv} AS text) AS xid)", ct);
-                }
-                else
-                {
-                    rowsAffected = await db.Database.ExecuteSqlInterpolatedAsync($@"
-                        UPDATE cross_references
-                        SET sort_order = 0, is_whitelisted = false
-                        WHERE id = {id}", ct);
+                    cmd.Parameters.AddWithValue("id", id);
+                    cmd.Parameters.AddWithValue("rv", NpgsqlDbType.Text,
+                        (object?)(rowVersion.HasValue ? rowVersion.Value.ToString(CultureInfo.InvariantCulture) : null) ?? DBNull.Value);
+                    await using var reader = await cmd.ExecuteReaderAsync(ct);
+                    if (!await reader.ReadAsync(ct))
+                        throw new InvalidOperationException("remove_admin_xref 未返回结果");
+                    ok = reader.GetBoolean(0);
+                    legacyProductId = reader.IsDBNull(1) ? info.ProductId : reader.GetInt64(1);
                 }
 
-                if (rowsAffected == 0)
+                if (!ok)
                 {
                     await tx.RollbackAsync(ct);
                     return Results.Conflict(new ProblemDetails
@@ -628,14 +668,24 @@ public static class AdminXrefReorderEndpoints
                 }
 
                 // V24-F51: 触发索引重建 (sort_order 变化影响 Meili 排序权重)
-                await EnqueueIndexRebuildAsync(db, info.ProductId, logger, ct);
+                await EnqueueIndexRebuildAsync(conn, tx, legacyProductId, logger, ct);
 
                 await tx.CommitAsync(ct);
                 cache.Remove("xref.brands.list");
 
-                logger.LogInformation("OEM 3 从白名单移除成功: id={Id} productId={ProductId} (sort_order 置 0, 产品未删除)",
-                    id, info.ProductId);
+                logger.LogInformation("OEM 3 从白名单移除成功(catalog): id={Id} productId={ProductId} (sort_order 置 0, 产品未删除)",
+                    id, legacyProductId);
                 return Results.Ok(new { id, sortOrder = 0, removedFromWhitelist = true });
+            }
+            catch (PostgresException ex) when (ex.SqlState == "P0002")
+            {
+                await tx.RollbackAsync(ct);
+                return Results.BadRequest(new ProblemDetails
+                {
+                    Title = "产品未进入目录层",
+                    Status = StatusCodes.Status400BadRequest,
+                    Detail = $"id={id} 关联产品尚未映射到 catalog 目录产品，无法移除白名单"
+                });
             }
             catch (Exception ex)
             {
@@ -650,7 +700,7 @@ public static class AdminXrefReorderEndpoints
         // ===== Task 2.1.4/2.1.5/2.1.6: POST / — 批量更新 sort_order (含乐观锁 + 事务) =====
         group.MapPost("/", async (
             XrefReorderRequest req,
-            ProductDbContext db,
+            NpgsqlDataSource dataSource,
             IMemoryCache cache,
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>
@@ -672,63 +722,52 @@ public static class AdminXrefReorderEndpoints
                 });
 
             // 事务: 全成功或全回滚 (避免部分写入导致排序错乱)
-            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await using var conn = await dataSource.OpenConnectionAsync(ct);
+            await using var tx = await conn.BeginTransactionAsync(ct);
             try
             {
-                // 收集受影响的 productId, 用于事务提交前批量入队索引重建
-                // WHY: XrefReorderItem 仅含 Id/OemNo3/SortOrder/RowVersion, 需查 DB 获取 productId
-                var affectedIds = req.Items.Select(x => x.Id).ToList();
-                var productIds = await db.CrossReferences.AsNoTracking()
-                    .Where(x => affectedIds.Contains(x.Id))
-                    .Select(x => x.ProductId)
-                    .Distinct()
-                    .ToListAsync(ct);
-
+                // 阶段 C-1: 每条经 catalog.set_admin_xref_sort_order 完成
+                //   xmin 乐观锁校验(FOR UPDATE + xmin 文本比对) → 写 catalog 管理字段 →
+                //   sync_public_xref 派生更新 public 投影并返回受影响 legacy productId。
+                var productIds = new HashSet<long>();
                 foreach (var item in req.Items)
                 {
-                    // 单条更新走 xmin 乐观锁 (修复漏洞 13)
-                    //   SQL: UPDATE cross_references SET sort_order = @p
-                    //        WHERE id = @id AND xmin = @rv
-                    //   xmin 不匹配 → 0 行受影响 → 抛 XREF_CONFLICT
-                    //   🔧 fix 42883/42846: PostgreSQL 无 xid = bigint 操作符, 且不允许 CAST(bigint AS xid) / CAST(integer AS xid)
-                    //     原因: C# uint (4 字节) 经 Npgsql 推断为 bigint (8 字节), 与 xid 列比较报错 42883
-                    //     错误尝试 1: CAST(bigint AS xid) 报 42846 (PG 不允许直接 bigint→xid)
-                    //     错误尝试 2: CAST(integer AS xid) 报 42846 (PG 不允许 int4→xid 显式 cast)
-                    //     正确修复: 走 text 中转 — CAST(CAST(uint AS text) AS xid)
-                    //       PG 允许 text→xid 隐式转换 (CREATE CAST 定义了 text 入口)
-                    //     边界: text 路径仅接受数字字符串, 非数字会报错 (本场景 rowVersion 来自 GET 接口, 类型安全)
-                    //   🔧 fix 23505 (联调发现真实业务 bug): 原 SQL 用 WHERE oem_brand + oem_no_3 定位,
-                    //     但 oemNo3 在 cross_references 表不唯一 (同 Brand 下 DON-00000 可对应多条不同 mr1 记录),
-                    //     导致第一次 UPDATE 改了所有同 oemNo3 行, 第二次 POST 用旧 rowVersion 比对 xmin 不匹配 → 409
-                    //     修复: WHERE 改用 Id 主键定位单行 (Id 唯一, 不存在误更新)
-                    //     发现场景: 联调 E2E 测试 POST /api/admin/xrefs/reorder 时触发 (单测/集成测试未覆盖此 raw SQL 路径)
-                    var rowsAffected = await db.Database.ExecuteSqlInterpolatedAsync($@"
-                        UPDATE cross_references
-                        SET sort_order = {item.SortOrder}
-                        WHERE id = {item.Id}
-                          AND xmin = CAST(CAST({item.RowVersion} AS text) AS xid)  -- V2: xmin 乐观锁, 类型 xid; 修复 42883/42846 经 text 中转; 修复 23505 用 Id 主键定位", ct);
-
-                    if (rowsAffected == 0)
+                    bool ok;
+                    long legacyProductId;
+                    await using (var cmd = new NpgsqlCommand(
+                        "SELECT ok, legacy_product_id FROM catalog.set_admin_xref_sort_order(@id, @sort, @rv);",
+                        conn, tx))
                     {
-                        // 0 行受影响: xmin 不匹配 (其他人改过) 或 OEM 3 不存在
-                        // 抛异常回滚事务, ProblemDetailsFactory 映射为 409 XREF_CONFLICT
+                        cmd.Parameters.AddWithValue("id", item.Id);
+                        cmd.Parameters.AddWithValue("sort", item.SortOrder);
+                        cmd.Parameters.AddWithValue("rv", item.RowVersion.ToString(CultureInfo.InvariantCulture));
+                        await using var reader = await cmd.ExecuteReaderAsync(ct);
+                        if (!await reader.ReadAsync(ct))
+                            throw new InvalidOperationException(
+                                $"XREF_CONFLICT: OEM 3 '{item.OemNo3}' 排序更新冲突 (已被其他用户修改或已删除), 请刷新重试");
+                        ok = reader.GetBoolean(0);
+                        legacyProductId = reader.IsDBNull(1) ? 0 : reader.GetInt64(1);
+                    }
+                    if (!ok)
+                    {
+                        // xmin 不匹配 (其他人改过) 或 OEM 3 不存在 → 回滚并返回 409 XREF_CONFLICT
                         throw new InvalidOperationException(
                             $"XREF_CONFLICT: OEM 3 '{item.OemNo3}' 排序更新冲突 (已被其他用户修改或已删除), 请刷新重试");
                     }
+                    if (legacyProductId > 0)
+                        productIds.Add(legacyProductId);
                 }
 
                 // WHY 触发索引重建: sort_order 变化影响 Meili 文档的 oem_list_sort_order_min 排序权重
-                //   修复遗漏: 单条 CRUD (新增/编辑/移除) 均已调用 EnqueueIndexRebuildAsync, 批量排序遗漏
-                //   场景: 管理员调整白名单顺序后, 前台搜索结果未反映新顺序 (用户反馈 2026-07-31)
                 foreach (var pid in productIds)
                 {
-                    await EnqueueIndexRebuildAsync(db, pid, logger, ct);
+                    await EnqueueIndexRebuildAsync(conn, tx, pid, logger, ct);
                 }
 
                 await tx.CommitAsync(ct);
                 // 改进 2.1: 排序更新成功后清 brand 列表缓存 (oem3Count 可能变化)
                 cache.Remove("xref.brands.list");
-                logger.LogInformation("OEM 3 批量排序更新成功: brand={Brand} count={Count} 索引重建入队 {IndexCount} 条",
+                logger.LogInformation("OEM 3 批量排序更新成功(catalog): brand={Brand} count={Count} 索引重建入队 {IndexCount} 条",
                     req.OemBrand, req.Items.Count, productIds.Count);
                 return Results.Ok(new { updated = req.Items.Count, oemBrand = req.OemBrand, indexRebuildEnqueued = productIds.Count });
             }
@@ -744,6 +783,16 @@ public static class AdminXrefReorderEndpoints
                     Extensions = { ["errorCode"] = "XREF_CONFLICT" }
                 });
             }
+            catch (PostgresException ex) when (ex.SqlState == "P0002")
+            {
+                await tx.RollbackAsync(ct);
+                return Results.BadRequest(new ProblemDetails
+                {
+                    Title = "产品未进入目录层",
+                    Status = StatusCodes.Status400BadRequest,
+                    Detail = "待排序 OEM 3 关联产品尚未映射到 catalog 目录产品，无法更新排序"
+                });
+            }
             catch (Exception ex)
             {
                 await tx.RollbackAsync(ct);
@@ -751,7 +800,7 @@ public static class AdminXrefReorderEndpoints
                 throw;
             }
         })
-        .WithSummary("批量更新某 Brand 下 OEM 3 的 sort_order (含 xmin 乐观锁, 单事务全成功或全回滚)")
+        .WithSummary("批量更新某 Brand 下 OEM 3 的 sort_order (catalog 管理字段 + public 派生同步, xmin 乐观锁)")
         .WithName("AdminXrefReorder_Update").RequireAuthorization("Operator");
 
         return app;
@@ -765,36 +814,36 @@ public static class AdminXrefReorderEndpoints
     ///   - oemNo3 / isPublished / machineType / isDiscontinued 变更都会影响搜索文档, 需触发重建
     ///   - 与 OemBrandDictService.ApplyChangeAsync 区别: 本方法针对单产品, 不按 brand 聚合
     /// </summary>
-    /// <param name="db">ProductDbContext (调用方负责事务)</param>
-    /// <param name="productId">受影响的产品 ID</param>
-    /// <param name="logger">日志器</param>
-    /// <param name="ct">取消令牌</param>
     private static async Task EnqueueIndexRebuildAsync(
-        ProductDbContext db, long productId, ILogger logger, CancellationToken ct)
+        NpgsqlConnection conn, NpgsqlTransaction tx, long productId, ILogger logger, CancellationToken ct)
     {
         // 查询产品 Mr1 (用于 payload, IndexReplayWorker 重建时用)
-        var product = await db.Products.AsNoTracking()
-            .Where(p => p.Id == productId)
-            .Select(p => new { p.Id, p.Mr1 })
-            .FirstOrDefaultAsync(ct);
-        if (product == null)
+        string? mr1;
+        await using (var query = new NpgsqlCommand("SELECT mr_1 FROM public.products WHERE id = @pid;", conn, tx))
         {
-            logger.LogWarning("xref 变更触发索引重建: productId={ProductId} 未找到, 跳过", productId);
-            return;
+            query.Parameters.AddWithValue("pid", productId);
+            await using var reader = await query.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct))
+            {
+                logger.LogWarning("xref 变更触发索引重建: productId={ProductId} 未找到, 跳过", productId);
+                return;
+            }
+            mr1 = reader.IsDBNull(0) ? null : reader.GetString(0);
         }
 
         // 写入 search_index_pending (Operation="index", 由 IndexReplayWorker 消费重建)
         //   payload 格式与 OemBrandDictService.ApplyChangeAsync 保持一致, trigger 区分来源
         var now = DateTime.UtcNow;
-        db.SearchIndexPending.Add(new SearchIndexPending
+        await using (var insert = new NpgsqlCommand("""
+            INSERT INTO public.search_index_pending (operation, payload, retry_count, created_at, next_retry_at)
+            VALUES ('index', @payload::jsonb, 0, @now, @now);
+            """, conn, tx))
         {
-            Operation = "index",
-            Payload = JsonSerializer.Serialize(new { product_id = product.Id, mr1 = product.Mr1, trigger = "xref_item_change" }),
-            CreatedAt = now,
-            NextRetryAt = now,
-            RetryCount = 0
-        });
-        await db.SaveChangesAsync(ct);
+            insert.Parameters.AddWithValue("payload",
+                JsonSerializer.Serialize(new { product_id = productId, mr1, trigger = "xref_item_change" }));
+            insert.Parameters.AddWithValue("now", now);
+            await insert.ExecuteNonQueryAsync(ct);
+        }
         logger.LogInformation("xref 变更触发产品 {ProductId} 索引重建", productId);
     }
 }

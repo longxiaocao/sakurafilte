@@ -389,6 +389,9 @@ public class EtlProgress
 /// - 正式 OEM 三表不得通过本服务导入；必须走 staging -> clean -> catalog 发布链路
 /// - OEM NO 1 是正式数据锚点，MR.1 尚未定义时必须保持为空
 /// - 本服务仅为历史 JSONL 运维任务和兼容接口保留，新增导入功能不得调用这里的路径
+/// - 阶段 C-2 (ADR #67) 边界：本服务是唯一保留的「直接写 public」兼容写入方，只写 public 投影、
+///   不反向写 catalog；catalog 正式层由 staging -> clean -> catalog 链路及后台管理写入口维护，
+///   调用后必须跑 scripts/check-catalog-public-consistency.sh 核对无分叉
 /// - 输入: Python 清洗后的 JSONL (products.jsonl)
 /// - 流程: 流式读 -> COPY 入 staging -> UPSERT 到 products
 /// - 不做清洗 (已在 Python 阶段完成)

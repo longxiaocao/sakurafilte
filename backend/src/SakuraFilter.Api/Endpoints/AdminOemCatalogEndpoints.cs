@@ -1306,7 +1306,7 @@ public static class AdminOemCatalogEndpoints
                  bypass_valve_lr, bypass_valve_hr, bypass_pressure, collapse_pressure_bar, temp_range,
                  qty_per_carton, weight_kgs, carton_length_mm, carton_width_mm, carton_height_mm,
                  master_box_qty, master_box_weight_kgs, master_box_length_mm, master_box_width_mm, master_box_height_mm,
-                 volume_per_carton_m3, created_at, updated_at)
+                 volume_per_carton_m3, catalog_product_id, created_at, updated_at)
             VALUES
                 (@norm, @display, @remark, @pn1, @pn2, @type, @mr1, @oem2, @published,
                  @d1, @d2, @d3, @d4, @h1, @h2, @h3, @h4, @d7, @d8,
@@ -1314,10 +1314,11 @@ public static class AdminOemCatalogEndpoints
                  @bvlr, @bvhr, @bp, @cp, @temp,
                  @qpc, @weight, @cl, @cw, @ch,
                  @mbq, @mbw, @mbl, @mbw2, @mbh,
-                 @vol, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC'))
+                 @vol, @catalogPid, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC'))
             RETURNING id;
             """, conn, tx))
         {
+            AddNullable(insertLegacy, "catalogPid", NpgsqlDbType.Bigint, productId);
             AddNullable(insertLegacy, "norm", NpgsqlDbType.Varchar, legacyNormalized);
             AddNullable(insertLegacy, "display", NpgsqlDbType.Varchar, legacyDisplay);
             AddNullable(insertLegacy, "remark", NpgsqlDbType.Text, form.Remark?.Trim());
