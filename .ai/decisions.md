@@ -1017,3 +1017,25 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 规则: ①代码级失败立即修并补测试，不在失败之上继续堆功能；②standing 栈/网络/代理类失败先补齐环境或重跑，确认非代码问题后记录根因，不改动业务代码去绕开；③收到历史失败邮件先按 head SHA 对照当前 master 的 check-runs，已修复的不重复排障；④定时 Perf 门禁依赖 standing 库迁移登记，新增迁移时同步应用到 `spike_test_v3`。
 附带清理: 删除 `_backups` 中含异常字符 `\uf00d` 的 0 字节失败备份 `sakurafilter_20261216_032000.dump`，避免将来误用于恢复；现存全部 .dump 均约 234MB 正常。
 关联文件: .github/workflows/perf-regression.yml, scripts/preflight-schema-check.ps1, backend/migrations/063_batch_lookup_norm_indexes.sql, backend/migrations/064_catalog_manual_products.sql, backend/migrations/065_catalog_override_public_sync.sql
+
+#63 双存储第三步的精确阻塞边界与前置加固（单提交合并交付）(2026-12-29)
+决策: 不将「public 完全由 catalog 派生、彻底删除双写」的第三步与本轮低优先级优化捆绑执行；本轮改为只做「只增不删」的前置加固并一次提交推送：①目录编辑抽屉回填 oemBrand/oemNo3/oem2，修复提交全表单时已有 OEM 覆盖值被 null 静默清空的隐患；②快捷添加重复 OEM 409 由 `oemCatalogApi.create` 的 `suppressConflictToast` 抑制拦截器重复弹窗，表单保留单条友好提示（legacy 乐观锁路径不变）；③`catalog-write-boundary.test.ts` 补全字段回填与 409 单提示契约断言。
+理由（第三步到底卡在哪里，用源码证据说明）:
+  - 第三步要做的是「删除旧写路径 + 让 public 成为 catalog 的纯派生投影 + Meili 直接从 catalog 重建」，不是加一个同步函数就能完成。
+  - 硬阻塞 1：`frontend/tests/e2e/real-optimistic-lock.spec.ts` 4 个用例全部直接调用 `POST/PUT/DELETE /api/admin/products` 与 `/admin/products/:id/edit`，断言旧 `public.products.xmin` 乐观锁 409（用例 1/2/3）与旧图片并发 23505（用例 4）。禁用或改写旧写端点会让该靶子直接失效。
+  - 硬阻塞 2：CI required check `.github/workflows/frontend-audit-regression.yml` 的 `full-route-audit`、`i18n-cjk-leak-audit`、`v2-visual-baseline` 等直接访问 `/admin/products/new`、`/admin/products/:id/edit` 旧表单路由；删除路由会令 CI 全红。
+  - 硬阻塞 3：`docs/api-contract.md §3.0` 锁死 `/api/public/search/aggregate`、`/api/public/typeahead/{field}`、`/api/public/search/batch-oem` 等旧公开读端点不得关闭/回连，而这些端点的富化数据仍来自 `public.products` 及关联表。
+  - 为什么不能让旧写端点「顺手反向同步 catalog」：会让真相源出现反向写路径，Perf 靶子每次编辑额外写 catalog 与覆盖日志，既改变被测性能基线，又放大分叉面（ADR #61 排除方案已论证）。
+  - 因此第三步的技术门槛不在实现能力，而在「必须先退役 Perf 靶子与旧 E2E 并解除 API 契约锁定」；在此前置条件满足前强行做，必然违背「对已有功能零影响」硬约束。
+  - 本轮两项低优先级优化恰好都在收敛第三步的前置面：抽屉全字段回填让 catalog 覆盖编辑不丢数据、可替代旧表单编辑；409 单提示让快捷添加这一客户高频入口体验闭环；契约守卫防止后续改动破坏已收口的写边界。
+解除第三步前置条件的最小清单（待排期）:
+  1. 将 `real-optimistic-lock.spec.ts` 的乐观锁靶子迁至 catalog 覆盖 `overrideRowVersion`（40001 → 409）与目录图片并发冲突，并同步迁移 `spike-test` 中依赖旧写的脚本；
+  2. 将 CI 门禁中访问 `/admin/products/new`、`/admin/products/:id/edit` 的审计用例改指向 catalog 编辑抽屉/目录页；
+  3. 将公开旧读端点的富化数据源从 `public` 迁到 catalog 派生视图（或由 catalog 触发器统一维护 `public`），并更新 `docs/api-contract.md §3.0`；
+  4. 以上三项在独立分支全绿后，再一次性下线旧表单路由与 `/api/admin/products` 写端点，完成彻底删除双写。
+排除方案:
+  - 本轮直接禁用旧 `/api/admin/products` 写端点: 破坏 Perf 乐观锁靶子与 12+ E2E/审计用例，CI 立即失败
+  - 本轮把 `public.products` 改成 catalog 触发器投影同时保留旧写端点: 旧写仍直接改 public，两套写入互相覆盖，一致性比现状更差
+  - 把低优先级优化拆成多个提交推送: 逐提交触发多轮 CI 与失败邮件噪音（ADR #62 已复盘）
+验证: 前端 `npm run build` 0 error；vitest unit+contract 全通过（含 `catalog-write-boundary.test.ts` 5/5、`admin-products-route-contract.test.ts` 4/4）；后端单测与集成测试全通过；生产真实浏览器截图检查目录编辑抽屉 OEM 字段回填与重复快捷添加 409 单提示；500 OEM 极端批量压力测试通过；只读一致性巡检 PASS；单提交推送后 CI 全绿。
+关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/views/admin/AdminProductFormView.vue, frontend/src/utils/http.ts, frontend/src/api/index.ts, frontend/tests/unit/catalog-write-boundary.test.ts, frontend/tests/e2e/real-optimistic-lock.spec.ts, .github/workflows/frontend-audit-regression.yml, docs/api-contract.md

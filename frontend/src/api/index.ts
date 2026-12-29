@@ -1223,7 +1223,10 @@ export const oemCatalogApi = {
   },
   /** 产品管理「快捷添加」：直接写入正式目录 catalog（主列表/批量查询/公开搜索同源可见） */
   create(form: any, by: string): Promise<{ id: number; oemNoDisplay: string; oemNo1: string; productName1?: string; type?: string; mr1?: string }> {
-    return http.post('/admin/oem-catalog/products', form, { headers: { 'X-User': by } }).then((r) => r.data)
+    // 409 重复创建由 AdminProductFormView 统一展示单条友好提示，避免拦截器与表单双弹窗
+    return http.post('/admin/oem-catalog/products', form, {
+      headers: { 'X-User': by }, suppressConflictToast: true
+    }).then((r) => r.data)
   },
   list(params: { q?: string; page: number; pageSize: number }): Promise<OemCatalogProductPage> {
     return http.get('/admin/oem-catalog/products', { params }).then((r) => r.data)

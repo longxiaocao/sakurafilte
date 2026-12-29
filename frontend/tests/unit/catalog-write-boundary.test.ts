@@ -12,6 +12,7 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
   const migration064 = read('../backend/migrations/064_catalog_manual_products.sql')
   const migration065 = read('../backend/migrations/065_catalog_override_public_sync.sql')
   const guardScript = read('../scripts/check-catalog-public-consistency.sh')
+  const httpUtil = read('src/utils/http.ts')
 
   it('客户可达的后台产品管理页全部走 catalog 写接口，不反向写 public', () => {
     // 主列表查看/编辑抽屉、批量结果快捷添加、目录图片均读/写 catalog
@@ -47,5 +48,21 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
     expect(guardScript).toContain('FROM catalog.oem_products')
     expect(guardScript).toContain('FROM public.products')
     expect(guardScript).not.toMatch(/\b(DELETE|UPDATE|INSERT|TRUNCATE|DROP|ALTER)\b/)
+  })
+
+  it('目录编辑抽屉全字段回填（防止覆盖值被清空）且快捷添加 409 只弹一条提示', () => {
+    // 抽屉提交全量 catalogEditForm，未回填的键会以 null 覆盖已有 override
+    const editBlock = adminView.slice(adminView.indexOf('async function editProduct'), adminView.indexOf('async function viewHistory'))
+    for (const field of ['productName1', 'type', 'oemBrand', 'oemNo3', 'oem2', 'mediaModel', 'sealingMaterial', 'efficiency1', 'efficiency2', 'remark']) {
+      expect(editBlock, `打开目录编辑抽屉必须回填 ${field}`).toContain(`catalogEditForm.${field} = read(`)
+    }
+    expect(editBlock).toContain("['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4', 'd7', 'd8', 'media']")
+    expect(editBlock).toContain('catalogEditForm[key] = read(key)')
+    // 409 静默仅作用于 catalog 创建请求，不改动 legacy 乐观锁 E2E 的双提示行为
+    expect(api).toContain("http.post('/admin/oem-catalog/products'")
+    expect(api).toContain('suppressConflictToast: true')
+    expect(httpUtil).toContain('suppressConflictToast?: boolean')
+    expect(httpUtil).toContain('!(status === 409 && cfg?.suppressConflictToast)')
+    expect(formView).toContain("ElMessage.error(t('admin.productformview.error.product_already_exists_please'))")
   })
 })

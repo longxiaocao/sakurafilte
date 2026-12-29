@@ -337,6 +337,13 @@ async function handleCursorExpired(errorCode: string): Promise<void> {
   }
 }
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** 仅抑制 409 的全局错误弹窗，由调用方展示单条业务提示（如快捷添加重复 OEM） */
+    suppressConflictToast?: boolean
+  }
+}
+
 interface RetriableConfig extends InternalAxiosRequestConfig {
   _retry?: boolean
 }
@@ -447,10 +454,14 @@ http.interceptors.response.use(
       // V24-F43 (spec F3-4): 统一 4xx 错误提示 (合并原 ERROR_CODE_MAP[status] + isProblemDetails + else 分支)
       //   fallback 链: errorCode → ERROR_CODE_I18N → i18n → ERROR_CODE_MAP[status] → data.title → 请求失败 (status)
       //   WHY 合并: 原 3 分支逻辑等价于 resolveErrorMessage, 合并后更清晰且支持新错误码自动兜底
-      ElMessage.error(resolveErrorMessage(errorCode, status, isProblemDetails ? data : undefined, `请求失败 (${status})`))
+      if (!(status === 409 && cfg?.suppressConflictToast)) {
+        ElMessage.error(resolveErrorMessage(errorCode, status, isProblemDetails ? data : undefined, `请求失败 (${status})`))
+      }
     } else {
       // 非 ProblemDetails 响应 (如纯文本/空响应): 用 detail 或状态码兜底
-      ElMessage.error(detail || `请求失败 (${status})`)
+      if (!(status === 409 && cfg?.suppressConflictToast)) {
+        ElMessage.error(detail || `请求失败 (${status})`)
+      }
     }
 
     // 保留 problem 附加属性, 便于调用方读取 ProblemDetails 结构

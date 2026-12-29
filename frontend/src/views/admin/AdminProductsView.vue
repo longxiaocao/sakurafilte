@@ -420,6 +420,10 @@ async function editProduct(row: ProductListItem) {
     }
     catalogEditForm.productName1 = read('productName1', '') || String((detail.productNameCandidates as string[] | undefined)?.[0] ?? '')
     catalogEditForm.type = read('type', '')
+    // 回填 OEM 覆盖字段：抽屉保存会把全部表单键提交到 override，未回填会导致已有 OEM 覆盖值被 null 静默清空
+    catalogEditForm.oemBrand = read('oemBrand')
+    catalogEditForm.oemNo3 = read('oemNo3')
+    catalogEditForm.oem2 = read('oem2')
     for (const key of ['d1', 'd2', 'd3', 'd4', 'h1', 'h2', 'h3', 'h4', 'd7', 'd8', 'media']) catalogEditForm[key] = read(key)
     catalogEditForm.mediaModel = read('mediaModel', 'media_model')
     catalogEditForm.sealingMaterial = read('sealingMaterial', 'seal_material')
