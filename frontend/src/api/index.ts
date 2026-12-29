@@ -1269,11 +1269,13 @@ export const oemCatalogApi = {
     const fd = new FormData()
     fd.append('file', file)
     return http.post(`/admin/oem-catalog/products/images/${encodeURIComponent(oemNo1)}`, fd, {
-      params: { slot }, headers: { 'Content-Type': 'multipart/form-data' }
+      params: { slot }, headers: { 'Content-Type': 'multipart/form-data' }, suppressErrorToast: true
     }).then((r) => r.data)
   },
   removeImage(oemNo1: string, slot: number): Promise<void> {
-    return http.delete(`/admin/oem-catalog/products/images/${encodeURIComponent(oemNo1)}`, { params: { slot } }).then(() => undefined)
+    return http.delete(`/admin/oem-catalog/products/images/${encodeURIComponent(oemNo1)}`, {
+      params: { slot }, suppressErrorToast: true
+    }).then(() => undefined)
   },
   conflicts(params: { batchId?: number; classification?: string; page: number; pageSize: number }) {
     return http.get('/admin/oem-catalog/quality/conflicts', { params }).then((r) => r.data)

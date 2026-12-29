@@ -93,4 +93,37 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
       expect(code, `${spec} 仍访问旧产品写接口`).not.toMatch(/\/api\/admin\/products\/(?!search\b|compare\b)/)
     }
   })
+
+  it('ADR #64 阶段 B：图片上传/视觉/临时产品靶子已迁移到 catalog，无旧写端点与旧表单残留', () => {
+    const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+    // 目录图片上传/删除由抽屉展示单条 detail，拦截器抑制通用弹窗避免重复
+    expect(api).toMatch(/uploadImage\([\s\S]*?suppressErrorToast: true/)
+    expect(api).toMatch(/removeImage\([\s\S]*?suppressErrorToast: true/)
+    expect(httpUtil).toContain('suppressErrorToast?: boolean')
+    expect(httpUtil).toContain('notifyError')
+    expect(adminView).toContain('ElMessage.error(error?.response?.data?.detail')
+
+    const migratedSpecs = [
+      'tests/e2e/admin-product-image-upload.spec.ts',
+      'tests/e2e/real-meili-failover.spec.ts',
+      'tests/visual/v2-visual-baseline.spec.ts',
+      'tests/e2e/helpers/temporary-product.ts',
+    ]
+    for (const spec of migratedSpecs) {
+      const code = stripComments(read(spec))
+      expect(code, `${spec} 仍访问旧产品写接口`).not.toMatch(/\/api\/admin\/products\/(?!search\b|compare\b)/)
+      expect(code, `${spec} 仍访问旧产品表单路由`).not.toMatch(/\/admin\/products\/(?:new\b|\$\{[^}]+\}\/edit|\d+\/edit)/)
+    }
+    const imageSpec = read('tests/e2e/admin-product-image-upload.spec.ts')
+    expect(imageSpec).toContain('/api/admin/oem-catalog/products/images/')
+    const failoverSpec = read('tests/e2e/real-meili-failover.spec.ts')
+    expect(failoverSpec).toContain('/api/admin/oem-catalog/products/images/')
+    const visualSpec = read('tests/visual/v2-visual-baseline.spec.ts')
+    expect(visualSpec).toContain('v2-admin-catalog-edit-drawer.png')
+    const tempHelper = read('tests/e2e/helpers/temporary-product.ts')
+    expect(tempHelper).toContain('/api/admin/oem-catalog/products')
+    expect(tempHelper).toContain('getIsolatedPostgresCleanupTarget')
+    expect(tempHelper).toContain('DELETE FROM catalog.oem_products')
+    expect(tempHelper).toContain('DELETE FROM public.products')
+  })
 })

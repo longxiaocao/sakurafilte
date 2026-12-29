@@ -1,31 +1,24 @@
-// v27-5: 管理员产品图片上传 E2E (V24-F83 前端路径补全)
+// v27-5: 管理员产品图片上传 E2E (ADR #64 阶段 B：迁移到 catalog 编辑抽屉)
 //
 // 目的:
-//   后端 V24-F83 (AdminProductImageServiceIntegrationTests.cs) 已用 raw SQL 稳定复现 23505 → 409 ERR_DB_CONFLICT 映射.
-//   本脚本补全前端路径: 验证 axios 拦截器 (http.ts) 收到 409 + errorCode 时, ElMessage 弹出正确友好文案.
+//   验证目录编辑抽屉的图片区（槽位 1-6）：加载、上传成功、上传失败单提示、详情槽位上传、删除与空槽位展示。
+//   原靶子依赖旧 /admin/products/:id/edit 表单与 /api/admin/products/{oem}/images/*，
+//   旧表单下线前迁移到 catalog 抽屉与 /api/admin/oem-catalog/products/images/{oem}。
 //
 // 设计:
-//   - 用 page.route mock 所有后端 API, 不依赖真实后端 23505 触发 (并发场景不稳定)
-//   - WHY mock: 真实 23505 触发需两个并发请求撞 unique 约束, 时序难以稳定复现;
-//                后端 V24-F83 已用 raw SQL 验证 23505 → 409 映射, 前端 E2E 只需验证前端层 (axios 拦截器 + ElMessage)
-//   - 复用 admin-products-flow.spec.ts 的 token 注入 + page.goto 模式
-//   - 覆盖 6 个测试用例: 表单加载 / 上传成功 / 409 ERR_DB_CONFLICT / 409 IMAGE_DETAIL_SLOT_DUPLICATE / 删除 / 新建模式
-//
-// 依赖:
-//   - 前端 dev server 跑在 http://localhost:5175 (vite dev)
-//   - ADMIN_TOKEN 与后端 dev-admin-token 一致 (本地默认 dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C)
-//   - 无需后端服务, 所有 API 用 page.route mock
+//   - 用 page.route mock 所有目录 API，不依赖真实后端与对象存储
+//   - 抽屉内上传/删除失败由抽屉 catch 展示 detail；uploadImage/removeImage 传 suppressErrorToast，
+//     断言只出现一条具体提示且不出现拦截器通用「请求失败 (400)」
+//   - 覆盖 6 个测试用例: 抽屉加载 / 主图上传成功 / 上传失败单提示 / 槽位 2 上传 / 删除 / 空槽位展示
 //
 // 使用:
 //   cd frontend
 //   npx playwright test tests/e2e/admin-product-image-upload.spec.ts
-//   npx playwright test tests/e2e/admin-product-image-upload.spec.ts --headed  # 调试时观察 UI
-//
-// 覆盖需求: spec v27-5 (chapter 27.9)
 import { test, expect, type Page } from '@playwright/test'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C'
+const CATALOG_OEM = 'P-TEST-001'
 
 // 1x1 透明 PNG (用于 setInputFiles 上传)
 const PIXEL_PNG = Buffer.from(
@@ -33,55 +26,48 @@ const PIXEL_PNG = Buffer.from(
   'base64'
 )
 
-// mock ProductDetail (最小有效结构, 含 1 个 crossReference 带 oemNo3 供主图关联)
-const MOCK_PRODUCT = {
+// 目录产品管理列表行（isCatalog=true 才会打开目录编辑抽屉）
+const MOCK_CATALOG_ROW = {
   id: 123,
-  oemNoDisplay: 'P-TEST-001',
-  mr1: 'MR1-TEST',
-  productName1: 'Test Product',
-  productName2: '',
-  type: 'OIL FILTER',
-  oem2: '',
-  isPublished: true,
-  remark: '',
-  rowVersion: 1,
-  crossReferences: [
-    { id: 1, productName1: 'Test Product', oemBrand: 'BOSCH', oemNo3: 'OEM3-001' }
-  ],
-  machineApplications: [],
-  images: []
-}
-
-// mock 主图上传成功响应 (AdminProductImageService.UploadAsync 返回结构)
-const MOCK_PRIMARY_UPLOAD_RESP = {
-  slot: 1,
-  imageKey: 'test/primary.jpg',
-  imageUrl: `${BASE}/test-primary.jpg`,
-  contentType: 'image/jpeg',
-  sizeBytes: 1024,
+  isCatalog: true,
+  oemNoDisplay: CATALOG_OEM,
+  oemBrand: 'BOSCH',
   oemNo3: 'OEM3-001',
-  imageRole: 'primary'
+  mr1: null,
+  type: 'OIL FILTER',
+  d1Mm: 80,
+  updatedAt: '2026-12-29T00:00:00Z'
 }
 
-// mock 详情图上传成功响应
-const MOCK_DETAIL_UPLOAD_RESP = (slot: number) => ({
-  slot,
-  imageKey: `test/detail-${slot}.jpg`,
-  imageUrl: `${BASE}/test-detail-${slot}.jpg`,
-  contentType: 'image/jpeg',
-  sizeBytes: 1024,
-  oemNo3: null,
-  imageRole: 'detail'
-})
+// 目录产品详情（抽屉回填字段）
+const MOCK_CATALOG_DETAIL = {
+  oemNo1: CATALOG_OEM,
+  oemNo1Display: CATALOG_OEM,
+  productNameCandidates: ['Test Product'],
+  specPayload: { type: 'OIL FILTER', d1: '80', media: 'Paper' },
+  overrideValues: {},
+  overrideRowVersion: '1'
+}
 
-// ProblemDetails 409 响应构造器 (与后端 ProblemDetailsFactory 输出结构一致)
-function problemDetails(status: number, errorCode: string, title: string) {
+function mockCatalogImage(slot: number, ext = 'png', tag = 'primary') {
+  return {
+    slot,
+    imageKey: `catalog-products/${CATALOG_OEM}/${slot}.${ext}`,
+    imageUrl: `${BASE}/test-${tag}.jpg`,
+    contentType: 'image/png',
+    sizeBytes: 1024,
+    uploadedBy: 'admin',
+    uploadedAt: '2026-12-29T00:00:00Z'
+  }
+}
+
+function problemDetails(status: number, errorCode: string, title: string, detail = title, instance = '/api/admin/oem-catalog/products/images') {
   return {
     type: `https://httpstatuses.io/${status}`,
     title,
     status,
-    detail: title,
-    instance: '/api/admin/products',
+    detail,
+    instance,
     errorCode
   }
 }
@@ -89,177 +75,184 @@ function problemDetails(status: number, errorCode: string, title: string) {
 async function injectAdminToken(page: Page) {
   await page.addInitScript((token) => {
     localStorage.setItem('sakura_admin_token', token)
-    // 同时写新 key (useAdminAuth.ts 优先读)
     localStorage.setItem('sakura_admin_auth', JSON.stringify({
       token: token,
       refreshToken: '',
       user: { id: 1, username: 'admin', role: 'admin' },
       expiresAt: Date.now() + 3600000
     }))
-    // 强制中文 (Playwright Chromium 默认 en-US, 会让 i18n 切到英文, 折叠区标题变 "Image" 而非 "图片")
     localStorage.setItem('sakura_locale', 'zh-CN')
   }, ADMIN_TOKEN)
 }
 
-// mock GET /api/admin/products/123 → 返回产品数据 (让表单进入 isEdit 状态)
-async function mockProductGet(page: Page) {
-  await page.route('**/api/admin/products/123', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(MOCK_PRODUCT)
-    })
-  })
+interface CatalogRoutesOptions {
+  images?: ReturnType<typeof mockCatalogImage>[]
+  onUpload?: (slot: number, route: any) => Promise<void>
+  onDelete?: (slot: number, route: any) => Promise<void>
 }
 
-// 点击 el-tabs 中 name="8" 的图片 tab (左侧竖排 tab, 默认激活分区 1)
-async function expandImageSection(page: Page) {
-  // el-tabs 的 tab 按钮是 .el-tabs__item, 通过文本匹配
-  // WHY 直接点击 tab: 表单已从 el-collapse 重构为 el-tabs (tab-position="left"), 原 .el-collapse-item__header 已不存在
-  const imgTab = page.locator('.el-tabs__item').filter({ hasText: '图片' }).first()
+/** mock 目录 API：列表、详情、图片列表、上传、删除；返回当前图片列表供断言读取 */
+async function mockCatalogRoutes(page: Page, options: CatalogRoutesOptions = {}) {
+  const images = options.images ?? []
+  await page.route('**/api/admin/oem-catalog/**', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname
+    if (request.method() === 'GET' && path.endsWith('/product-management')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ page: 1, pageSize: 50, total: 1, items: [MOCK_CATALOG_ROW] })
+      })
+      return
+    }
+    if (request.method() === 'GET' && decodeURIComponent(path).endsWith(`/products/images/${CATALOG_OEM}`)) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(images) })
+      return
+    }
+    if (request.method() === 'GET' && decodeURIComponent(path).endsWith(`/products/${CATALOG_OEM}`)) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MOCK_CATALOG_DETAIL) })
+      return
+    }
+    if (request.method() === 'POST' && decodeURIComponent(path).endsWith(`/products/images/${CATALOG_OEM}`)) {
+      const slot = Number(url.searchParams.get('slot') || 1)
+      if (options.onUpload) {
+        await options.onUpload(slot, route)
+      } else {
+        const uploaded = mockCatalogImage(slot, 'png', `slot-${slot}`)
+        const existing = images.findIndex((image) => image.slot === slot)
+        if (existing >= 0) images[existing] = uploaded
+        else images.push(uploaded)
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(uploaded) })
+      }
+      return
+    }
+    if (request.method() === 'DELETE' && decodeURIComponent(path).endsWith(`/products/images/${CATALOG_OEM}`)) {
+      const slot = Number(url.searchParams.get('slot') || 1)
+      if (options.onDelete) {
+        await options.onDelete(slot, route)
+      } else {
+        const existing = images.findIndex((image) => image.slot === slot)
+        if (existing >= 0) images.splice(existing, 1)
+        await route.fulfill({ status: 204, body: '' })
+      }
+      return
+    }
+    // 其他目录只读请求（summary 等）返回空对象，避免真实后端依赖
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
+  })
+  return images
+}
+
+/** 打开目录编辑抽屉并切换到图片 tab */
+async function openCatalogImageTab(page: Page) {
+  await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 40000 })
+  await page.getByRole('button', { name: '编辑' }).first().click()
+  const drawer = page.getByTestId('catalog-edit-drawer')
+  await expect(drawer).toBeVisible({ timeout: 10000 })
+  const imgTab = drawer.locator('.el-tabs__item').filter({ hasText: '图片' }).first()
+  await expect(imgTab).toBeVisible({ timeout: 10000 })
   await imgTab.click()
   await expect(imgTab).toHaveClass(/is-active/)
-  // 等待图片区的 file input 可见 (tab-pane 渲染需要下一个 tick)
-  await page.locator('input[type="file"]').first().waitFor({ state: 'attached', timeout: 5000 })
+  await expect(drawer.locator('.el-tab-pane[aria-hidden="false"] input[type="file"]').first()).toBeAttached({ timeout: 5000 })
+  return drawer
 }
 
-test.describe('v27-5 管理员产品图片上传 E2E (V24-F83 前端路径补全)', () => {
-  test('1. 编辑模式表单加载 + 图片折叠区可见 (默认折叠)', async ({ page }) => {
+test.describe('v27-5 管理员目录图片上传 E2E（catalog 抽屉）', () => {
+  test('1. 编辑模式目录抽屉加载 + 图片区 6 个槽位可见', async ({ page }) => {
     await injectAdminToken(page)
-    await mockProductGet(page)
-    // 路由: /admin/products/:id/edit (router.ts L100), 不是 /admin/products/:id
-    await page.goto(`${BASE}/admin/products/123/edit`, { waitUntil: 'domcontentloaded', timeout: 40000 })
-    // 验证表单标题 (编辑模式含 id)
-    await page.waitForSelector('h1', { timeout: 10000 })
-    // 验证图片 tab 存在 (isEdit=true 时 v-if 显示)
-    const imgHeader = page.locator('.el-tabs__item').filter({ hasText: '图片' })
-    await expect(imgHeader).toBeVisible()
+    await mockCatalogRoutes(page)
+    const drawer = await openCatalogImageTab(page)
+    // OEM 锚点只读展示
+    await expect(drawer.getByText(CATALOG_OEM)).toBeVisible()
+    await expect(drawer.locator('.el-tab-pane[aria-hidden="false"] input[type="file"]')).toHaveCount(6)
+    await expect(drawer.getByText('图片 1')).toBeVisible()
+    await page.waitForTimeout(400)
     await page.screenshot({ path: 'test-results/e2e-v27-5-product-form-edit.png' })
   })
 
-  test('2. 上传主图成功 → ElMessage 提示 + 图片显示', async ({ page }) => {
+  test('2. 上传主图成功 → 单条成功提示 + 图片显示', async ({ page }) => {
     await injectAdminToken(page)
-    await mockProductGet(page)
-    // mock 主图上传接口 (POST primary)
-    // 图片接口以 OEM NO 1 作为锚点；编辑接口返回的 oemNoDisplay 为 P-TEST-001，
-    // 不能再用旧的 MR1-TEST 路径，否则文件选择后请求不会命中 mock。
-    await page.route('**/api/admin/products/P-TEST-001/images/primary**', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(MOCK_PRIMARY_UPLOAD_RESP)
-      })
-    })
-    await page.goto(`${BASE}/admin/products/123/edit`, { waitUntil: 'domcontentloaded', timeout: 40000 })
-    await expandImageSection(page)
-    // 选 OEM 3 (默认 selectedOemNo3ForPrimary 在 load 时自动选中第一个有 oemNo3 的 xref, 这里验证)
-    // 上传主图: input[type="file"] 是裸 input, 用 setInputFiles
-    const fileInput = page.locator('input[type="file"]').first()
+    const images = await mockCatalogRoutes(page)
+    const drawer = await openCatalogImageTab(page)
+    const fileInput = drawer.locator('.el-tab-pane[aria-hidden="false"] input[type="file"]').nth(0)
     await fileInput.setInputFiles({ name: 'test.png', mimeType: 'image/png', buffer: PIXEL_PNG })
-    // 验证 ElMessage 成功提示
-    const successMsg = page.locator('.el-message__content').filter({ hasText: '主图上传成功' })
+    // 抽屉保存成功后重新拉取图片列表
+    const successMsg = page.locator('.el-message__content').filter({ hasText: '目录图片已保存' })
     await expect(successMsg).toBeVisible({ timeout: 5000 })
-    // 验证图片显示 (上传成功后 images[1] 渲染 <img>)
-    const uploadedImg = page.locator('img[src*="test-primary.jpg"]').last()
-    await expect(uploadedImg).toBeAttached({ timeout: 5000 })
+    await expect(drawer.locator('img[src*="test-slot-1.jpg"]')).toBeAttached({ timeout: 5000 })
+    expect(images).toHaveLength(1)
+    expect(images[0].slot).toBe(1)
+    await page.waitForTimeout(400)
     await page.screenshot({ path: 'test-results/e2e-v27-5-upload-primary-success.png' })
   })
 
-  test('3. 上传主图 409 ERR_DB_CONFLICT → ElMessage 数据冲突提示 (V24-F83 前端路径)', async ({ page }) => {
+  test('3. 上传失败 → 只显示一条具体错误提示（无拦截器通用提示重复弹窗）', async ({ page }) => {
     await injectAdminToken(page)
-    await mockProductGet(page)
-    // mock 主图上传返回 409 ERR_DB_CONFLICT (模拟后端 23505 → 409 映射)
-    await page.route('**/api/admin/products/P-TEST-001/images/primary**', async (route) => {
-      await route.fulfill({
-        status: 409,
-        contentType: 'application/json',
-        body: JSON.stringify(problemDetails(409, 'ERR_DB_CONFLICT', 'DB Conflict'))
-      })
-    })
-    await page.goto(`${BASE}/admin/products/123/edit`, { waitUntil: 'domcontentloaded', timeout: 40000 })
-    await expandImageSection(page)
-    const fileInput = page.locator('input[type="file"]').first()
-    await fileInput.setInputFiles({ name: 'test.png', mimeType: 'image/png', buffer: PIXEL_PNG })
-    // 验证 ElMessage 错误提示 — 与 http.ts ERROR_CODE_I18N.ERR_DB_CONFLICT 一致
-    const errorMsg = page.locator('.el-message__content').filter({
-      hasText: '数据冲突 (可能被其他用户修改),请刷新重试'
-    })
-    await expect(errorMsg).toBeVisible({ timeout: 5000 })
-    await page.screenshot({ path: 'test-results/e2e-v27-5-upload-primary-409-db-conflict.png' })
-  })
-
-  test('4. 上传详情图 409 IMAGE_DETAIL_SLOT_DUPLICATE → ElMessage 槽位重复提示', async ({ page }) => {
-    await injectAdminToken(page)
-    await mockProductGet(page)
-    // mock 详情图上传返回 409 IMAGE_DETAIL_SLOT_DUPLICATE
-    await page.route('**/api/admin/products/P-TEST-001/images/detail**', async (route) => {
-      await route.fulfill({
-        status: 409,
-        contentType: 'application/json',
-        body: JSON.stringify(problemDetails(409, 'IMAGE_DETAIL_SLOT_DUPLICATE', 'Detail slot duplicate'))
-      })
-    })
-    await page.goto(`${BASE}/admin/products/123/edit`, { waitUntil: 'domcontentloaded', timeout: 40000 })
-    await expandImageSection(page)
-    // 详情图 input 是第 2 个 input[type="file"] (主图第 1, 详情图第 2-6)
-    const detailFileInput = page.locator('input[type="file"]').nth(1)
-    await detailFileInput.setInputFiles({ name: 'test.png', mimeType: 'image/png', buffer: PIXEL_PNG })
-    // 验证 ElMessage 错误提示 — 与 http.ts ERROR_CODE_I18N.IMAGE_DETAIL_SLOT_DUPLICATE 一致
-    const errorMsg = page.locator('.el-message__content').filter({
-      hasText: '图片详情槽位重复'
-    })
-    await expect(errorMsg).toBeVisible({ timeout: 5000 })
-    await page.screenshot({ path: 'test-results/e2e-v27-5-upload-detail-409-slot-duplicate.png' })
-  })
-
-  test('5. 删除主图成功 → ElMessage 已删除提示', async ({ page }) => {
-    await injectAdminToken(page)
-    // mock GET 返回带主图的 product (images[0] 为 primary)
-    await page.route('**/api/admin/products/123', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          ...MOCK_PRODUCT,
-          images: [
-            { slot: 1, imageKey: 'test/primary.jpg', imageUrl: `${BASE}/test-primary.jpg`, contentType: 'image/jpeg', sizeBytes: 1024, oemNo3: 'OEM3-001', imageRole: 'primary' }
-          ]
+    await mockCatalogRoutes(page, {
+      onUpload: async (_slot, route) => {
+        await route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify(problemDetails(400, 'CATALOG_IMAGE_INVALID', 'Bad Request', '图片内容与声明的类型不匹配'))
         })
-      })
-    })
-    // mock DELETE 主图接口 (用通配符 * 匹配 mr1, 避免 encodeURIComponent 编码差异导致路由不匹配)
-    await page.route('**/api/admin/products/*/images/primary/1', async (route) => {
-      if (route.request().method() === 'DELETE') {
-        await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
-      } else {
-        await route.continue()
       }
     })
-    await page.goto(`${BASE}/admin/products/123/edit`, { waitUntil: 'domcontentloaded', timeout: 40000 })
-    await expandImageSection(page)
-    // 验证主图已渲染 (有删除按钮)
-    const deleteBtn = page.locator('button').filter({ hasText: '删除主图' }).first()
-    await expect(deleteBtn).toBeAttached({ timeout: 5000 })
-    // Element Plus 会保留非激活 pane 的 DOM；直接派发 click 可稳定验证当前组件事件处理，
-    // 同时避免测试依赖内部 pane 的可见性实现。
-    await deleteBtn.evaluate((el) => (el as HTMLButtonElement).click())
-    // 验证 ElMessage 成功提示
-    const successMsg = page.locator('.el-message__content').filter({ hasText: '主图已删除' })
-    await expect(successMsg).toBeVisible({ timeout: 5000 })
+    const drawer = await openCatalogImageTab(page)
+    const fileInput = drawer.locator('.el-tab-pane[aria-hidden="false"] input[type="file"]').nth(0)
+    await fileInput.setInputFiles({ name: 'test.png', mimeType: 'image/png', buffer: PIXEL_PNG })
+    const specificMsg = page.locator('.el-message__content').filter({ hasText: '图片内容与声明的类型不匹配' })
+    await expect(specificMsg).toHaveCount(1, { timeout: 5000 })
+    await expect(page.locator('.el-message__content').filter({ hasText: /请求失败.*400/ })).toHaveCount(0)
+    await page.waitForTimeout(400)
+    await page.screenshot({ path: 'test-results/e2e-v27-5-upload-primary-error-single-toast.png' })
+  })
+
+  test('4. 上传槽位 2 详情图成功 → 按 slot=2 提交并显示图片', async ({ page }) => {
+    await injectAdminToken(page)
+    const uploadSlots: number[] = []
+    const images = await mockCatalogRoutes(page, {
+      onUpload: async (slot, route) => {
+        uploadSlots.push(slot)
+        const uploaded = mockCatalogImage(slot, 'png', `slot-${slot}-detail`)
+        images.push(uploaded)
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(uploaded) })
+      }
+    })
+    const drawer = await openCatalogImageTab(page)
+    const slot2Input = drawer.locator('.el-tab-pane[aria-hidden="false"] input[type="file"]').nth(1)
+    await slot2Input.setInputFiles({ name: 'detail.png', mimeType: 'image/png', buffer: PIXEL_PNG })
+    await expect(page.locator('.el-message__content').filter({ hasText: '目录图片已保存' })).toBeVisible({ timeout: 5000 })
+    expect(uploadSlots).toEqual([2])
+    await expect(drawer.locator('img[src*="test-slot-2-detail.jpg"]')).toBeAttached({ timeout: 5000 })
+    await expect(drawer.locator('img[src*="test-slot-1"]')).toHaveCount(0)
+    await page.waitForTimeout(400)
+    await page.screenshot({ path: 'test-results/e2e-v27-5-upload-detail-slot2-success.png' })
+  })
+
+  test('5. 删除主图成功 → 单条已删除提示 + 槽位恢复为空', async ({ page }) => {
+    await injectAdminToken(page)
+    const images = await mockCatalogRoutes(page, { images: [mockCatalogImage(1, 'png', 'primary')] })
+    const drawer = await openCatalogImageTab(page)
+    await expect(drawer.locator('img[src*="test-primary.jpg"]')).toBeAttached()
+    const deleteBtn = drawer.locator('.el-tab-pane[aria-hidden="false"] button').filter({ hasText: '删除' }).first()
+    await deleteBtn.click()
+    await expect(page.locator('.el-message__content').filter({ hasText: '目录图片已删除' })).toBeVisible({ timeout: 5000 })
+    await expect(drawer.locator('img[src*="test-primary.jpg"]')).toHaveCount(0)
+    expect(images).toHaveLength(0)
+    await page.waitForTimeout(400)
     await page.screenshot({ path: 'test-results/e2e-v27-5-delete-primary-success.png' })
   })
 
-  test('6. 新建模式显示图片暂存区 (isEdit=false)', async ({ page }) => {
+  test('6. 空槽位显示暂无图片 + 无旧表单保存提示', async ({ page }) => {
     await injectAdminToken(page)
-    await page.goto(`${BASE}/admin/products/new`, { waitUntil: 'domcontentloaded', timeout: 40000 })
-    await page.waitForSelector('h1', { timeout: 10000 })
-    // 新建模式也显示图片区，文件会先暂存，保存时随产品一起上传。
-    const imgHeader = page.locator('.el-tabs__item').filter({ hasText: '图片' })
-    await expect(imgHeader).toBeVisible()
-    await imgHeader.click()
+    await mockCatalogRoutes(page)
+    const drawer = await openCatalogImageTab(page)
+    // 6 个槽位均为空 → 6 处「暂无图片」
+    await expect(drawer.locator('.el-tab-pane[aria-hidden="false"]').getByText('暂无图片')).toHaveCount(6)
+    // 目录抽屉无旧表单的图片暂存区提示
     await expect(page.locator('[data-testid="image-section-save-hint"]')).toHaveCount(0)
-    await expect(page.locator('input[type="file"]').first()).toBeAttached()
-    await expect(page.locator('.el-tab-pane[aria-hidden="false"] input[type="file"]').first()).toBeVisible()
+    await page.waitForTimeout(400)
     await page.screenshot({ path: 'test-results/e2e-v27-5-product-form-new.png' })
   })
 })

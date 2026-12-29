@@ -28,9 +28,9 @@
 //     故用 /health/ready 的 meili.healthy 推断 provider 状态 (Meili 主路径是否活跃).
 //   - Meili 停止: 优先 docker stop meilisearch (RunCommand/child_process);
 //     docker 不可用时用 page.route mock /health/ready 返回 degraded 触发前端降级 UI.
-//   - 文件上传: 走产品图片上传 UI (/admin/products/:id/edit), 用 page.setInputFiles.
+//   - 文件上传: 走目录编辑抽屉图片区 (/admin/products → 编辑 → 图片), 用 page.setInputFiles.
 //     后端响应用 page.route mock (与 admin-product-image-upload.spec.ts 同模式),
-//     确保测试稳定不依赖真实文件校验逻辑. 图片端点使用 OEM NO 1 作为产品锚点。
+//     确保测试稳定不依赖真实文件校验逻辑. 图片端点 /api/admin/oem-catalog/products/images/{oem}。
 //   - mr_1 空行: 走 ETL 页面 (/admin/etl), 拖拽 xlsx 填路径 + 触发,
 //     mock POST /api/admin/etl/trigger 返回 400 + "mr_1 不能为空", 验证前端错误提示.
 //     WHY mock: ETL 实际读服务端路径 D:/data/sakurafilter/{name}, 前端测试无法创建服务端文件;
@@ -183,44 +183,62 @@ const PIXEL_PNG = Buffer.from(
   'base64'
 )
 
-// mock ProductDetail (供产品图片上传页加载, 含 1 个 crossReference 带 oemNo3 供主图关联)
-const MOCK_PRODUCT = {
+// mock 目录产品管理列表行 (isCatalog=true 才打开目录编辑抽屉)
+const MOCK_CATALOG_ROW = {
   id: 123,
+  isCatalog: true,
   oemNoDisplay: 'P-TEST-001',
-  mr1: 'MR1-TEST',
-  productName1: 'Test Product',
-  productName2: '',
+  oemBrand: 'BOSCH',
+  oemNo3: 'OEM3-001',
+  mr1: null,
   type: 'OIL FILTER',
-  oem2: '',
-  isPublished: true,
-  remark: '',
-  rowVersion: 1,
-  crossReferences: [
-    { id: 1, productName1: 'Test Product', oemBrand: 'BOSCH', oemNo3: 'OEM3-001' }
-  ],
-  machineApplications: [],
-  images: []
+  d1Mm: 80,
+  updatedAt: '2026-12-29T00:00:00Z'
 }
 
-/** mock GET /api/admin/products/123 → 返回产品数据 (让表单进入 isEdit 状态) */
-async function mockProductGet(page: Page) {
-  await page.route('**/api/admin/products/123', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(MOCK_PRODUCT)
-    })
+// mock 目录产品详情 (抽屉回填)
+const MOCK_CATALOG_DETAIL = {
+  oemNo1: 'P-TEST-001',
+  oemNo1Display: 'P-TEST-001',
+  productNameCandidates: ['Test Product'],
+  specPayload: { type: 'OIL FILTER', d1: '80', media: 'Paper' },
+  overrideValues: {},
+  overrideRowVersion: '1'
+}
+
+/** mock 目录抽屉加载所需 API (列表 / 详情 / 图片列表) */
+async function mockCatalogDrawer(page: Page) {
+  await page.route('**/api/admin/oem-catalog/**', async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (request.method() === 'GET' && path.endsWith('/product-management')) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ page: 1, pageSize: 50, total: 1, items: [MOCK_CATALOG_ROW] }) })
+      return
+    }
+    if (request.method() === 'GET' && decodeURIComponent(path).endsWith('/products/images/P-TEST-001')) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+      return
+    }
+    if (request.method() === 'GET' && decodeURIComponent(path).endsWith('/products/P-TEST-001')) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MOCK_CATALOG_DETAIL) })
+      return
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
   })
 }
 
-/** 展开 el-tabs 中"图片"标签页 (tab name="8", tab-position="left") */
-async function expandImageSection(page: Page) {
-  const header = page
-    .locator('.el-tabs__item')
-    .filter({ hasText: '图片' })
-    .first()
+/** 打开目录编辑抽屉的「图片」标签页 (ADR #64 阶段 B：旧 /admin/products/:id/edit 表单已退役) */
+async function openCatalogImageSection(page: Page) {
+  await page.goto(`${FRONTEND}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 40000 })
+  await page.getByRole('button', { name: '编辑' }).first().click()
+  const drawer = page.getByTestId('catalog-edit-drawer')
+  await expect(drawer).toBeVisible({ timeout: 10000 })
+  const header = drawer.locator('.el-tabs__item').filter({ hasText: '图片' }).first()
+  await expect(header).toBeVisible({ timeout: 10000 })
   await header.click()
-  await page.waitForSelector('input[type="file"]', { timeout: 5000 })
+  await expect(header).toHaveClass(/is-active/)
+  await expect(drawer.locator('.el-tab-pane[aria-hidden="false"] input[type="file"]').first()).toBeAttached({ timeout: 5000 })
+  return drawer
 }
 
 // ===== 测试套件 (serial: 7 用例顺序执行, 共享 dev server) =====
@@ -387,42 +405,39 @@ test.describe.serial('Meili 降级 + 恶意文件上传 异常场景 E2E', () =>
   })
 
   test('4. 上传伪装为 .xlsx 的恶意文件 → 后端拒绝', async ({ page }) => {
-    // 🔧 fix(2026-09-13): 60s timeout — webkit 下编辑页加载可达 30s+, 原 30s 默认 timeout
+    // 🔧 fix(2026-09-13): 60s timeout — webkit 下页面加载可达 30s+, 原 30s 默认 timeout
     //   在页面加载 + tab 展开后耗尽导致 locator.click 误报超时
     test.setTimeout(60000)
     await injectAdminContext(page)
-    await mockProductGet(page)
+    await mockCatalogDrawer(page)
 
-    // mock 上传接口返回 400 + 文件格式无效 (模拟后端 magic number 校验拒绝)
-    //   端点: POST /api/admin/products/{mr1}/images/primary (AdminProductEndpoints)
-    await page.route('**/api/admin/products/P-TEST-001/images/primary**', async (route) => {
+    // mock 目录图片上传返回 400 + CATALOG_IMAGE_INVALID (模拟后端类型校验拒绝)
+    //   端点: POST /api/admin/oem-catalog/products/images/{oemNo1}?slot=N (AdminOemCatalogEndpoints)
+    await page.route('**/api/admin/oem-catalog/products/images/P-TEST-001**', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.fallback()
+        return
+      }
       await route.fulfill({
         status: 400,
         contentType: 'application/json',
         body: JSON.stringify({
-          type: 'https://httpstatuses.io/400',
-          title: 'Bad Request',
-          status: 400,
-          detail: '文件格式无效: 仅支持 image/jpeg, image/png, image/webp',
-          errorCode: 'INVALID_FILE_TYPE'
+          code: 'CATALOG_IMAGE_INVALID',
+          detail: '不支持的图片类型: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         })
       })
     })
 
-    await page.goto(`${FRONTEND}/admin/products/123/edit`, {
-      waitUntil: 'domcontentloaded',
-      timeout: 40000
-    })
-    await expandImageSection(page)
+    const drawer = await openCatalogImageSection(page)
 
     // 构造伪装为 .xlsx 的恶意文件 (实际内容是 HTML + XSS payload)
     //   WHY 文件名 .xlsx + mimeType xlsx: 模拟攻击者伪装扩展名绕过前端校验
-    //   后端应通过 magic number 检测真实类型, 拒绝非图片文件
+    //   后端应通过 content type/magic number 检测真实类型, 拒绝非图片文件
     const maliciousBuffer = Buffer.from(
       '<html><script>alert("xss")</script></html>',
       'utf-8'
     )
-    const fileInput = page.locator('input[type="file"]').first()
+    const fileInput = drawer.locator('.el-tab-pane[aria-hidden="false"] input[type="file"]').first()
     await fileInput.setInputFiles({
       name: 'malicious.xlsx',
       mimeType:
@@ -430,10 +445,10 @@ test.describe.serial('Meili 降级 + 恶意文件上传 异常场景 E2E', () =>
       buffer: maliciousBuffer
     })
 
-    // 断言 1: ElMessage 显示文件格式无效错误 (http.ts 拦截器映射后端 errorCode)
+    // 断言 1: ElMessage 显示不支持类型错误 (抽屉展示后端 detail)
     const errorMsg = page
       .locator('.el-message__content')
-      .filter({ hasText: /文件格式无效|格式无效|invalid|不支持/i })
+      .filter({ hasText: /不支持的图片类型|格式无效|不支持|invalid/i })
       .first()
     await expect(errorMsg).toBeVisible({ timeout: 5000 })
 
@@ -441,6 +456,8 @@ test.describe.serial('Meili 降级 + 恶意文件上传 异常场景 E2E', () =>
     const uploadedImg = page.locator('img[src*="test-primary"]')
     await expect(uploadedImg).toHaveCount(0)
 
+    // 等待 ElMessage 入场动画完成，确保截图能看到错误提示
+    await page.waitForTimeout(400)
     await page.screenshot({
       path: `${SHOT_DIR}/real-meili-4-malicious.png`,
       fullPage: true
@@ -449,11 +466,14 @@ test.describe.serial('Meili 降级 + 恶意文件上传 异常场景 E2E', () =>
 
   test('5. 上传超大文件 → 触发大小限制', async ({ page }) => {
     await injectAdminContext(page)
-    await mockProductGet(page)
+    await mockCatalogDrawer(page)
 
-    // mock 上传接口返回 413 Payload Too Large
-    //   Kestrel 配置 MaxRequestBodySize=10485760 (10MB), 超过即 413
-    await page.route('**/api/admin/products/P-TEST-001/images/primary**', async (route) => {
+    // mock 目录图片上传返回 413 Payload Too Large (超过 10MB)
+    await page.route('**/api/admin/oem-catalog/products/images/P-TEST-001**', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.fallback()
+        return
+      }
       await route.fulfill({
         status: 413,
         contentType: 'application/json',
@@ -467,17 +487,12 @@ test.describe.serial('Meili 降级 + 恶意文件上传 异常场景 E2E', () =>
       })
     })
 
-    await page.goto(`${FRONTEND}/admin/products/123/edit`, {
-      waitUntil: 'domcontentloaded',
-      timeout: 40000
-    })
-    await expandImageSection(page)
+    const drawer = await openCatalogImageSection(page)
 
     // 构造 11MB buffer (超过 Kestrel MaxRequestBodySize=10MB)
-    //   WHY 11MB: 真实超过后端限制, 触发 413; mock 后端响应确保测试稳定
-    //   Buffer.alloc 快速创建零填充 buffer, Playwright setInputFiles 高效传输
+    //   WHY 11MB: 超过大小上限; mock 后端响应确保测试稳定
     const largeBuffer = Buffer.alloc(11 * 1024 * 1024, 0x41) // 11MB 'A'
-    const fileInput = page.locator('input[type="file"]').first()
+    const fileInput = drawer.locator('.el-tab-pane[aria-hidden="false"] input[type="file"]').first()
     await fileInput.setInputFiles({
       name: 'large.png',
       mimeType: 'image/png',
@@ -491,6 +506,8 @@ test.describe.serial('Meili 降级 + 恶意文件上传 异常场景 E2E', () =>
       .first()
     await expect(errorMsg).toBeVisible({ timeout: 8000 })
 
+    // 等待 ElMessage 入场动画完成，确保截图能看到错误提示
+    await page.waitForTimeout(400)
     await page.screenshot({
       path: `${SHOT_DIR}/real-meili-5-oversize.png`,
       fullPage: true
@@ -499,45 +516,44 @@ test.describe.serial('Meili 降级 + 恶意文件上传 异常场景 E2E', () =>
 
   test('6. 上传空文件', async ({ page }) => {
     await injectAdminContext(page)
-    await mockProductGet(page)
+    await mockCatalogDrawer(page)
 
-    // mock 上传接口返回 400 + 文件为空
-    await page.route('**/api/admin/products/P-TEST-001/images/primary**', async (route) => {
+    // mock 目录图片上传返回 400 (0 字节 png 无法通过 magic number 校验)
+    await page.route('**/api/admin/oem-catalog/products/images/P-TEST-001**', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.fallback()
+        return
+      }
       await route.fulfill({
         status: 400,
         contentType: 'application/json',
         body: JSON.stringify({
-          type: 'https://httpstatuses.io/400',
-          title: 'Bad Request',
-          status: 400,
-          detail: '文件为空',
-          errorCode: 'EMPTY_FILE'
+          code: 'CATALOG_IMAGE_INVALID',
+          detail: '图片内容与声明的类型不匹配'
         })
       })
     })
 
-    await page.goto(`${FRONTEND}/admin/products/123/edit`, {
-      waitUntil: 'domcontentloaded',
-      timeout: 40000
-    })
-    await expandImageSection(page)
+    const drawer = await openCatalogImageSection(page)
 
     // 构造 0 字节文件 (空 buffer)
     const emptyBuffer = Buffer.alloc(0)
-    const fileInput = page.locator('input[type="file"]').first()
+    const fileInput = drawer.locator('.el-tab-pane[aria-hidden="false"] input[type="file"]').first()
     await fileInput.setInputFiles({
       name: 'empty.png',
       mimeType: 'image/png',
       buffer: emptyBuffer
     })
 
-    // 断言 1: ElMessage 显示文件为空错误
+    // 断言 1: ElMessage 显示空文件内容校验失败错误
     const errorMsg = page
       .locator('.el-message__content')
-      .filter({ hasText: /文件为空|空文件|empty|为空/i })
+      .filter({ hasText: /内容与声明的类型不匹配|不匹配|为空|empty/i })
       .first()
     await expect(errorMsg).toBeVisible({ timeout: 5000 })
 
+    // 等待 ElMessage 入场动画完成，确保截图能看到错误提示
+    await page.waitForTimeout(400)
     await page.screenshot({
       path: `${SHOT_DIR}/real-meili-6-empty.png`,
       fullPage: true

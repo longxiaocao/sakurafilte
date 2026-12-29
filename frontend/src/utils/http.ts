@@ -341,6 +341,8 @@ declare module 'axios' {
   interface AxiosRequestConfig {
     /** 仅抑制 409 的全局错误弹窗，由调用方展示单条业务提示（如快捷添加重复 OEM） */
     suppressConflictToast?: boolean
+    /** 抑制拦截器所有错误弹窗，由调用方展示单条业务提示（如目录抽屉图片上传/删除） */
+    suppressErrorToast?: boolean
   }
 }
 
@@ -366,6 +368,10 @@ http.interceptors.response.use(
     const detail = isProblemDetails ? (data.detail || data.title || data.error) : undefined
     // V24-F37: 提取 errorCode 用于 CURSOR_EXPIRED/CURSOR_INVALID 分支判断
     const errorCode = (data as { errorCode?: string } | undefined)?.errorCode
+    // 调用方自行展示单条业务提示时，跳过拦截器通用错误弹窗，避免同一次失败出现两条提示。
+    const notifyError = (message: string) => {
+      if (!cfg?.suppressErrorToast) ElMessage.error(message)
+    }
 
     // ===== V24-F37 (spec F3-5/Task 4.5.14): CURSOR 过期/无效自动重置到第 1 页 =====
     //   - 后端返回 400 + errorCode=CURSOR_EXPIRED/CURSOR_INVALID (spec S13/F5)
@@ -412,13 +418,13 @@ http.interceptors.response.use(
     if (status === undefined) {
       // 网络层错误 (无响应) — 批次 6c: 上报错误监控
       if (err?.code === 'ECONNABORTED') {
-        ElMessage.error(i18n.global.t('common.feedback.info_043'))
+        notifyError(i18n.global.t('common.feedback.info_043'))
         captureException(err, { level: 'warning', tags: { source: 'axios', type: 'timeout' } })
       } else if (err?.code === 'ERR_NETWORK') {
-        ElMessage.error('网络连接失败,请检查网络')
+        notifyError('网络连接失败,请检查网络')
         captureException(err, { level: 'error', tags: { source: 'axios', type: 'network' } })
       } else {
-        ElMessage.error(`网络异常: ${err.message || '请稍后重试'}`)
+        notifyError(`网络异常: ${err.message || '请稍后重试'}`)
         captureException(err, { level: 'error', tags: { source: 'axios', type: 'unknown' } })
       }
     } else if (status >= 500) {
@@ -429,7 +435,7 @@ http.interceptors.response.use(
         extra: { url: cfg?.url, method: cfg?.method, detail },
       })
       // P2-8.2: 500+ 绝对不透传 detail (可能含堆栈/SQL), 仅展示友好提示 + 错误码
-      ElMessage.error(`服务器繁忙,请稍后重试 (错误码:${status})`)
+      notifyError(`服务器繁忙,请稍后重试 (错误码:${status})`)
       // 开发环境打印 detail 便于排查 (生产环境不打印, 避免泄露)
       //   WHY process.env.NODE_ENV: 项目未引入 vite/client 类型, 用 node 内置类型保证 type-check 通过
       if (process.env.NODE_ENV !== 'production' && detail) {
@@ -445,22 +451,22 @@ http.interceptors.response.use(
       //   WHY: 统一错误提示逻辑, 避免散落判断; 旧前端版本收到新错误码也有兜底
       //   特殊处理: ERR_AUTH_FAILED 走 common.feedback.error_029 (历史兼容, 登录页专用文案)
       if (errorCode === 'ERR_AUTH_FAILED') {
-        ElMessage.error(i18n.global.t('common.feedback.error_029'))
+        notifyError(i18n.global.t('common.feedback.error_029'))
       } else {
         // V24-F43: fallback 链: errorCode → ERROR_CODE_I18N → i18n → ERROR_CODE_MAP[401] → data.title → 请求失败 (401)
-        ElMessage.error(resolveErrorMessage(errorCode, status, isProblemDetails ? data : undefined, '请求失败 (401)'))
+        notifyError(resolveErrorMessage(errorCode, status, isProblemDetails ? data : undefined, '请求失败 (401)'))
       }
     } else if (errorCode || ERROR_CODE_MAP[status] || isProblemDetails) {
       // V24-F43 (spec F3-4): 统一 4xx 错误提示 (合并原 ERROR_CODE_MAP[status] + isProblemDetails + else 分支)
       //   fallback 链: errorCode → ERROR_CODE_I18N → i18n → ERROR_CODE_MAP[status] → data.title → 请求失败 (status)
       //   WHY 合并: 原 3 分支逻辑等价于 resolveErrorMessage, 合并后更清晰且支持新错误码自动兜底
       if (!(status === 409 && cfg?.suppressConflictToast)) {
-        ElMessage.error(resolveErrorMessage(errorCode, status, isProblemDetails ? data : undefined, `请求失败 (${status})`))
+        notifyError(resolveErrorMessage(errorCode, status, isProblemDetails ? data : undefined, `请求失败 (${status})`))
       }
     } else {
       // 非 ProblemDetails 响应 (如纯文本/空响应): 用 detail 或状态码兜底
       if (!(status === 409 && cfg?.suppressConflictToast)) {
-        ElMessage.error(detail || `请求失败 (${status})`)
+        notifyError(detail || `请求失败 (${status})`)
       }
     }
 

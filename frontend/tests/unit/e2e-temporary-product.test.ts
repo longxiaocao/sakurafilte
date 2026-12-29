@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createTemporaryProduct, deleteTemporaryProduct } from '../../tests/e2e/helpers/temporary-product'
+import { buildTemporaryProductCleanupSql, createTemporaryProduct, deleteTemporaryProduct, sqlStringLiteral } from '../../tests/e2e/helpers/temporary-product'
 import { getIsolatedPostgresCleanupTarget, requireIsolatedMutationEnv } from '../../tests/e2e/helpers/isolated-env'
 
 describe('隔离 E2E 临时产品夹具', () => {
@@ -149,7 +149,7 @@ describe('隔离 E2E 临时产品夹具', () => {
 
     expect(result.id).toBe(42)
     expect(post).toHaveBeenCalledWith(
-      expect.stringMatching(/\/api\/admin\/products\/?$/),
+      expect.stringMatching(/\/api\/admin\/oem-catalog\/products$/),
       expect.objectContaining({
         headers: expect.objectContaining({ Authorization: 'Bearer jwt' }),
         data: expect.objectContaining({
@@ -167,15 +167,46 @@ describe('隔离 E2E 临时产品夹具', () => {
     )
   })
 
-  it('通过后台软删除 API 清理夹具产品', async () => {
+  it('清理 SQL 同时删除 catalog 正式层与 public 投影并清理搜索队列', () => {
+    const sql = buildTemporaryProductCleanupSql('E2E-SEARCH-ABC')
+    expect(sql).toContain('DELETE FROM catalog.oem_products')
+    expect(sql).toContain('DELETE FROM public.products')
+    expect(sql).toContain('public.search_index_pending')
+    expect(sql).toContain("catalog.normalize_oem_no1('E2E-SEARCH-ABC')")
+    expect(sql).toContain('jsonb_build_array(id::text)')
+    expect(sqlStringLiteral("E2E-O'BRIEN")).toBe("'E2E-O''BRIEN'")
+    expect(() => sqlStringLiteral('E2E\u0000')).toThrow('NUL')
+  })
+
+  it('通过隔离 PG 容器直连清理临时产品（不再调用旧写端点）', async () => {
     process.env.TEST_ENV = 'isolated'
     process.env.E2E_MUTATION_TESTS = '1'
-    const deleteRequest = vi.fn().mockResolvedValue({ ok: () => true })
-    await deleteTemporaryProduct({ delete: deleteRequest } as never, 'jwt', 42)
+    const exec = vi.fn()
+    await deleteTemporaryProduct('E2E-SEARCH-ABC', { ...isolatedMutationEnv }, exec as never)
 
-    expect(deleteRequest).toHaveBeenCalledWith(
-      expect.stringMatching(/\/api\/admin\/products\/42$/),
-      expect.objectContaining({ headers: { Authorization: 'Bearer jwt' } })
-    )
+    expect(exec).toHaveBeenCalledTimes(1)
+    const [command, args] = exec.mock.calls[0]
+    expect(command).toBe('docker')
+    expect(args).toEqual(expect.arrayContaining([
+      'exec', '-i', 'sakurafilter-e2e-postgres-1',
+      'psql', '-v', 'ON_ERROR_STOP=1',
+      '-U', 'postgres',
+      '-d', 'sakurafilter_e2e',
+      '-c', expect.stringContaining("catalog.normalize_oem_no1('E2E-SEARCH-ABC')")
+    ]))
+  })
+
+  it('拒绝把清理目标指向正式数据库', async () => {
+    process.env.TEST_ENV = 'isolated'
+    process.env.E2E_MUTATION_TESTS = '1'
+    const exec = vi.fn()
+    await expect(
+      deleteTemporaryProduct('E2E-SEARCH-ABC', {
+        ...isolatedMutationEnv,
+        PG_CONTAINER: 'sakura-postgres',
+        PG_DB: 'sakurafilter'
+      }, exec as never)
+    ).rejects.toThrow('拒绝正式数据库清理目标')
+    expect(exec).not.toHaveBeenCalled()
   })
 })

@@ -22,7 +22,7 @@
 //   4. V2 新页面基线 (本文件创建):
 //      - v2-aggregate-search.png: 聚合搜索页
 //      - v2-admin-xref-reorder.png: OEM 3 排序管理页
-//      - v2-admin-product-form.png: V2 产品表单 (含 MR.1 输入 + 主图/详情图分层)
+//      - v2-admin-catalog-edit-drawer.png: 目录编辑抽屉 (ADR #64 阶段 B：旧 /admin/products/new 表单已退役)
 //
 // 重置策略:
 //   - 首次运行此测试时, 基线不存在 → 自动创建基线 (不报错)
@@ -116,16 +116,66 @@ test.describe('V2 Task 5.3.5: V2 视觉回归基线', () => {
     await compareVisual(page, 'v2-admin-xref-reorder.png')
   })
 
-  test('3. V2 产品表单视觉基线 (含 MR.1 + 主图/详情图分层)', async ({ page }) => {
-    // WHY V2 产品表单: V2 Task 1.1 + 3.3 改动产品表单 UI
-    //   - 新增 MR.1 输入框 (主信息区)
-    //   - 主图/详情图分层 (slot=1 主图按 OEM 3 命名, slot=2-6 详情图按 MR.1)
-    //   - 需建立新视觉基线 (旧 AdminProductForm 截图已失效)
+  test('3. 目录编辑抽屉视觉基线 (catalog 覆盖编辑 + 图片槽位)', async ({ page }) => {
+    // ADR #64 阶段 B：旧 /admin/products/new 表单已退役，产品编辑统一收敛到目录编辑抽屉。
+    //   WHY mock 目录接口: 抽屉内容依赖真实产品数据，mock 固定数据保证视觉基线跨环境稳定。
     await injectAdminToken(page)
-    await page.goto(`${BASE}/admin/products/new`, { waitUntil: 'domcontentloaded', timeout: 15000 })
-    await page.waitForSelector('.el-form, form, body', { timeout: 10000 }).catch(() => null)
+    // 同时注入完整登录态：避免后台布局的会话检查请求触发「未登录或登录已过期」浮层污染基线截图
+    await page.addInitScript((token) => {
+      localStorage.setItem('sakura_admin_auth', JSON.stringify({
+        token,
+        refreshToken: '',
+        user: { id: 1, username: 'admin', role: 'admin' },
+        expiresAt: Date.now() + 3600000
+      }))
+    }, ADMIN_TOKEN)
+    await page.route('**/api/admin/oem-catalog/**', async (route) => {
+      const request = route.request()
+      const path = new URL(request.url()).pathname
+      if (request.method() === 'GET' && path.endsWith('/product-management')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            page: 1,
+            pageSize: 50,
+            total: 1,
+            items: [{ id: 1, isCatalog: true, oemNoDisplay: 'SH 56212', oemBrand: 'MANN', oemNo3: 'HF-001', mr1: null, type: 'hydraulic', d1Mm: 80, updatedAt: '2026-12-29T00:00:00Z' }]
+          })
+        })
+        return
+      }
+      if (request.method() === 'GET' && decodeURIComponent(path).endsWith('/products/images/SH 56212')) {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+        return
+      }
+      if (request.method() === 'GET' && decodeURIComponent(path).endsWith('/products/SH 56212')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            oemNo1: 'SH 56212',
+            oemNo1Display: 'SH 56212',
+            productNameCandidates: ['Hydraulic Filter'],
+            specPayload: { type: 'hydraulic', d1: '80', media: 'Glass Fiber' },
+            overrideValues: {},
+            overrideRowVersion: '1'
+          })
+        })
+        return
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
+    })
+    await page.goto(`${BASE}/admin/products`, { waitUntil: 'domcontentloaded', timeout: 15000 })
+    await page.getByRole('button', { name: '编辑' }).first().click()
+    const drawer = page.getByTestId('catalog-edit-drawer')
+    await expect(drawer).toBeVisible({ timeout: 10000 })
+    const imageTab = drawer.locator('.el-tabs__item').filter({ hasText: '图片' }).first()
+    await imageTab.click()
+    await expect(imageTab).toHaveClass(/is-active/)
+    await expect(drawer.locator('.el-tab-pane[aria-hidden="false"] input[type="file"]').first()).toBeAttached({ timeout: 5000 })
     await page.waitForTimeout(500)
-    await compareVisual(page, 'v2-admin-product-form.png')
+    await compareVisual(page, 'v2-admin-catalog-edit-drawer.png')
   })
 
   test('4. V2 SEO URL 产品详情页视觉基线 (Razor SSR)', async ({ page }) => {
