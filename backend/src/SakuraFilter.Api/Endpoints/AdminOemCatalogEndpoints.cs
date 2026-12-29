@@ -1402,6 +1402,16 @@ public static class AdminOemCatalogEndpoints
             await insertLegacyApp.ExecuteNonQueryAsync(ct);
         }
 
+        // 与旧版产品创建流程一致：写轻量索引重建信号，由 IndexReplayWorker 同步 Meili。
+        // 缺少此信号会导致旧聚合搜索（Meili 主链路）无法检索到新快捷添加的产品。
+        await using var insertPending = new NpgsqlCommand("""
+            INSERT INTO search_index_pending (operation, payload, retry_count, created_at, next_retry_at)
+            VALUES ('index', @payload::jsonb, 0, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC'));
+            """, conn, tx);
+        insertPending.Parameters.AddWithValue("payload",
+            JsonSerializer.Serialize(new { product_id = legacyProductId, mr1, trigger = "catalog_manual_create" }));
+        await insertPending.ExecuteNonQueryAsync(ct);
+
         await tx.CommitAsync(ct);
         return new ManualCatalogProductCreated(productId, display, oemKey, form.Oem2?.Trim(), names.FirstOrDefault(), category, mr1);
     }

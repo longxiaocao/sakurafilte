@@ -232,6 +232,19 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
             batchBody.RootElement.GetProperty("rows").EnumerateArray().Single()
                 .GetProperty("oemNo1").GetString().Should().Be(oemNo1.ToUpperInvariant());
 
+            // Meili 索引重建信号已入队（原缺陷：旧聚合搜索走 Meili 主链路查不到新加产品）
+            await using var verify = new NpgsqlConnection(_connectionString);
+            await verify.OpenAsync();
+            await using (var pending = new NpgsqlCommand("""
+                SELECT count(*) FROM search_index_pending
+                 WHERE payload->>'trigger' = 'catalog_manual_create'
+                   AND payload->>'product_id' = (SELECT id::text FROM products WHERE oem_no_display = @oem)
+                """, verify))
+            {
+                pending.Parameters.AddWithValue("oem", oemNo1);
+                ((long)(await pending.ExecuteScalarAsync())!).Should().Be(1);
+            }
+
             // 重复创建返回 409
             using var duplicate = await client.PostAsJsonAsync("/api/admin/oem-catalog/products", new { oemNo1, productName1 = "Dup" });
             duplicate.StatusCode.Should().Be(HttpStatusCode.Conflict);
@@ -240,6 +253,11 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
         {
             await using var connection = new NpgsqlConnection(_connectionString);
             await connection.OpenAsync();
+            await using (var cleanupPending = new NpgsqlCommand(
+                "DELETE FROM search_index_pending WHERE payload->>'trigger' = 'catalog_manual_create'", connection))
+            {
+                await cleanupPending.ExecuteNonQueryAsync();
+            }
             await using (var delete = new NpgsqlCommand(
                 "DELETE FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@oem)", connection))
             {
@@ -252,6 +270,74 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
                 deleteLegacy.Parameters.AddWithValue("oem", oemNo1);
                 await deleteLegacy.ExecuteNonQueryAsync();
             }
+        }
+    }
+
+    [Fact]
+    public async Task OverrideProduct_SyncsPublicProjectionAndPending()
+    {
+        if (_connectionString is null)
+        {
+            _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests");
+            return;
+        }
+
+        var oemNo1 = "OVR" + Guid.NewGuid().ToString("N")[..17].ToUpperInvariant();
+        var batchId = await CreateFixtureAsync(oemNo1);
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync();
+        try
+        {
+            await using (var insertLegacy = new NpgsqlCommand(
+                "INSERT INTO products (oem_no_normalized, oem_no_display, type, mr_1, updated_at) VALUES (@oem, @oem, 'others', @oem, now())", connection))
+            {
+                insertLegacy.Parameters.AddWithValue("oem", oemNo1);
+                await insertLegacy.ExecuteNonQueryAsync();
+            }
+
+            using var host = await CreateHostAsync(dataSource);
+            var client = host.GetTestClient();
+            using var put = await client.PutAsJsonAsync($"/api/admin/oem-catalog/products/override/{oemNo1}", new
+            {
+                values = new { productName1 = "Overridden Filter", d1 = "12.5 mm", media = "Synthetic" }
+            });
+            put.StatusCode.Should().Be(HttpStatusCode.OK);
+
+            await using (var check = new NpgsqlCommand(
+                "SELECT product_name_1, d1_mm, d1_mm_raw, media FROM products WHERE mr_1 = @oem", connection))
+            {
+                check.Parameters.AddWithValue("oem", oemNo1);
+                await using var reader = await check.ExecuteReaderAsync();
+                reader.Read().Should().BeTrue();
+                reader.GetString(0).Should().Be("Overridden Filter");
+                reader.GetDecimal(1).Should().Be(12.50m);
+                reader.GetString(2).Should().Be("12.5 mm");
+                reader.GetString(3).Should().Be("Synthetic");
+            }
+
+            await using (var pending = new NpgsqlCommand(
+                "SELECT count(*) FROM search_index_pending WHERE payload->>'trigger' = 'catalog_override' AND payload->>'mr1' = @oem", connection))
+            {
+                pending.Parameters.AddWithValue("oem", oemNo1);
+                ((long)(await pending.ExecuteScalarAsync())!).Should().Be(1);
+            }
+        }
+        finally
+        {
+            await using (var pending = new NpgsqlCommand(
+                "DELETE FROM search_index_pending WHERE payload->>'trigger' = 'catalog_override' AND payload->>'mr1' = @oem", connection))
+            {
+                pending.Parameters.AddWithValue("oem", oemNo1);
+                await pending.ExecuteNonQueryAsync();
+            }
+            await using (var legacy = new NpgsqlCommand(
+                "DELETE FROM products WHERE mr_1 = @oem OR oem_no_display = @oem", connection))
+            {
+                legacy.Parameters.AddWithValue("oem", oemNo1);
+                await legacy.ExecuteNonQueryAsync();
+            }
+            await DeleteFixtureAsync(oemNo1, batchId);
         }
     }
 
