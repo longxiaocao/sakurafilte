@@ -1823,6 +1823,26 @@ export default {
       MR1_EMPTY: 'mr_1 不能为空',
       SEO_URL_SLUG_EMPTY: 'SEO 链接标识 (slug) 不能为空',
     },
+    // ADR #73: HTTP 错误提示的语言感知兜底 (http.ts 拦截器 + 状态码映射)
+    //   WHY: 原 ERROR_CODE_MAP 与拦截器内部提示为硬编码中文, en-US 模式下
+    //   4xx/5xx/网络异常会显示中文 —— 页面级 CJK 审计扫不到 toast, 长期漏网。
+    //   status_*: HTTP 状态码兜底文案 (与 ERROR_CODE_MAP 的 4xx 集合一一对应, 由守卫测试锁定同步)
+    //   其余为拦截器内部提示, {占位符} 由 vue-i18n 具名插值填充
+    httpError: {
+      status_400: '请求参数错误',
+      status_401: '未登录或登录已过期',
+      status_403: '没有权限执行此操作',
+      status_404: '请求的资源不存在',
+      status_409: '资源已存在 (冲突)',
+      status_422: '请求参数验证失败',
+      status_429: '请求过于频繁,请稍后重试',
+      server_busy: '服务器繁忙,请稍后重试 (错误码:{status})',
+      network_failed: '网络连接失败,请检查网络',
+      network_unknown: '网络异常: {message}',
+      rate_limited: '请求频率超限, 请 {seconds}s 后重试',
+      request_failed: '请求失败 ({status})',
+      request_failed_generic: '请求失败',
+    },
   },
 
     compare: {

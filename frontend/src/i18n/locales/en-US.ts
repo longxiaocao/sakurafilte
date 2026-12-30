@@ -1812,6 +1812,27 @@ export default {
       MR1_EMPTY: 'mr_1 is empty',
       SEO_URL_SLUG_EMPTY: 'SEO URL slug cannot be empty',
     },
+    // ADR #73: Language-aware HTTP error fallbacks (http.ts interceptor + status mapping)
+    //   WHY: ERROR_CODE_MAP and the interceptor's internal messages used to be hardcoded Chinese,
+    //   so en-US users saw Chinese text on 4xx/5xx/network failures.
+    //   The page-level CJK audit cannot see toasts, so this leaked unnoticed.
+    //   status_*: HTTP status fallbacks (1:1 with ERROR_CODE_MAP's 4xx set, pinned by a guard test)
+    //   The rest are interceptor-internal messages; {placeholders} are filled by vue-i18n named interpolation
+    httpError: {
+      status_400: 'Invalid request parameters',
+      status_401: 'Not signed in, or the session has expired',
+      status_403: 'You do not have permission to perform this action',
+      status_404: 'The requested resource does not exist',
+      status_409: 'The resource already exists (conflict)',
+      status_422: 'Request validation failed',
+      status_429: 'Too many requests, please try again later',
+      server_busy: 'The server is busy, please try again later (code: {status})',
+      network_failed: 'Network connection failed, please check your network',
+      network_unknown: 'Network error: {message}',
+      rate_limited: 'Rate limit exceeded, please retry in {seconds}s',
+      request_failed: 'Request failed ({status})',
+      request_failed_generic: 'Request failed',
+    },
   },
 
     compare: {

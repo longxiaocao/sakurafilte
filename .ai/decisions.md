@@ -1207,3 +1207,30 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 约束: 空库定义为 5 张目录表 0 行（`public.products`/`public.cross_references`/`public.machine_applications`/`catalog.oem_products`/`catalog.oem_cross_references`）；守卫步骤必须排在 Playwright 之前且非 0 行 `exit 1`；三套规格必须在同一次 `npx playwright test` 调用内，避免只跑其中一套仍显示绿灯；守卫测试置于 `frontend/tests/unit/`，与既有 `catalog-write-boundary.test.ts` 同风格（读仓库文件做静态断言）；本 ADR 不改任何运行时行为，不引入生产镜像变更。
 验证: 本地隔离空库栈（sakurafilter-e2e，5 张目录表 truncate 后 0 行）三套规格全绿：`empty-db.spec.ts` 6 passed、`ui-walkthrough.spec.ts` 11 passed、`smoke.spec.ts` 15 passed；新增守卫测试 `ci-empty-db-gate.test.ts` 4 passed；前端 vitest 40 files / 388 passed / 1 skipped；`e2e.yml` 经 PyYAML 解析通过（frontend-contract 27 steps，空库守卫位于 Playwright 之前）；`psql -tAc` 输出格式实测为无填充 "0"，守卫比较逻辑成立；CI（远端 2e06216）：CI success、E2E Tests success（frontend-contract job 内「空库守卫通过（5 张目录表均 0 行）」+「32 passed (24.4s)」）、docker success、Frontend Audit Regression success（自托管 perf 栈 61 个只读审计用例全绿）；生产无需重新部署：阶段 G 只改测试/文档/CI 工作流与 ADR，前端与后端运行时代码与已上线的 c90f10a 完全一致
 关联文件: frontend/tests/functional/empty-db.spec.ts, frontend/tests/functional/ui-walkthrough.spec.ts, frontend/tests/functional/smoke.spec.ts, frontend/tests/unit/ci-empty-db-gate.test.ts, .github/workflows/e2e.yml, docs/ci-empty-db-gate.md, .ai/decisions.md
+
+# ADR #73 前端错误提示语言感知化：HTTP 状态码兜底与拦截器内部提示改为 i18n 优先
+决策: 将 `frontend/src/utils/http.ts` 中所有「用户可见的错误提示」从硬编码中文改为经 vue-i18n 取值，新增 `common.httpError` 双语命名空间（zh-CN + en-US 各 13 键），并把状态码兜底层从「直接返回 ERROR_CODE_MAP 中文表」改为「先查 i18n 字典、再回落中文快照表」；新增 `resolveHttpStatusMessage` / `resolveRequestFailedMessage` 两个语言感知出口，并新增守卫单测 `frontend/tests/unit/error-message-i18n.test.ts`（13 例）把行为钉死。单提交交付，仅前端改动，无后端/部署配置变更。
+理由:
+  - 缺陷客观存在且此前无任何自动化能发现：`i18n-cjk-leak-audit.spec.ts` 只扫页面**正文**（`body.innerText`）、标签页标题与 `aria-label`，扫不到 Element Plus 的 toast 文本（toast 由 JS 异步注入并在数秒后自动销毁，审计采样窗口内往往已消失或不落在 innerText 中）。因此「英文模式下 4xx/5xx/网络异常弹出中文」这一整类缺陷在 CI 中完全不可见，长期漏网。
+  - 受影响面是**全局**的：`http.ts` 是所有 API 调用的唯一 axios 实例与错误出口，后台与公开页共用。任何一次 403/404/429/500 都会命中硬编码中文 —— 例如 en-US 用户保存表单撞 409，看到的是中文「资源已存在 (冲突)」，与页面其余英文文案割裂，属对外交付质量问题（客户可切英文）。
+  - 原 fallback 链本身已经暴露了正确方向但只做了一半：`resolveErrorMessage` 的第 1 优先级已是 i18n（`common.error.<CODE>`，跟随语言），但第 3 优先级直接返回 `ERROR_CODE_MAP[status]`（硬编码中文）。问题在于**无 errorCode 的 4xx 极其常见**（nginx 层的 404/502、网关 403、后端未带 errorCode 的校验失败都会走这一层），所以「i18n 优先」的收益被这一层抵消掉。
+  - 拦截器内部另有 6 处完全绕过 i18n 的中文字面量：网络失败、网络异常、5xx「服务器繁忙」、429「请求频率超限」、以及 CURSOR_EXPIRED/CURSOR_INVALID 的 toast。这些即使 errorCode 走 i18n 路径也仍是中文。
+  - `ERROR_CODE_MAP` 与 `ERROR_CODE_I18N` 两个导出被既有单测（`error-code-map.test.ts` / `error-code-i18n.test.ts`）与 `i18n-keys-contract.test.ts` 契约锁定，**不能删改语义**。因此保留它们并降级为「中文快照兜底」（仅在 i18n 未就绪或字典缺该状态码时生效），既不破坏既有断言，又让运行时主路径走 i18n。
+  - `ERROR_CODE_I18N` 与 zh 字典 `common.error.*` 的键集合一致性已由 `i18n-keys-contract.test.ts` 强制（提示语原文为「两边必须同步增删, 否则英文环境会掉回中文兜底」），说明「静态表与字典必须同源」是项目既有约定；本 ADR 把同一约定扩展到状态码层：`zh-CN` 的 `common.httpError.status_*` 必须与 `ERROR_CODE_MAP` 逐字一致，由新增守卫用例锁定。
+  - 新增守卫而非只靠字典审计：`zh-CN`/`en-US` 叶子 key 集合一致性已有 `i18n-keys-contract.test.ts` 覆盖，但「en-US 的值确实是英文而非占位中文」和「http.ts 内不得再出现直接传给 toast 的中文字面量」两件事无人管 —— 前者若有人把英文值误填成中文，现有测试照样绿；后者是本 ADR 的核心不变量，必须源码级锁定。
+排除方案:
+  - 只把 `ERROR_CODE_MAP` 改成 `{ 'zh-CN': {...}, 'en-US': {...} }` 双语表：与项目既有 i18n 体系割裂，vue-i18n 已有字典机制，再造一套平行映射是重复建设，且新增语言时要改两处
+  - 把 `ERROR_CODE_MAP`/`ERROR_CODE_I18N` 整体删除、只留 i18n：会破坏 `error-code-map.test.ts` / `error-code-i18n.test.ts` / `i18n-keys-contract.test.ts` 三份既有契约，且失去「i18n 未就绪时的最后兜底」能力 —— 旧版 SPA chunk 加载失败等场景下 i18n 可能不可用
+  - 在 `i18n-cjk-leak-audit.spec.ts` 里加 toast 采样来发现问题：治标不治本，且审计跑在自托管 perf 栈（nightly + path filter 触发），不是每次 push 的必经门禁，发现即已上线；正确做法是把不变量写进随每次 push 执行的 vitest 守卫
+  - 顺带把 `useCompareStore.ts` / `DictManagerLayout.vue` / `AdminAlertsView.vue` 等处的中文 toast 一并 i18n 化：改动面会扩散到 6+ 个视图与其字典键，超出本次「错误提示兜底层」的范围；本轮只收口 `http.ts` 这一个全局出口，其余已登记为 P2 后续项（见 `.ai/suggestions.md`）
+约束:
+  - `ERROR_CODE_MAP` / `ERROR_CODE_I18N` 的导出名、类型、键集合与**值**一律不变（既有 3 份单测锁定）；二者降级为「中文快照兜底」，仅在 i18n 未命中时生效
+  - `common.httpError` 的 13 个键在 zh-CN 与 en-US 必须完全同名同数量（`i18n-keys-contract.test.ts` 的叶子集合一致性检查会自动覆盖）
+  - zh-CN 的 `common.httpError.status_400/401/403/404/409/422/429` 必须与 `ERROR_CODE_MAP` 逐字一致（新增守卫用例锁定）
+  - en-US 的 `common.httpError.*` 全部值不得含 CJK（新增守卫用例锁定）
+  - `http.ts` 内不得出现「直接把中文字面量作为第一个实参传给 `ElMessage.*` / `notifyError`」的写法（新增守卫用例做源码级正则扫描）；`safeT` / `safeTWithParams` 的第二参是 i18n 未就绪时的兜底语料，允许含中文
+  - 具名插值文案使用 vue-i18n 9 的 `{name}` 占位符 + `t(key, { ... })` 第二参对象；禁止使用 vue-i18n 8 的管道语法
+  - 5xx 仍不透传 `detail`（可能含堆栈/SQL），仅展示友好提示 + 错误码；本次只改文案来源，不改脱敏策略
+  - 不改动后端、不改部署配置、不改 CI 工作流
+验证: `npm run type-check`（vue-tsc --noEmit）0 error；`npx vitest run` 41 files / 401 passed / 1 skipped（改造前 40 files / 388 passed，新增 13 例守卫用例，既有 3 份错误码契约测试 58 例全绿且未修改）；`npm run build`（vue-tsc -b && vite build）成功；`npm run lint` 0 error（5 warning 均为改造前既有，非本次引入）；zh-CN/en-US 语言包 diff 仅 +41 行、文件尾部结构完整（`git diff --stat` 无删除行）；守卫用例实测 en-US 下 `resolveHttpStatusMessage` 对全部 7 个 4xx 返回值不含 CJK、zh-CN 下与 `ERROR_CODE_MAP` 逐字一致、`resolveRequestFailedMessage(undefined)` 返回「请求失败」而非「请求失败 (undefined)」
+关联文件: frontend/src/utils/http.ts, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/error-message-i18n.test.ts, frontend/tests/unit/error-code-i18n.test.ts, frontend/tests/unit/error-code-map.test.ts, frontend/tests/unit/i18n-keys-contract.test.ts, frontend/tests/functional/i18n-cjk-leak-audit.spec.ts, .ai/decisions.md, .ai/suggestions.md

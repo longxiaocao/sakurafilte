@@ -84,6 +84,11 @@ export interface ProblemDetails {
 
 // P2-8.2: 错误码 → 友好提示映射表 (Record<number, string>, 便于扩展)
 // V24-F35 (spec Task 4.9.1): 导出便于单元测试覆盖
+//
+// ADR #73: 本表是「中文兜底语料」的固化快照, 而非运行时唯一来源。
+//   WHY: 运行时优先走 i18n (common.httpError.status_xxx), 跟随当前语言;
+//   本表仅在 i18n 未就绪 / 字典缺该状态码时兜底, 且必须与 zh-CN 字典文案逐字一致
+//   (由 frontend/tests/unit/error-message-i18n.test.ts 守卫锁定)。
 export const ERROR_CODE_MAP: Record<number, string> = {
   400: '请求参数错误',
   401: '未登录或登录已过期',
@@ -151,10 +156,53 @@ function safeT(key: string, fallback: string): string {
 }
 
 /**
+ * ADR #73: 带具名插值的 i18n 翻译 (参数化文案)
+ *   WHY: httpError 命名空间里的文案含 {status}/{seconds}/{message} 占位符,
+ *   vue-i18n 9 的具名插值要求 t(key, { ... }) 第二参为对象。
+ *   @param key i18n key (如 'common.httpError.rate_limited')
+ *   @param params 具名插值参数
+ *   @param fallback i18n 未命中时的兜底文案 (保留中文原串, 行为与 ADR #73 前一致)
+ *   @returns 翻译后的文案; 未命中返回 fallback
+ */
+function safeTWithParams(key: string, params: Record<string, string | number>, fallback: string): string {
+  const msg = i18n.global.t(key, params)
+  return msg === key ? fallback : msg
+}
+
+/**
+ * ADR #73: 语言感知的 HTTP 状态码兜底文案
+ *   WHY: 原实现直接返回 ERROR_CODE_MAP[status] (硬编码中文),
+ *   en-US 模式下 4xx (无 errorCode 时) 会显示中文 —— 页面级 CJK 审计扫不到 toast, 长期漏网。
+ *   改为优先查 i18n (跟随当前语言), 字典缺该状态码时回落中文快照表。
+ *   @param status HTTP 状态码
+ *   @returns 语言感知的友好提示; 状态码无对应文案时返回空字符串
+ */
+export function resolveHttpStatusMessage(status: number | undefined): string {
+  if (status === undefined) return ''
+  const key = `common.httpError.status_${status}`
+  const msg = i18n.global.t(key)
+  if (msg && msg !== key) return msg
+  return ERROR_CODE_MAP[status] ?? ''
+}
+
+/**
+ * ADR #73: 语言感知的「请求失败 (status)」终态兜底文案
+ *   @param status HTTP 状态码
+ *   @returns 跟随当前语言的失败提示
+ */
+export function resolveRequestFailedMessage(status: number | undefined): string {
+  // status 未知时用无占位符版本, 避免出现 "Request failed ({status})" 这种未插值原文
+  if (status === undefined) return safeT('common.httpError.request_failed_generic', '请求失败')
+  return safeTWithParams('common.httpError.request_failed', { status }, `请求失败 (${status})`)
+}
+
+/**
  * V24-F43 (spec F3-4): 错误消息 fallback 链
  *   优先级: data.errorCode → i18n.global.t('common.error.' + errorCode) → ERROR_CODE_I18N[errorCode]
- *           → ERROR_CODE_MAP[status] → data.title → fallback
+ *           → i18n.common.httpError.status_{status} → ERROR_CODE_MAP[status] → data.title → fallback
  *   WHY fallback 链: 旧前端版本收到新错误码不会白屏, 至少有通用提示
+ *   WHY 状态码层新增 i18n 优先 (ADR #73): ERROR_CODE_MAP 是中文快照,
+ *   en-US 模式下无 errorCode 的 4xx 会回落中文, 必须先查字典。
  *   @param errorCode 后端 ProblemDetails.extensions.errorCode
  *   @param status HTTP 状态码
  *   @param data ProblemDetails 响应体
@@ -175,12 +223,14 @@ export function resolveErrorMessage(
     if (i18nMsg) return i18nMsg
   }
   // 2. ERROR_CODE_I18N 静态映射: i18n 未加载/字典缺该码时的中文兜底 (不依赖 i18n, 最快)
+  //    注: 字典与本表键集合由 i18n-keys-contract.test.ts 强制一致, 正常路径不会走到这里
   if (errorCode && ERROR_CODE_I18N[errorCode]) {
     return ERROR_CODE_I18N[errorCode]
   }
-  // 3. ERROR_CODE_MAP[status] (HTTP status 级别兜底)
-  if (status !== undefined && ERROR_CODE_MAP[status]) {
-    return ERROR_CODE_MAP[status]
+  // 3. HTTP 状态码层兜底: 优先 i18n (跟随语言), 再回落 ERROR_CODE_MAP 中文快照 (ADR #73)
+  const statusMsg = resolveHttpStatusMessage(status)
+  if (statusMsg) {
+    return statusMsg
   }
   // 4. data.title (ProblemDetails 业务可读标题, 不含堆栈)
   if (data?.title) {
@@ -381,7 +431,9 @@ http.interceptors.response.use(
     if (errorCode === 'CURSOR_EXPIRED' || errorCode === 'CURSOR_INVALID') {
       // 异步触发重置, 不阻塞 reject (避免调用方等待 router.replace 完成)
       handleCursorExpired(errorCode)
-      ElMessage.warning(errorCode === 'CURSOR_EXPIRED' ? '分页游标已过期,已重置到第 1 页' : '分页游标无效,已重置到第 1 页')
+      // ADR #73: 走 i18n (common.error.CURSOR_EXPIRED / CURSOR_INVALID), 不再硬编码中文
+      //   WHY: 原为中文字面量, en-US 模式下游标重置提示仍是中文
+      ElMessage.warning(safeT(`common.error.${errorCode}`, '分页游标已重置到第 1 页'))
       return Promise.reject(err)
     }
 
@@ -421,10 +473,12 @@ http.interceptors.response.use(
         notifyError(i18n.global.t('common.feedback.info_043'))
         captureException(err, { level: 'warning', tags: { source: 'axios', type: 'timeout' } })
       } else if (err?.code === 'ERR_NETWORK') {
-        notifyError('网络连接失败,请检查网络')
+        // ADR #73: 走 i18n, en-US 模式下不再显示中文
+        notifyError(safeT('common.httpError.network_failed', '网络连接失败,请检查网络'))
         captureException(err, { level: 'error', tags: { source: 'axios', type: 'network' } })
       } else {
-        notifyError(`网络异常: ${err.message || '请稍后重试'}`)
+        // ADR #73: 走 i18n + 具名插值 {message}
+        notifyError(safeTWithParams('common.httpError.network_unknown', { message: err.message || '' }, `网络异常: ${err.message || '请稍后重试'}`))
         captureException(err, { level: 'error', tags: { source: 'axios', type: 'unknown' } })
       }
     } else if (status >= 500) {
@@ -435,7 +489,8 @@ http.interceptors.response.use(
         extra: { url: cfg?.url, method: cfg?.method, detail },
       })
       // P2-8.2: 500+ 绝对不透传 detail (可能含堆栈/SQL), 仅展示友好提示 + 错误码
-      notifyError(`服务器繁忙,请稍后重试 (错误码:${status})`)
+      // ADR #73: 走 i18n + 具名插值 {status}, en-US 模式下不再显示中文
+      notifyError(safeTWithParams('common.httpError.server_busy', { status }, `服务器繁忙,请稍后重试 (错误码:${status})`))
       // 开发环境打印 detail 便于排查 (生产环境不打印, 避免泄露)
       //   WHY process.env.NODE_ENV: 项目未引入 vite/client 类型, 用 node 内置类型保证 type-check 通过
       if (process.env.NODE_ENV !== 'production' && detail) {
@@ -444,7 +499,8 @@ http.interceptors.response.use(
     } else if (status === 429) {
       // 保留 429 业务提示: retry-after 秒数对用户有指导意义
       const retryAfter = err.response?.headers?.['retry-after']
-      ElMessage.warning(`请求频率超限, 请 ${retryAfter || 60}s 后重试`)
+      // ADR #73: 走 i18n + 具名插值 {seconds}
+      ElMessage.warning(safeTWithParams('common.httpError.rate_limited', { seconds: retryAfter || 60 }, `请求频率超限, 请 ${retryAfter || 60}s 后重试`))
     } else if (status === 401) {
       // 401 但已重试过 / 是 auth 端点: 用业务可读提示
       // V24-F43 (spec F3-4): 改用 resolveErrorMessage fallback 链
@@ -453,20 +509,20 @@ http.interceptors.response.use(
       if (errorCode === 'ERR_AUTH_FAILED') {
         notifyError(i18n.global.t('common.feedback.error_029'))
       } else {
-        // V24-F43: fallback 链: errorCode → ERROR_CODE_I18N → i18n → ERROR_CODE_MAP[401] → data.title → 请求失败 (401)
-        notifyError(resolveErrorMessage(errorCode, status, isProblemDetails ? data : undefined, '请求失败 (401)'))
+        // V24-F43: fallback 链: errorCode → ERROR_CODE_I18N → i18n → status → data.title → 请求失败 (status)
+        notifyError(resolveErrorMessage(errorCode, status, isProblemDetails ? data : undefined, resolveRequestFailedMessage(status)))
       }
     } else if (errorCode || ERROR_CODE_MAP[status] || isProblemDetails) {
       // V24-F43 (spec F3-4): 统一 4xx 错误提示 (合并原 ERROR_CODE_MAP[status] + isProblemDetails + else 分支)
-      //   fallback 链: errorCode → ERROR_CODE_I18N → i18n → ERROR_CODE_MAP[status] → data.title → 请求失败 (status)
+      //   fallback 链: errorCode → ERROR_CODE_I18N → i18n → status → data.title → 请求失败 (status)
       //   WHY 合并: 原 3 分支逻辑等价于 resolveErrorMessage, 合并后更清晰且支持新错误码自动兜底
       if (!(status === 409 && cfg?.suppressConflictToast)) {
-        notifyError(resolveErrorMessage(errorCode, status, isProblemDetails ? data : undefined, `请求失败 (${status})`))
+        notifyError(resolveErrorMessage(errorCode, status, isProblemDetails ? data : undefined, resolveRequestFailedMessage(status)))
       }
     } else {
       // 非 ProblemDetails 响应 (如纯文本/空响应): 用 detail 或状态码兜底
       if (!(status === 409 && cfg?.suppressConflictToast)) {
-        notifyError(detail || `请求失败 (${status})`)
+        notifyError(detail || resolveRequestFailedMessage(status))
       }
     }
 
