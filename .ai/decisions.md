@@ -1304,6 +1304,11 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 浏览器实测（Playwright，真实点击 `/public/search` 页的「加入对比」按钮触发 store.add()，非伪造 DOM）：en-US → `Added to comparison (1/6)`（无 CJK、占位符完整），zh-CN → `已加入对比 (1/6)`，两种语言均无空占位残留；截图 `_backups/adr76-toast-en-US.png`、`_backups/adr76-toast-zh-CN.png`。
   - 实测过程修正了一次自身错误：首版脚本在 `/search/aggregate` 页找按钮，而该页无对比入口（对比入口只在 `/public/search` 的 PublicSearchView），导致 `clicked=false` 的假通过；改为真实路由后 `clicked=true` 才判定 PASS。
   - 契约测试 `i18n-keys-contract.test.ts` 曾因源码注释里出现的 `t('c.added', ...)` 字面量被静态扫描器提取为「缺失键 c.added」而失败 —— 说明该扫描器不剥离注释；已改写 WHY 注释措辞规避，未修改共享的契约测试（避免影响其他约束）。
+  - CI（远端提交 `6c8c15be`）：`CI` / `E2E Tests` / `docker` 三个工作流全部 success；`Frontend Audit Regression` 首次运行因 `actions/checkout` 的 GitHub 直连超时失败（`curl 28` / 21s 无法连接 github.com:443，ADR #52 已记载的基建抖动，审计步骤未执行），重跑后通过 —— 与本次改动无因果关系。
+  - 生产部署：`scripts/deploy-prod.sh` exit 0；schema 闸门通过（迁移登记 57/57、表 28 张、列 10 个、语义契约 3/3）；`/health/live` 与 `/health/ready` 均 200（postgres / meili / fallback / backgroundServices 全绿）；业务探针 `POST /api/public/oem-catalog/search` 返回 `total=212`、`countMode=exact`。
+  - 生产镜像：`sakurafilter-api:1.0.83-6c8c15b` + `sakurafilter-web:1.0.95-6c8c15b`，两者的 `org.opencontainers.image.revision` 均为 `6c8c15be6bd961b2dbb5d2645e45a738be13cfff`（= master HEAD），已消除 ADR #63 收口时「生产落后 master 一个版本段」的状态。
+  - 生产浏览器实测（Playwright 经 https://localhost 真实点击「加入对比」按钮）：en-US → `Added to comparison (1/6)`、zh-CN → `已加入对比 (1/6)`，均无空占位残留；截图 `_backups/adr76-toast-en-US.png`、`_backups/adr76-toast-zh-CN.png`。
+  - 部署期网络障碍（诚实记录）：`deploy-prod.sh` 首次执行在第 1 步 `git fetch origin master` 失败（CONNECT 隧道 502 / `ghfast.top` 无法解析 —— 网络层重写导致），已临时将 origin 切至本地 bare mirror `/f/tmp/deploy-mirror.git` 完成部署，部署后立即恢复为 `https://github.com/longxiaocao/sakurafilte.git`；属 ADR #52 的基建问题，与本次改动无关。
 约束:
   - `compare.toast` 命名空间在 zh-CN 与 en-US 的叶子 key 集合必须完全一致（由既有 `i18n-keys-contract.test.ts` 的双向校验 + 本 ADR 守卫双保险）
   - 守卫测试的源码扫描必须先剥离行注释再匹配 —— WHY 注释会引用中文原文与 `useI18n()` 等字样，不剥离会产生误报（实施中已实际发生）
