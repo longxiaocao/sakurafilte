@@ -1,5 +1,18 @@
-import socket, ssl, threading, sys, random, time
+import socket, ssl, threading, sys, random, time, os, tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+# WHY 要文件日志: 代理由计划任务常驻, stdout 落在不可见的位置, 崩溃后无从查证。
+#   2026-12-30 实测代理被重启过一次却不知原因 —— 有了日志才能定位到 accept 异常等。
+LOG_PATH = os.path.join(tempfile.gettempdir(), "github-connect-proxy.log")
+
+
+def log_line(msg):
+    """追加一行带时间戳的日志 (失败不影响主流程)。"""
+    try:
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+    except Exception:
+        pass
 
 LISTEN = "127.0.0.1"
 PORT = 18924
@@ -228,7 +241,17 @@ except OSError as e:
     raise SystemExit(2)
 srv.listen(128)
 threading.Thread(target=warmup, daemon=True).start()
-print(f"smart proxy v5 (dynamic DNS + parallel probe + warmup) ready on {LISTEN}:{PORT} (base_pool={len(IP_POOL)})", flush=True)
+print(f"smart proxy v6 (dynamic DNS + parallel probe + host-aware probe + warmup) ready on {LISTEN}:{PORT} (base_pool={len(IP_POOL)})", flush=True)
+log_line(f"proxy started on {LISTEN}:{PORT}, pool={len(IP_POOL)} IPs")
+# WHY accept 必须包在 try 里: 单次 accept 抛异常 (如连接被重置导致的对端半开连接)
+#   会直接终止整个脚本 —— 代理一死, 所有 checkout 立刻失去唯一出口。
+#   实测 2026-12-30: 代理被计划任务重启过一次 (PID 7008 -> 17892), 期间
+#   127.0.0.1:18924 连接被拒绝, 正在跑的 API 请求全部失败。
 while True:
-    c, _ = srv.accept()
+    try:
+        c, _ = srv.accept()
+    except OSError as e:
+        log_line(f"accept error (ignored, keep serving): {e}")
+        time.sleep(0.5)
+        continue
     threading.Thread(target=handle, args=(c,), daemon=True).start()

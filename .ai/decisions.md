@@ -1392,6 +1392,13 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 3. 连通性脚本在拉起代理前**主动清理占用端口的残留实例**，保证「端口上只有一个代理进程」
 4. 代理路径预热 12 次尝试（直连兜底 8 次），退避 `min(30, 5*i)`，耐心必须超过 checkout 自带的 93 秒
 
+> ⚠️ **本 ADR 的第 1 条决策已被 ADR #81 修正**：本 ADR 只比较了「直连 vs 仓库自带代理」，
+> 遗漏了本机最可靠的系统代理出口（v2rayN xray `127.0.0.1:10808`，原始 CONNECT 握手实测
+> `HTTP/1.1 200 Connection established`）。最终选路为三级候选级联：
+> **系统代理 → 仓库自带代理 → 直连**，且系统代理地址从 WinINET 动态读取而非硬编码。
+> 本 ADR 的第 2/3/4 条（端口独占、健康 IP 缓存 TTL、更长预热）仍然有效 —— 仓库自带代理
+> 降级为兜底后仍需可靠。
+
 理由:
 - **实测证据（同一时刻、同一条链路、同一命令）**：直连路径 8 次探测 **连败 6 次、第 7 次才成功**（累计 30s+ 全断）；走代理路径 **第 1 次即成功**。根因：直连只认 DNS 给出的**单个** IP，而该 IP 是否可达完全随机；代理会**并行探测** 动态 DNS + 9 个静态 IP，取首个完成 TLS 握手并读通 HTTP 状态行的健康 IP —— 它是直连能力的**超集**（`upstream_connect` 依次尝试：健康 IP 缓存 → 全池并行探测 → 缓存回退 → 域名直连兜底）。
 - **旧策略把 checkout 交给最脆弱的路**：原实现「单次直连探测成功 → 旁路代理 → 走直连」。实测 run `52699701370` 即是这样失败的 —— 预热在 07:04:47 第 3 次成功，checkout 于 07:04:56 起连续 3 次 fetch 全部 `Failed to connect to github.com:443 after 21160 ms`（跨 93 秒全断），而同一提交的其他三条线（CI / E2E / docker）checkout 成功 —— 这正是「单次探测通过毫无代表性」的写照。
@@ -1414,6 +1421,36 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - run `52699701370` 的 step 级结论：`Ensure GitHub connectivity` **success**（预热 attempt 3 于 07:04:47 成功），`actions/checkout@v4` **failure**（3 次 fetch 全部 21s 连接超时）—— 证明 ADR #78 的预热本身有效，但「直连优先」的路径选择仍会把 checkout 送进盲区
 
 关联文件: scripts/ensure-github-connectivity.ps1, scripts/github-connect-proxy.py, .github/workflows/frontend-audit-regression.yml, .ai/decisions.md, .ai/suggestions.md
+
+# ADR #81 纠正 ADR #79 的选路：引入系统代理级联，用户自有出口优先于仓库自建代理
+
+决策:
+1. `scripts/ensure-github-connectivity.ps1` 的选路从「仓库代理 vs 直连」两级改为 **三级候选级联**：
+   ① **系统代理**（WinINET 登记的本地 HTTP 代理）→ ② 仓库自带 CONNECT 代理（18924）→ ③ 直连。逐个预热，谁先通过用谁；全部失败才继续降级
+2. 系统代理地址**从 WinINET 动态读取**（`HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable` + `ProxyServer`，兼容 `http=host:port;https=host:port` 分项写法），**不硬编码端口** —— 用户换客户端或改端口无需改仓库
+3. 代理仍只写 host-scoped 的 `http.https://github.com/.proxy` 这一个 key（沿用 ADR #52 的「代理仅对 github.com 及其子域生效」约束），不污染其他域名
+
+理由:
+- **本机存在第三个、也是最可靠的出口：系统代理。** 实测 v2rayN 的 xray 监听 `127.0.0.1:10808`，原始 CONNECT 握手（不经 curl，直接 socket）返回 `HTTP/1.1 200 Connection established` —— 证明它是**真 HTTP CONNECT 代理**，而非被直连巧合绕过；经其访问 `github.com` / `api.github.com` 均 200，`git ls-remote` 正常返回远端 SHA。**ADR #52 的两级设计（直连 + 仓库代理）完全没有覆盖这个出口** —— 这是本轮连续排查绕路的根因。
+- **ADR #79 的「代理优先」结论不完整**：它比较的是「直连 vs 仓库自带代理」，得出「仓库代理是直连的超集」，方向正确但**选错了代理** —— 漏掉了更优的系统代理出口。ADR #79 自身也未验证系统代理的存在。
+- **仓库自建代理的正确定位是兜底**：ADR #52 设计它是为了「DNS 污染兜底」，它依赖静态 IP 池 + 动态 DNS 合并，出口切换后命中率会下降；而系统代理由用户的客户端维护、自带可用出口选择，稳定性更高。本轮实测正是如此 —— 仓库代理预热 **12 次全败**，系统代理 **第 1 次即通过**。
+- **动态读取而非硬编码**：写死端口会让用户换客户端或改端口后 CI 再次假红；WinINET 是 Windows 的既定事实来源，v2rayN 等客户端都往这里登记本地代理。
+
+排除方案:
+  - 只保留仓库自建代理、把系统代理硬编码成 `127.0.0.1:10808`：端口写死，用户换客户端即断
+  - 把系统代理设为全局 `HTTP_PROXY` 环境变量：ADR #52 已排除 —— 影响范围扩到非 GitHub 域名与全部工具
+  - 删掉仓库自建代理、只留系统代理：系统代理由用户的 GUI 客户端维护、随时可能不在运行；仓库代理是仓库自持的确定性兜底，删掉它等于把 CI 连通性完全外包给用户环境状态
+  - 只改 git config 让 git 走系统代理、其余工具不管：python urllib / gh CLI 不读 WinINET，必须显式落到环境变量或代理参数，否则 API 侧仍直连
+  - 直接改用 WinINET 系统代理给所有工具用：Windows PowerShell 的 `Invoke-RestMethod` 本就读 WinINET，但 git 与 python urllib 不读 —— 需要显式落到 git config 与环境变量才能覆盖到 git 侧
+
+验证:
+  - 原始 CONNECT 握手探测（不经 curl，直接 socket）：`CONNECT github.com:443 HTTP/1.1` → `HTTP/1.1 200 Connection established`
+  - xray 仅监听 `127.0.0.1:10808`（`Get-NetTCPConnection` 按 OwningProcess 过滤）
+  - 经系统代理实测：`curl https://api.github.com/zen` → 200（4.1s）；`curl https://github.com/` → 200（4.3s）；`git ls-remote` → `71562bbbcbd43d945a434ce49987a88cfe2ecd2f`
+  - 新脚本实跑：仓库代理健康则复用不重启 → 候选列表「系统代理 (WinINET)=http://127.0.0.1:10808 | 仓库 CONNECT 代理=http://127.0.0.1:18924」→ 系统代理第 1 次预热通过 → 生效配置 `http.https://github.com/.proxy = http://127.0.0.1:10808`，exit 0，耗时 17.8s
+  - 修正前后对照实测：修正前仓库代理预热 **12 次全败**、直连第 1 次才成功（总耗时 8m34s）；修正后系统代理 **第 1 次即通过**（总耗时 17.8s）
+
+关联文件: scripts/ensure-github-connectivity.ps1, .github/workflows/frontend-audit-regression.yml, .ai/decisions.md
 
 # ADR #80 GitHub 边缘 IP 的 web/api 成对分布：探测判据与 IP 池必须按 host 分域
 

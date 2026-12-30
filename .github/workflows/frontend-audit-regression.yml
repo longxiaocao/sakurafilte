@@ -67,10 +67,11 @@ jobs:
       #   预热必须在 checkout **之前**完成, 且要比 checkout 更有耐心 (12 次尝试)。
       #
       # WHY 预热重试下沉到共享脚本: 该脚本内含带退避的 ls-remote 预热 (与 checkout
-      #   同一 HTTP 栈 / 同一份 git 配置), 成功才放行 checkout。两个 self-hosted 工作流
+      #   同一 HTTP 栈 / 同一份 git config), 成功才放行 checkout。两个 self-hosted 工作流
       #   共用同一脚本, 避免配置漂移。
-      # 前提: 代理优先要成立, 必须先修好代理的 IP 供给与探测判据 (ADR #80) ——
-      #   否则 api.github.com 的请求会被隧道到只服务 web 的 IP, 表现为 404 而非连接失败。
+      # 选路: 脚本按「系统代理 (WinINET 动态读取) → 仓库自带 CONNECT 代理 → 直连」
+      #   三级候选级联预热, 谁先通过用谁 (ADR #81)。ADR #80 的 IP 分域与探测判据修复
+      #   仍作用于仓库自带代理这一兜底路径。
       - name: Ensure GitHub connectivity
         shell: powershell
         run: '& "F:/sakurafilter-real/scripts/ensure-github-connectivity.ps1"'
