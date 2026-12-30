@@ -1,4 +1,4 @@
-# SakuraFilter E2E 冒烟测试 (纯 PowerShell 5.1)
+﻿# SakuraFilter E2E 冒烟测试 (纯 PowerShell 5.1)
 $ErrorActionPreference = "Continue"
 $base = "http://localhost:5148"
 $adminToken = "dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C"

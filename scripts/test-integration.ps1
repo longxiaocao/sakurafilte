@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter()]
     [string]$ConnectionString = $env:PG_TEST_CONNECTION_STRING

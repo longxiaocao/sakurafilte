@@ -1,4 +1,4 @@
-# Day 10+ P0.2: EF Core Migrations baseline 一键脚本 (Windows PowerShell)
+﻿# Day 10+ P0.2: EF Core Migrations baseline 一键脚本 (Windows PowerShell)
 #   用途: 在 spike_test_v3 数据库 (本地/CI) seed 4 个老 EF Core migration 记录,
 #         让 EF Core Migrate 只跑新加的 migration, 避免 DROP/ALTER 失败.
 #

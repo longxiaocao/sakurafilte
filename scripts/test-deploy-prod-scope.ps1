@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $deployScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'deploy-prod.sh') -Raw

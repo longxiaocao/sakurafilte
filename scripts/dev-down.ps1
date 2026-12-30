@@ -1,4 +1,4 @@
-# SakuraFilter 一键停止脚本 (Windows / PowerShell 5+ / 7)
+﻿# SakuraFilter 一键停止脚本 (Windows / PowerShell 5+ / 7)
 # 作用: 停止后端 dotnet 进程 + 前端 node 进程 (仅停止 SakuraFilter 项目的)
 # 用法 (项目根目录):
 #   powershell -ExecutionPolicy Bypass -File .\scripts\dev-down.ps1

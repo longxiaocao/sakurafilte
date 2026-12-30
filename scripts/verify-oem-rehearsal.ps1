@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 # 仅校验 OEM 演练库，不连接生产库；新批次导入后可重复执行此门禁。
 

@@ -1,4 +1,4 @@
-# SakuraFilter 一键启动脚本 (Windows / PowerShell 5+)
+﻿# SakuraFilter 一键启动脚本 (Windows / PowerShell 5+)
 # 作用: 加载 .env 注入环境变量, 后端 + 前端分别开新窗口后台运行
 # 用法 (项目根目录):
 #   powershell -ExecutionPolicy Bypass -File .\scripts\dev-up.ps1                  # 默认端口 (后端 5148, 前端 5175)

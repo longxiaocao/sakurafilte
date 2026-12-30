@@ -1350,3 +1350,36 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 改造后的线上验证：提交 `e44b6d4e` 的审计运行 **success**，耗时 1 分 35 秒（对比完整审计的 10 分钟量级）；日志输出 `changed_frontend=false (no frontend change)` → `changed_frontend=False`，完整 61 项审计被正确跳过，`Guard live perf stack` 的 `backend=200 frontend=200` 断言通过
   - 该提交的 check-runs 含 `audit`（success），且 11 项 required check 在 master tip 上全部就位 —— 证明「check 始终产生」这一前提成立，分支保护不会锁死分支
 关联文件: .github/workflows/frontend-audit-regression.yml, .ai/decisions.md, .ai/suggestions.md
+
+# ADR #78 PowerShell 脚本编码统一修复 + checkout 前置带退避预热：消除 required check 锁死分支的两条基础设施路径
+
+决策:
+1. 全仓 PowerShell 脚本统一加 UTF-8 BOM（仅对「含非 ASCII 且无 BOM」的文件，共 16 个），行尾与内容不变
+2. `scripts/ensure-github-connectivity.ps1` 改为「探测 → 带退避预热 → 才放行 checkout」的两段式结构；直连预热失败时降级到 CONNECT 代理，代理预热也失败才抛错退出（非零）
+3. `frontend-audit-regression.yml` 清理重复与过期注释块（此前单提交推送从对象库取 blob 时带入了旧注释）
+
+理由:
+- **BOM 是 PS 5.1 读 UTF-8 脚本的唯一可靠方式**：无 BOM 的 UTF-8 文件被 PowerShell 5.1 按系统 ANSI 码页（本机 GBK/936）解码，中文注释的多字节序列被误解析，实测 5 个脚本 `ParseFile` 直接报「表达式或语句中包含意外的标记 }」—— **失败发生在解析阶段**，等于在 PS 5.1 下根本跑不起来。加 BOM 后 30/30 全部解析通过。
+- **这不是风格问题而是可用性问题**：受影响的 5 个是 CI 本地复现脚本（`ci-local` / `test-integration` / `test-deploy-prod-scope` / `test-compose-loopback-bindings` / `test-public-catalog-search-performance`），它们是 CI 的本地等价物，解析失败意味着这些验证手段在 Windows 上不可用。
+- **探针通过 ≠ checkout 可用**：实测 run `52695758541` 直连探测通过后，`actions/checkout` 仍因 curl 28（21s 无法连接 github.com:443）失败且 action 自带重试全部耗尽；根因是 runner DNS 间歇把 github.com 解析到不可达 IP。由于 `audit` 已在 required checks 内（ADR #77），这次 checkout 失败就是 **分支锁死**。
+- **预热必须与 checkout 走同一传输层**：用 `git ls-remote <github url>` 而非 ping/TCP 探测 —— 它与 fetch 共用同一 host、同一份 git config（含 `http.https://github.com/.proxy`），预热通过即等价于「fetch 会拿到同样的链路」。
+- **预热失败绝不 exit 0**（本次修复的核心安全属性）：原先直连分支无论预热成败都 `exit 0`，链路已不可用仍放行 checkout → job 报 failure → 分支被锁死。现在直连预热失败会 **降级到 CONNECT 代理**（该代理本就是为「直连劣化」而存在），代理预热也失败才抛错。
+- **统一为单一重试机制**：原先代理路径自带一个 12 次、无退避的探测循环，与新预热逻辑重复且退避策略不一致。现两条路径共用 `Invoke-Warmup`（退避 `min(30, 5*i)`），直连 6 次、代理 8 次（代理单次失败率更高）。
+
+排除方案:
+  - 把中文注释全部改成英文/ASCII（而不是加 BOM）：能绕开编码问题，但 16 个脚本的注释全部重写 = 数百行无信息量 diff，且后续新增中文注释的人仍会踩同一个坑；BOM 是「让编码声明与内容一致」的最小正确解
+  - 用 `chcp 65001` / `Set-Content -Encoding UTF8` 改写脚本：`-Encoding UTF8` 在 PS 5.1 会额外写 BOM（等价于本方案）；`chcp` 只影响控制台，不影响 `Parser::ParseFile` 读脚本文件时的解码，**解决不了根因**
+  - 用 pwsh (PowerShell 7) 替换 PS 5.1 执行这些脚本：PS 7 默认按 UTF-8 读无 BOM 脚本，能解决编码问题；但 CI runner 镜像与本机均为 Windows PowerShell 5.1，引入 pwsh 依赖 = 扩大环境变量与升级风险面；且多数受影响脚本是**本机复现工具**，改 runner 画像不解决本机可用性
+  - 给 checkout 加大超时或换 `fetch-depth: 0` / `--no-tags`：checkout 失败是网络层（curl 28），不是仓库层参数问题；换参数不解决 DNS 解析到不可达 IP
+  - 把 `audit` 从 required checks 移除以避免锁死：等于放弃 ADR #77 的门禁价值，重新打开治理缺口；正确方向是消除基础设施性失败，而不是取消门禁
+  - 只在 audit 工作流加预热、不下沉到共享脚本：`perf-regression.yml` 共用同一脚本，两个 self-hosted 工作流都受 DNS 污染影响；下沉到共享脚本一次修好两处且避免配置漂移
+
+验证:
+  - **全仓 ps1 解析复验**：修正过滤规则后重跑（上一轮误用无效的 `\_` 转义导致 `total=0` 的假通过已作废）—— 30 个 ps1 **解析全部通过**（`parse_failures = 0`），且「含非 ASCII 但无 BOM」的文件数为 **0**
+  - **BOM 有效性因果验证**：对 5 个原本 `PARSE-FAIL` 的脚本在临时副本上加 BOM 后复测，全部由 FAIL 转 `FIXED-BY-BOM` —— 证明失败根因是编码而非语法
+  - **正路径实测**：在真实 runner 上执行 `ensure-github-connectivity.ps1` → `OK: GitHub direct connection healthy; proxy bypassed` + `OK: GitHub warmup succeeded (attempt 1 of 6)`，exit 0，耗时 3.2s
+  - **失败路径实测**（关键安全属性）：把探针指向不可达主机强制走失败分支 → 直连失败后**确实降级到代理分支** → 8 次退避重试（5/10/15/20/25/30/30s）全败 → 输出 `::error::` → 抛错 → **退出码 1**，未放行 checkout；测试后全局 `http.https://github.com/.proxy` 已还原为 UNSET
+  - **编码归因**：观测到的 stdout 中文乱码经判定为**工具链显示层假象** —— `'判定'.encode('utf-8').decode('gbk')` 精确复现了乱码形态，即 PowerShell 以 UTF-8 写 stdout 而读取端按 GBK 解码；同一脚本内 `WriteAllText`/`ReadAllText` 往返校验 `file_content_ok = True`，文件内容侧正确。CI runner 日志本身是 UTF-8，中文可正常渲染
+  - 两个工作流 YAML 经 PyYAML 解析通过（audit 12 steps / perf-regression 11 steps），步骤顺序与门控范围未变
+
+关联文件: scripts/ensure-github-connectivity.ps1, .github/workflows/frontend-audit-regression.yml, .ai/decisions.md, .ai/suggestions.md

@@ -1,4 +1,4 @@
-# 确保自托管 runner 可稳定访问 github.com（供 checkout 前调用）
+﻿# 确保自托管 runner 可稳定访问 github.com（供 checkout 前调用）
 #
 # WHY: 本机 DNS 会间歇将 github.com 解析到不可达 IP，导致 actions/checkout 的
 #   git fetch 报 curl 28 或 CONNECT tunnel failed 502（假红，与代码无关）。
@@ -15,6 +15,39 @@ $taskName = 'SakuraGithubConnectProxy'
 $proxyScript = 'F:/sakurafilter-real/scripts/github-connect-proxy.py'
 $probeUrl = 'https://github.com/longxiaocao/sakurafilte.git'
 
+# 预热: 在 checkout 之前用同一套 git 配置反复探测, 成功才放行。
+# WHY 需要它: 单次探测通过不代表 checkout 那一刻链路仍可用 ——
+#   实测 2026-12-30 (run 52695758541) 直连探测通过后, checkout 仍因 curl 28
+#   (21s 无法连接 github.com:443) 失败, 而 actions/checkout 自带的重试全部耗尽。
+#   该工作流的 job 名已在 required_status_checks 内, checkout 失败即锁死分支。
+# WHY 用 ls-remote 而不是别的探测: 它与 checkout 的 fetch 走同一个传输层
+#   (同一 host、同一份 git config, 含 http.https://github.com/.proxy),
+#   预热通过即等价于「fetch 会拿到同样的链路」。
+# 退避: 5s * 尝试次数, 上限 30s。
+function Invoke-Warmup {
+    param([int]$Attempts = 6)
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        for ($i = 1; $i -le $Attempts; $i++) {
+            & git ls-remote $probeUrl HEAD 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "OK: GitHub warmup succeeded (attempt $i of $Attempts)"
+                return $true
+            }
+            if ($i -lt $Attempts) {
+                $wait = [Math]::Min(30, 5 * $i)
+                Write-Host "warmup attempt $i failed; retrying in ${wait}s"
+                Start-Sleep -Seconds $wait
+            }
+        }
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
+    Write-Host "::error::GitHub warmup failed after $Attempts attempts; checkout would fail and (as a required check) block the branch."
+    return $false
+}
+
 # PowerShell 5.1 在 ErrorActionPreference=Stop 时, git 写 stderr 会抛出 NativeCommandError
 # 中断流程, 因此探测期间临时恢复 Continue, 确保完整执行重试。
 $oldEap = $ErrorActionPreference
@@ -28,7 +61,13 @@ try {
 if ($directOk) {
     & git config --global --unset http.https://github.com/.proxy 2>$null | Out-Null
     Write-Host "OK: GitHub direct connection healthy; proxy bypassed"
-    exit 0
+    # 直连探测通过后仍要做带退避的预热: 探测与 checkout 之间存在时间窗,
+    # 实测 (2026-12-30, run 52695758541) 直连在 checkout 时仍可能 21s 超时。
+    # WHY 预热失败不 exit 0: 预热失败意味着链路此刻确实不可用, 若仍放行,
+    #   checkout 必然失败 -> job 报 failure -> 分支被 required check 锁死。
+    #   此时应降级到 CONNECT 代理 (该代理正是为「直连劣化」而存在)。
+    if (Invoke-Warmup) { exit 0 }
+    Write-Host "direct warmup failed; falling back to CONNECT proxy"
 }
 
 & git config --global http.https://github.com/.proxy "http://127.0.0.1:$proxyPort"
@@ -62,22 +101,14 @@ if (-not (Get-NetTCPConnection -LocalPort $proxyPort -State Listen -ErrorAction 
     throw "github connect proxy not listening on $proxyPort"
 }
 
-# WHY: 端口监听不等于健康 IP 预热完成；先做带重试的连通性校验，避免 checkout 首个 fetch 撞上冷启动 502。
+# WHY: 端口监听不等于健康 IP 预热完成；必须做带退避的连通性校验，避免 checkout 首个 fetch 撞上冷启动 502。
 #   PowerShell 5.1 在 ErrorActionPreference=Stop 时, git 写 stderr 会直接抛出 NativeCommandError
 #   中断循环, 因此校验期间临时恢复 Continue, 确保真正完成全部重试。
-$reachable = $false
-$oldEap = $ErrorActionPreference
-$ErrorActionPreference = 'Continue'
-try {
-    for ($i = 0; $i -lt 12; $i++) {
-        & git ls-remote 'https://github.com/longxiaocao/sakurafilte.git' HEAD 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) { $reachable = $true; break }
-        Start-Sleep -Seconds 3
-    }
-} finally {
-    $ErrorActionPreference = $oldEap
-}
-if (-not $reachable) {
-    throw "github.com unreachable via CONNECT proxy on 127.0.0.1:$proxyPort after 12 attempts"
+# WHY 复用 Invoke-Warmup: 代理路径与直连路径共用同一重试机制与退避曲线,
+#   且此时 git config 里已设好 http.https://github.com/.proxy, ls-remote 走的正是
+#   checkout 将要走的代理链路 —— 预热通过即等价于「fetch 会拿到同样的链路」。
+#   代理场景单次连接失败率更高, 故给到 8 次尝试。
+if (-not (Invoke-Warmup -Attempts 8)) {
+    throw "github.com unreachable via CONNECT proxy on 127.0.0.1:$proxyPort after 8 warmup attempts"
 }
 Write-Host "OK: GitHub CONNECT proxy live and reachable on 127.0.0.1:$proxyPort"

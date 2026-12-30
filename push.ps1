@@ -1,4 +1,4 @@
-# 改进 3: GFW push 兜底脚本
+﻿# 改进 3: GFW push 兜底脚本
 # WHY: GitHub HTTPS (github.com:443) 间歇性被 GFW 阻断, 30 次重试全失败
 #      SSH (git@github.com:22) 通道通常可用, 优先走 SSH
 #      不修改 git config (用户规则: NEVER update the git config)

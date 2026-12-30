@@ -1,4 +1,4 @@
-#!/usr/bin/env pwsh
+﻿#!/usr/bin/env pwsh
 # 校验 backend/migrations/*.sql 的数字前缀全局唯一 (2026-10-03)
 #
 # 用法: powershell -File scripts/check-migration-uniqueness.ps1   (Windows PowerShell 5.1 兼容)

@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 # 守卫: backup-db.sh 的 --help 必须零副作用 (2026-12-10 回归)。
 # 原实现忽略未知参数, `bash backup-db.sh --help` 会真的跑一次生产 pg_dump。

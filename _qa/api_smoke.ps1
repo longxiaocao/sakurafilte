@@ -1,4 +1,4 @@
-# API production deployment test script v3 (pure ASCII for PS 5.1)
+﻿# API production deployment test script v3 (pure ASCII for PS 5.1)
 # Fixes: login ordering (avoid rate limit cascade), Bearer for /api/perf, correct routes
 $ErrorActionPreference = 'Continue'
 $BASE = 'http://localhost:5148'
