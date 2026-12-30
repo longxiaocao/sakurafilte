@@ -25,10 +25,47 @@ def api(url, method="GET", data=None, token=None):
                                           "Accept": "application/vnd.github+json",
                                           "Content-Type": "application/json"})
     body = json.dumps(data).encode() if data is not None else None
-    with urllib.request.urlopen(req, body, timeout=60) as r:
+    with _OPENER.open(req, body, timeout=60) as r:
         return json.loads(r.read())
 
 repo = r"F:\sakurafilter-real"
+
+
+def _resolve_opener():
+    """构造带代理的 opener。
+
+    WHY 需要: urllib 不读 git config, 也不读 WinINET 系统代理 —— 而本机到
+    github.com 的直连常被阻断, GitHub API 调用必须经代理。代理地址与
+    ensure-github-connectivity.ps1 选出的结果同源 (git 全局配置
+    http.https://github.com/.proxy), 因此这里从 git config 取, 保证
+    「推送与 checkout 走同一条链路」, 不需要人工 export 环境变量。
+    取不到时回退到环境变量 (urllib 默认行为), 再回退到直连。
+    """
+    proxies = {}
+    try:
+        r = subprocess.run(['git', 'config', '--global', '--get',
+                            'http.https://github.com/.proxy'],
+                           capture_output=True, text=True, encoding='utf-8',
+                           errors='replace', cwd=repo)
+        proxy = (r.stdout or '').strip()
+        if proxy:
+            proxies['https'] = proxy
+            proxies['http'] = proxy
+    except Exception:
+        pass
+    if not proxies:
+        for env in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+            v = os.environ.get(env)
+            if v:
+                proxies['https'] = v
+                proxies['http'] = v
+                break
+    if proxies:
+        print(f"  proxy: {proxies.get('https')}")
+    return urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
+
+
+_OPENER = _resolve_opener()
 
 # token 获取: 优先读本地 token 文件, 缺失时回退到 gh CLI 自带凭据。
 # WHY: 临时 token 文件会被清理, 原实现直接 FileNotFoundError, 推送工具整体不可用。
