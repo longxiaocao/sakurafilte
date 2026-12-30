@@ -70,6 +70,8 @@ describe('admin toast i18n (P2 template affixes)', () => {
 
     const enabled = i18n.global.t('admin.alertsview.rule_enabled', { type: 'ETL 失败' }) as string
     expect(enabled).toContain('已启用规则 ETL 失败')
+    const disabled = i18n.global.t('admin.alertsview.rule_disabled', { type: 'ETL 失败' }) as string
+    expect(disabled).toContain('已停用规则 ETL 失败')
   })
 
   it('源码不得再用中文模板前后缀拼接 t()', () => {

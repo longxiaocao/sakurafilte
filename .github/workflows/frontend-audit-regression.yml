@@ -104,6 +104,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Continue'
+          # WHY 不用 `>>` 写 GITHUB_OUTPUT: Windows PowerShell 5.1 的 `>>` 以 UTF-16LE
+          #   写入, GitHub Actions 按 UTF-8 解析后读不到 changed_frontend, 导致所有
+          #   前端审计步骤被静默 skip (实测 run 52747394077: 日志显示
+          #   changed_frontend=true, 但 Setup Node / Read-only audits 全 skipped)。
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          function Set-Output([string]$Value) {
+            [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "changed_frontend=$Value`n", $utf8NoBom)
+          }
           $headers = @{ 'User-Agent' = 'sakurafilter-audit'; 'Accept' = 'application/vnd.github+json' }
           if (-not [string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
             $headers['Authorization'] = "Bearer $env:GH_TOKEN"
@@ -129,14 +137,14 @@ jobs:
               Write-Host "files=$fileCount parents=$parentCount"
               if ($fileCount -eq 0 -and $parentCount -gt 0) {
                 Write-Host "changed_frontend=false (commit has no file changes)"
-                Write-Host "changed_frontend=false" >> $env:GITHUB_OUTPUT
+                Set-Output 'false'
                 exit 0
               }
             } catch {
               Write-Host "verify failed: $($_.Exception.Message)"
             }
             Write-Host "changed_frontend=true (cannot determine file list)"
-            Write-Host "changed_frontend=true" >> $env:GITHUB_OUTPUT
+            Set-Output 'true'
             exit 0
           }
           $hit = $files | Where-Object { $_ -like 'frontend/src/*' -or $_ -like 'frontend/tests/*' -or $_ -like 'frontend/*.*' }
@@ -147,7 +155,9 @@ jobs:
             Write-Host "changed_frontend=false (no frontend change)"
             Write-Host ("  changed files: " + ($files -join ', '))
           }
-          Write-Host "changed_frontend=$([bool]$hit)" >> $env:GITHUB_OUTPUT
+          $val = if ($hit) { 'true' } else { 'false' }
+          Write-Host "changed_frontend=$val"
+          Set-Output $val
 
       - name: Setup Node
         if: steps.changes.outputs.changed_frontend == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
