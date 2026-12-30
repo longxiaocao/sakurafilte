@@ -5,8 +5,14 @@ import json, subprocess, urllib.request, urllib.error, base64, os, sys
 # 用法: python scripts/push-single-commit.py
 
 def sh(cmd):
+    """执行命令并按 UTF-8 解码 stdout。
+
+    WHY 必须是 utf-8 而不是 gbk: git 输出的提交信息是 UTF-8 中文, 用 GBK 解码会得到
+    乱码, 再原样推上远端就写进了 commit message —— 2026-12-30 实测: 16b41eb / 6b32586 /
+    6ca10e6 三个提交的标题全部乱码 (protected branch 禁止 force-push, 已无法回滚)。
+    """
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True,
-                       encoding="gbk", errors="replace")
+                       encoding="utf-8", errors="replace")
     return r.stdout.strip()
 
 def git_bytes(args):
