@@ -98,11 +98,11 @@ $r = Test-Endpoint "Dead letter" "GET" "/api/admin/dead-letter/?limit=3" "" @{ "
 $r = Test-Endpoint "Admin products list" "GET" "/api/admin/products/?page=1&pageSize=3" "" @{ "Authorization" = "Bearer $token" }
 $r = Test-Endpoint "Admin products search" "GET" "/api/admin/products/search?page=1&pageSize=3" "" @{ "Authorization" = "Bearer $token" }
 
-# 9. ETL
-$r = Test-Endpoint "ETL status" "GET" "/api/etl/status" "" @{ "X-Admin-Token" = $adminToken }
-$r = Test-Endpoint "ETL dry-run (no file, expect 404)" "POST" "/api/admin/etl/trigger" '{"jsonlPath":"D:/nonexistent.jsonl","dryRun":true,"entityType":"products"}' @{ "X-Admin-Token" = $adminToken }
-$r = Test-Endpoint "ETL history" "GET" "/api/admin/etl/history?limit=3" "" @{ "X-Admin-Token" = $adminToken }
-$r = Test-Endpoint "ETL history aggregate" "GET" "/api/admin/etl/history/aggregate" "" @{ "X-Admin-Token" = $adminToken }
+# 9. ETL 运维 (ADR #71: legacy JSONL ETL 已下线返回 404, 仅保留 Meili 重建状态/触发)
+$r = Test-Endpoint "ETL legacy status (expect 404)" "GET" "/api/etl/status" "" @{ "X-Admin-Token" = $adminToken }
+$r = Test-Endpoint "ETL legacy trigger (expect 404)" "POST" "/api/admin/etl/trigger" '{"jsonlPath":"D:/nonexistent.jsonl","dryRun":true,"entityType":"products"}' @{ "X-Admin-Token" = $adminToken }
+$r = Test-Endpoint "ETL legacy history (expect 404)" "GET" "/api/admin/etl/history?limit=3" "" @{ "X-Admin-Token" = $adminToken }
+$r = Test-Endpoint "Meili reindex status" "GET" "/api/admin/etl/reindex/status" "" @{ "X-Admin-Token" = $adminToken }
 
 # 10. Perf (v30-19: /api/perf 加 RequireAuthorization, 需 X-Admin-Token)
 $r = Test-Endpoint "Perf snapshot" "GET" "/api/perf" "" @{ "X-Admin-Token" = $adminToken }

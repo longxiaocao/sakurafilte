@@ -2,14 +2,13 @@
 // SakuraFilter 真实异常场景 E2E: Meili 降级 + 恶意文件上传
 // ============================================================================
 //
-// 覆盖 7 个用例 (test.describe.serial 串联, 前一个失败后续跳过):
+// 覆盖 6 个用例 (test.describe.serial 串联, 前一个失败后续跳过):
 //   1. Meili 正常时搜索返回 meili provider
 //   2. 模拟 Meili 挂掉 → 搜索降级到 PG
 //   3. Meili 恢复 → 搜索回切
 //   4. 上传伪装为 .xlsx 的恶意文件 → 后端拒绝
 //   5. 上传超大文件 → 触发大小限制
 //   6. 上传空文件 → 后端拒绝
-//   7. mr_1 空行导致整批拒绝
 //
 // 前置条件:
 //   - 后端 API 运行在 http://localhost:5148 (BACKEND_URL 可覆盖)
@@ -31,10 +30,8 @@
 //   - 文件上传: 走目录编辑抽屉图片区 (/admin/products → 编辑 → 图片), 用 page.setInputFiles.
 //     后端响应用 page.route mock (与 admin-product-image-upload.spec.ts 同模式),
 //     确保测试稳定不依赖真实文件校验逻辑. 图片端点 /api/admin/oem-catalog/products/images/{oem}。
-//   - mr_1 空行: 走 ETL 页面 (/admin/etl), 拖拽 xlsx 填路径 + 触发,
-//     mock POST /api/admin/etl/trigger 返回 400 + "mr_1 不能为空", 验证前端错误提示.
-//     WHY mock: ETL 实际读服务端路径 D:/data/sakurafilter/{name}, 前端测试无法创建服务端文件;
-//               后端 EtlImportService 校验逻辑已由后端单测覆盖, E2E 只验证前端错误展示.
+//   - (ADR #71) 旧 mr_1 空行用例随 legacy JSONL ETL 退役移除: /api/admin/etl/trigger 已下线 404,
+//     正式目录导入校验由 /api/admin/oem-import/* 与后端单测覆盖.
 //   - afterAll: 确保 Meili 容器已启动 (docker start meilisearch), 避免影响后续测试.
 //
 // 使用:
@@ -556,97 +553,6 @@ test.describe.serial('Meili 降级 + 恶意文件上传 异常场景 E2E', () =>
     await page.waitForTimeout(400)
     await page.screenshot({
       path: `${SHOT_DIR}/real-meili-6-empty.png`,
-      fullPage: true
-    })
-  })
-
-  test('7. mr_1 空行导致整批拒绝', async ({ page }) => {
-    await injectAdminContext(page)
-
-    // mock POST /api/admin/etl/trigger 返回 400 + mr_1 不能为空 (含行号)
-    //   WHY mock: ETL 实际读服务端路径, 前端测试无法创建服务端 xlsx 文件;
-    //             后端 EtlImportService 校验逻辑已由后端单测覆盖, E2E 只验证前端错误展示
-    await page.route('**/api/admin/etl/trigger', async (route) => {
-      await route.fulfill({
-        status: 400,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          type: 'https://httpstatuses.io/400',
-          title: 'Bad Request',
-          status: 400,
-          detail: '第 3 行 mr_1 不能为空, 整批已拒绝',
-          errorCode: 'MR1_EMPTY',
-          line: 3,
-          field: 'mr_1'
-        })
-      })
-    })
-
-    await page.goto(`${FRONTEND}/admin/etl`, {
-      waitUntil: 'domcontentloaded',
-      timeout: 40000
-    })
-    await page.waitForSelector('h1', { timeout: 10000 })
-
-    // 模拟拖拽 xlsx 文件填路径 (useGlobalDragDrop: dragenter → dragover → drop)
-    //   文件名含 "empty-mr1" 暗示数据问题, 实际内容无关 (后端 mock 拦截)
-    await page.evaluate(() => {
-      const blob = new Blob([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      })
-      const file = new File([blob], 'products-with-empty-mr1.xlsx', {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      })
-      const dt = new DataTransfer()
-      dt.items.add(file)
-      const data = { dataTransfer: dt, bubbles: true, cancelable: true }
-      document.dispatchEvent(new DragEvent('dragenter', data))
-      document.dispatchEvent(new DragEvent('dragover', data))
-      setTimeout(() => {
-        document.dispatchEvent(new DragEvent('drop', data))
-      }, 100)
-    })
-    await page.waitForTimeout(300)
-
-    // 点击"立即导入"按钮 (data-testid 精确匹配, 避免匹配下载模板按钮)
-    const triggerBtn = page.getByTestId('etl-trigger-btn')
-    await triggerBtn.click()
-
-    // 处理 ElMessageBox.confirm 二次确认 (点 primary 按钮)
-    await page
-      .locator('.el-message-box')
-      .first()
-      .waitFor({ state: 'visible', timeout: 5000 })
-    await page.waitForFunction(
-      () => {
-        const btn = document.querySelector(
-          '.el-message-box__btns .el-button--primary'
-        )
-        return btn && !btn.hasAttribute('disabled')
-      },
-      { timeout: 5000 }
-    )
-    await page
-      .locator('.el-message-box__btns .el-button--primary')
-      .first()
-      .click()
-
-    // 断言 1: ElMessage 显示 mr_1 不能为空错误 (http.ts 拦截器映射后端 errorCode)
-    const errorMsg = page
-      .locator('.el-message__content')
-      .filter({ hasText: /mr_1.*空|mr1.*空|不能为空|MR1_EMPTY/i })
-      .first()
-    await expect(errorMsg).toBeVisible({ timeout: 8000 })
-
-    // 断言 2: 错误信息包含行号 (mock 响应 detail 含 "第 3 行", 验证前端透传或映射)
-    //   软断言: 前端可能映射 errorCode 为通用文案, 此时检查错误提示可见即可
-    const errorText = (await errorMsg.textContent()) || ''
-    const hasLineInfo =
-      /第\s*\d+\s*行|line\s*\d+|行号|\d+/i.test(errorText) || errorText.length > 0
-    expect(hasLineInfo).toBe(true)
-
-    await page.screenshot({
-      path: `${SHOT_DIR}/real-meili-7-empty-mr1.png`,
       fullPage: true
     })
   })

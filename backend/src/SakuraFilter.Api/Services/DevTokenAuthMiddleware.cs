@@ -8,7 +8,7 @@ namespace SakuraFilter.Api.Services;
 
 /// <summary>
 /// Day 8.4: 简易鉴权中间件
-/// 用途: 保护 /api/admin/* 和 /api/etl/* 端点, 防止未授权访问
+/// 用途: 保护 /api/admin/* 与 /api/perf/* 端点, 防止未授权访问 (ADR #71: /api/etl/* 已随 legacy ETL 下线)
 /// 设计:
 ///   - dev 环境: 静态 token 验证 (Header X-Admin-Token: &lt;token&gt;)
 ///   - 白名单路径 (/api/search, /scalar 等) 直接放行
@@ -74,7 +74,7 @@ public class DevTokenAuthMiddleware
             _logger.LogWarning("DevTokenAuth 双 key 模式: PreviousKey 已配置, 过渡期内旧 token 仍可用");
         }
         _adminPrefixes = config.GetSection("Auth:AdminPaths").Get<string[]>()
-            ?? new[] { "/api/admin", "/api/etl" };
+            ?? new[] { "/api/admin" };
         _exemptExactPaths = config.GetSection("Auth:ExemptPaths").Get<string[]>()
             ?? Array.Empty<string>();
     }

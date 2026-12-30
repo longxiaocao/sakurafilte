@@ -48,7 +48,6 @@ var app = builder.Build();
 // 启动初始化：数据库迁移 / 默认用户 seed / 跨实例广播器 / 搜索探活
 await app.InitializeDatabaseAsync();
 await app.SeedDefaultUsersAsync();
-app.InitEtlBroadcaster();
 app.InitAuthTokenStore();
 
 // 预热 typeahead 基数缓存 (1465 万行 GROUP BY ~820ms), 避免首个请求承担该开销

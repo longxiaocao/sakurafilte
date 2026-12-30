@@ -10,12 +10,8 @@ import type {
   AdminSearchRequest,
   PageResp,
   ProductListItem,
-  EtlTriggerRequest,
-  EtlProgress,
-  EtlActiveTaskInfo,
-  EtlHistoryItem,
-  EtlReasonCodeAggregate,
   ReindexResult,
+  ReindexStatus,
   LoginResponse,
   AuthUser,
   UserListResp,
@@ -617,58 +613,16 @@ export const storageApi = {
 // ADR #69（阶段 D-2）：旧 /api/admin/products 图片写端点已下线，原 imageApi（uploadPrimary/uploadDetail/setDimension/remove）
 //   已移除；目录图片统一走 oemCatalogApi.listImages/uploadImage/removeImage（/api/admin/oem-catalog/products/images/*）。
 
-// ===== ETL =====
+// ===== ETL 运维（ADR #71：legacy JSONL ETL 端点已全部下线，仅保留 Meili 索引重建） =====
 export const etlApi = {
-  // V3(2026-08-25): P0 导入向导 — 模板下载 (blob xlsx)
-  template(entity: string): Promise<Blob> {
-    return http.get('/admin/etl/template', { params: { entity }, responseType: 'blob' }).then((r) => r.data)
-  },
-  // V3(2026-08-25): 实体自动识别 — 后端读文件内容判断, 前端传的 entity 仅兜底
-  upload(file: File, entity: string): Promise<{ jsonlPath: string; entityType: string; autoDetected?: boolean; fileName: string; sizeBytes: number }> {
-    const fd = new FormData()
-    fd.append('file', file)
-    return http.post('/admin/etl/upload', fd, { params: { entity }, headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data)
-  },
-  trigger(req: EtlTriggerRequest): Promise<EtlProgress> {
-    return http.post('/admin/etl/trigger', req).then((r) => r.data)
-  },
-  // Day 9.4: 取消 ETL, 接受 reason 写到 etl_progress_log.cancel_reason
-  // Day 9.5: 接受 reasonCode 写到 etl_progress_log.reason_code (USER_REQUEST/TIMEOUT/SYSTEM_SHUTDOWN/ADMIN_OVERRIDE/OTHER)
-  cancel(reason?: string, reasonCode?: string): Promise<{ cancelled: boolean; reason?: string; reasonCode?: string; normalizedCode?: string }> {
-    return http.delete('/admin/etl/task', { data: { reason, reasonCode } }).then((r) => r.data)
-  },
-  // P1.1 (Task 3): 暂停 ETL 任务 — 区别于 cancel, 当前批次跑完后优雅退出
-  //   返回 { paused: true/false, checkpointId?: number, entity?: string }
-  pause(): Promise<{ paused: boolean; reason?: string; checkpointId?: number; entity?: string }> {
-    return http.post('/admin/etl/pause', {}).then((r) => r.data)
-  },
-  // P1.1 (Task 3): 恢复 ETL 任务 — 从最近 paused 记录的 checkpoint_id 续读
-  //   返回 { resumed: true/false, checkpointId?: number, batchSize?: number, nextLineNo?: number }
-  resume(): Promise<{ resumed: boolean; error?: string; entity?: string; mode?: string; checkpointId?: number; batchSize?: number; nextLineNo?: number }> {
-    return http.post('/admin/etl/resume', {}).then((r) => r.data)
-  },
-
-
-  progress(): Promise<EtlActiveTaskInfo> {
-    return http.get('/admin/etl/progress').then((r) => r.data)
-  },
-  // V2 Task V17-3.1: 全量重建 Meilisearch 索引
-  //   后端 ReindexAllAsync 内部 AcquireActiveCts 防止与 ETL 并发,冲突返回 409
-  reindexAll(): Promise<ReindexResult> {
+  // 全量重建 Meilisearch 索引（后台执行；冲突 409 表示已有重建任务在运行）
+  reindexAll(): Promise<{ message: string; hint?: string }> {
     return http.post('/admin/etl/reindex-all', {}).then((r) => r.data)
   },
-  legacyStatus(): Promise<EtlProgress> {
-    return http.get('/etl/status').then((r) => r.data)
+  // 重建状态快照（前端轮询）
+  reindexStatus(): Promise<ReindexStatus> {
+    return http.get('/admin/etl/reindex/status').then((r) => r.data)
   },
-  // Day 9.8: 历史日志 + reason_code 聚合 (运营审计饼图)
-  history(limit = 50, status?: string): Promise<{ count: number; items: EtlHistoryItem[] }> {
-    const params: Record<string, any> = { limit }
-    if (status) params.status = status
-    return http.get('/admin/etl/history', { params }).then((r) => r.data)
-  },
-  reasonCodeAggregate(): Promise<EtlReasonCodeAggregate> {
-    return http.get('/admin/etl/history/aggregate').then((r) => r.data)
-  }
 }
 
 // ===== 正式 OEM 目录导入 (staging -> clean -> catalog，ADR #68) =====

@@ -6,7 +6,7 @@
 
 三份 Excel 的原始行先进入 `staging`，再由清洗函数合并和去重，最后发布到 `catalog`。MR.1 尚未由客户定义，因此正式导入不得生成或填充 MR.1。
 
-`EtlImportService` 以及 `/api/etl/*`、`/api/admin/etl/trigger` 是旧版 JSONL 导入兼容入口，只能用于历史运维任务。它们直接写入 legacy `products/xrefs/apps` 表，不是本次三份 Excel 的正式导入路径。新增导入功能不得复用这些入口。
+`EtlImportService` 以及 `/api/etl/*`、`/api/admin/etl/trigger` 曾是旧版 JSONL 导入兼容入口（**ADR #71 已正式退役删除**，见文末阶段 F）。它们直接写入 legacy `products/xrefs/apps` 表，不是本次三份 Excel 的正式导入路径。新增导入功能不得复用这些入口。
 
 在 legacy 入口完全下线前，保留鉴权、限流和现有兼容行为；生产导入检查清单必须明确确认没有调用这些端点。
 
@@ -39,3 +39,14 @@
 - 发布不批量写 `public.search_index_pending`：与 ADR #68 口径一致，聚合搜索的 Meili 索引重建仍由运维入口 `/api/admin/etl/reindex-all` 触发；旧读端点与 SEO SSR 读取的是 public 表本身，已即时一致。
 - `EtlImportService` 仍是唯一不经过 catalog 直接写 `public` 的 legacy 兼容写入方（/api/etl/* 与 /api/admin/etl/trigger），不反向写 catalog；其调用后仍需执行 `scripts/check-catalog-public-consistency.sh` 核对投影未分叉。
 - 守卫：`frontend/tests/unit/catalog-write-boundary.test.ts` 的 ADR #70 用例锁死 067 迁移必须包含 publish 同事务投影（products / cross_references / machine_applications）与分类同步。
+
+## 阶段 F：legacy JSONL ETL 正式退役（2026-12-30，ADR #71）
+
+- 后端物理删除 legacy 实现：`EtlImportService`、`EtlTemplateGenerator`、`EtlSpreadsheetAdapter`、`EtlEntityDetector`、`IEtlProgressBroadcaster`、`EtlProgressBroadcaster`、`EtlEndpoints`、`AdminEtlEndpoints`；`Program.cs` / `WebApplicationExtensions` 的 `InitEtlBroadcaster` 一并移除；`appsettings.json` 的 `Auth:AdminPaths` 移除 `/api/etl`，`DevTokenAuthMiddleware` 默认前缀仅 `/api/admin`；`docker/nginx.conf` 删除 `/api/etl/progress` SSE 代理块。
+- 下线端点（统一 404）：`/api/etl/{import,import-xrefs,import-apps,status}` 与 `/api/admin/etl/{upload,trigger,template,task,pause,resume,progress,progress/stream,history,history/aggregate}`。
+- 保留的 `/api/admin/etl` 运维端点（`AdminMeiliEndpoints`，限流策略 `etl`）：`POST /api/admin/etl/reindex-all`（Operator）、`POST /api/admin/etl/reindex-resume?fromId=&limit=`（Operator）、`GET /api/admin/etl/reindex/status`（ReadOnly）。重建逻辑抽为独立 `MeiliReindexService`（保留 `EtlLockKeys.Global` advisory lock 与 `ReindexAllAsync`/`ReindexFromIdAsync`/`GetStatus`），`BusinessMetrics` 的 `sakurafilter_etl_progress_read` 改读 `MeiliReindexService.GetStatus().Indexed`。
+- 孤儿机型端点（`GET /api/admin/apps/orphans`、`PATCH /api/admin/apps/orphan/{id}/link`）从 `AdminEtlEndpoints` 原样迁至 `AdminAppsEndpoints`，鉴权策略不变。
+- 写边界：`EtlImportService` 退役后，`public` 投影只由 catalog 写路径维护（`catalog.publish_oem_clean_batch` 发布同事务派生、手工创建双写、`catalog.apply_oem_product_override` 覆盖编辑、`catalog.sync_public_xref` 白名单/排序派生），不再存在绕过 catalog 直接写 `public` 的 HTTP 入口；一致性仍由 `scripts/check-catalog-public-consistency.sh` 只读巡检。
+- 前端：`AdminEtlView.vue` 只保留「正式 OEM 目录导入卡片 + 下线说明 + Meili 重建卡片（2s 轮询状态）+ 告警状态」；`etlApi` 只保留 `reindexAll`/`reindexStatus`；删除 `EtlPipeline.vue`/`EtlKpiCards.vue`/`EtlReasonCodePie.vue`/`useEtlProgress.ts` 及其单测；E2E `real-etl-flow.spec.ts` 重写为「旧端点 404 + 新端点鉴权/快照 + 页面无旧控件」，`real-meili-failover.spec.ts` 删除已失效的 mr_1 空行用例（保留 6 个用例）。
+- CI/回归：`ci.yml`/`e2e.yml`/`scripts/ci-local.ps1` 的存活探针改 `/health/live`；删除仅覆盖 legacy ETL 的 `_test_day97.py`/`_test_day98.py`/`_test_p1_concurrency.py`/`_test_p2_etl_robust.py` 及对应 e2e job 步骤；`_test_day95.py`/`_test_day96.py`/`_test_ci_smoke.py` 改为验证旧端点 404 与新重建状态端点；`_test_p3_observability.py` 的 Correlation-Id 探针改 `/api/admin/etl/reindex/status`；`_test_regression.py` 移除指向已删除文件的 `P3-1`/`V2-SRCH-5`/`V2-ETL-1..6` 条目。
+- 守卫：`frontend/tests/unit/catalog-write-boundary.test.ts` 的 ADR #71 用例锁死已删文件不存在、新端点与鉴权/限流、前端 `etlApi` 白名单、`AdminEtlView` 无旧控件、文档含阶段 F 口径。

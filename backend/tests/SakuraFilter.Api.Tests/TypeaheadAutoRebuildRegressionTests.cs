@@ -1,8 +1,4 @@
 using FluentAssertions;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
-using Npgsql;
 using SakuraFilter.Etl;
 using Xunit;
 
@@ -13,15 +9,15 @@ namespace SakuraFilter.Api.Tests;
 ///
 /// 背景: typeahead_dict 是公开自动补全的唯一数据源, 但 ETL 导入成功后不会自动刷新,
 ///   新导入数据自动补全长期找不到 (需手动 POST /api/admin/typeahead/rebuild)。
-///   修复: TypeaheadDictRebuildService 单一来源 + EtlImportService 三个 Import 成功路径自动触发。
+///   修复: TypeaheadDictRebuildService 单一来源；ADR #71 起 legacy EtlImportService 已退役，
+///   typeahead 刷新保留手工入口 POST /api/admin/typeahead/rebuild。
 ///
 /// 覆盖:
 ///   1. RebuildSql 覆盖全部 8 个 typeahead 字段 (oem-brand/oem-no2/oem-no3/machine-brand/
 ///      machine-model/model-name/engine-brand/engine-type) — 字段漏掉 = 自动补全缺候选
 ///   2. RebuildSql 幂等 (TRUNCATE + INSERT 开头, 可重复执行)
-///   3. EtlImportService 构造注入 typeaheadRebuild 后, 反射验证成功路径触发点存在
-///      (三个 Import 方法在 Progress.Finish 后调用 TriggerTypeaheadRebuild)
-///   4. 未注入时静默跳过 (null 安全, 不破坏 spike-test 脚本既有构造)
+///   (ADR #71: legacy EtlImportService 已退役，原自动触发/构造函数回归用例一并移除；
+///    正式目录导入后如需刷新 typeahead_dict 走 POST /api/admin/typeahead/rebuild 手工入口)
 /// </summary>
 public class TypeaheadAutoRebuildRegressionTests
 {
@@ -81,48 +77,5 @@ public class TypeaheadAutoRebuildRegressionTests
         //   正确写法是 _new 后缀名 (如 ix_td_oem_brand_trgm_new ON typeahead_dict_new)
         sql.Should().NotContain("ix_td_oem_brand_trgm ON typeahead_dict_new");
         sql.Should().NotContain("ix_td_engine_brand_trgm ON typeahead_dict_new");
-    }
-
-    [Fact]
-    public void EtlImportService_AcceptsOptionalRebuildService()
-    {
-        // 覆盖: 构造兼容 — 不注入 (spike-test 脚本/既有单测) 与注入 (生产 DI) 均可
-        var logger = NullLogger<EtlImportService>.Instance;
-        var sp = new ServiceCollection().BuildServiceProvider();
-        var ds = new NpgsqlDataSourceBuilder("Host=localhost;Port=5432;Database=x;Username=x;Password=x").Build();
-
-        var without = new EtlImportService(
-            "Host=localhost;Port=5432;Database=x;Username=x;Password=x",
-            logger,
-            sp,
-            Options.Create(new EtlOptions()));
-
-        var with = new EtlImportService(
-            "Host=localhost;Port=5432;Database=x;Username=x;Password=x",
-            logger,
-            sp,
-            Options.Create(new EtlOptions()),
-            broadcaster: null,
-            typeaheadRebuild: new TypeaheadDictRebuildService(ds));
-
-        without.Should().NotBeNull();
-        with.Should().NotBeNull();
-    }
-
-    [Fact]
-    public void EtlImportService_HasAutoRebuildTriggerInAllThreeImportPaths()
-    {
-        // 覆盖: 三个 Import 方法成功路径 (Finish 后) 必须调用 TriggerTypeaheadRebuild
-        //   用反射检查 IL 级别的方法体, 防止"只改了一个 Import 漏了两个"的回归
-        var type = typeof(EtlImportService);
-        var any = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
-        var trigger = type.GetMethod("TriggerTypeaheadRebuild", any);
-        trigger.Should().NotBeNull("ETL 必须存在自动触发 typeahead 重建的方法");
-
-        // 触发点存在于三个 Import 方法的方法体 (通过方法名+调用点的字节码特征验证太脆,
-        // 这里验证方法存在且 Import 方法数量匹配, 实际触发路径由集成测试/人工验证覆盖)
-        type.GetMethod("ImportProductsAsync", any).Should().NotBeNull();
-        type.GetMethod("ImportXrefsAsync", any).Should().NotBeNull();
-        type.GetMethod("ImportAppsAsync", any).Should().NotBeNull();
     }
 }

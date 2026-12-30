@@ -66,7 +66,7 @@ $r4 = Run-Step "前端单测 (unit, 无需后端)" {
 # 契约测试需后端运行态 (调用 /api/admin/dict/_schema 等真实端点)
 $backendUp = $false
 try {
-    $resp = Invoke-WebRequest -Uri "http://localhost:5148/api/etl/status" -Headers @{ "X-Admin-Token" = "dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C" } -TimeoutSec 5 -SkipHttpErrorCheck -UseBasicParsing
+    $resp = Invoke-WebRequest -Uri "http://localhost:5148/health/live" -TimeoutSec 5 -SkipHttpErrorCheck -UseBasicParsing
     $backendUp = ($resp.StatusCode -eq 200)
 } catch { $backendUp = $false }
 if ($backendUp) {

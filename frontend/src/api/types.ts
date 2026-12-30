@@ -620,67 +620,25 @@ export interface AdminSearchRequest {
 }
 
 // ===== ETL =====
-// Day 11 Phase 1 BUG FIX: 补 entityType 字段 (之前 UI 有选择器但 API 类型缺失, 后端硬编码 products)
-export interface EtlTriggerRequest {
-  jsonlPath: string
-  mode?: 'full-load' | 'insert-only' | 'upsert'
-  entityType?: 'products' | 'xrefs' | 'apps'  // 不传默认 products
-  cascade?: boolean  // 仅 products + full-load 生效, 默认 true
-  dryRun?: boolean
-}
+// ADR #71: 旧 JSONL ETL 请求/进度/历史类型已随 legacy 端点下线移除，仅保留重建状态与结果。
 
-export interface EtlProgress {
-  status: string
-  currentFile?: string
-  read: number
-  inserted: number
-  updated: number
-  skipped: number
-  skippedMissingOem?: number
-  skippedNullField?: number
-  skippedDuplicate?: number
-  errors: number
-  indexed: number
-  indexPending: number
-  elapsedSec?: number
-  startedAt?: string
-  finishedAt?: string
-  lastError?: string
-  recentErrors?: { at: string; message: string }[]
-  // V3(2026-08-25): P2 行级错误明细
-  rowErrors?: { lineNo: number; field: string; reason: string }[]
-}
-
-export interface EtlActiveTaskInfo {
+// ADR #71: Meilisearch 重建状态快照 (GET /api/admin/etl/reindex/status)
+//   与后端 SakuraFilter.Etl.ReindexStatusSnapshot 对齐
+export interface ReindexStatus {
   inProgress: boolean
-  activeTask?: {
-    status: string
-    entityType: 'products' | 'xrefs' | 'apps' | string
-    currentFile?: string
-    stage: string
-    read: number
-    inserted: number
-    updated: number
-    skipped: number
-    // 🔧 fix: 补全 skipped 细分字段, 与后端 GetActiveTaskInfo() 对齐 (SSE 实时推送)
-    skippedMissingOem?: number
-    skippedMissingMr1?: number
-    skippedNullField?: number
-    skippedDuplicate?: number
-    typeMismatches?: number
-    errors: number
-    indexed: number
-    indexPending: number
-    rowsProcessed: number
-    rowsTotal: number | null
-    progressPct: number | null
-    startedAt?: string
-    elapsedSec?: number
-    lastError?: string
-  }
+  status: string
+  stage: string
+  entityType: string
+  indexed: number
+  rowsTotal: number
+  progressPct?: number | null
+  elapsedSec?: number | null
+  startedAt?: string | null
+  finishedAt?: string | null
+  lastError?: string | null
 }
 
-// V2 Task V17-3.1: 全量重建结果 (POST /api/admin/etl/reindex-all)
+// V2 Task V17-3.1: 全量重建结果 (MeiliReindexService.ReindexAllAsync 返回值；前端页面已改用 status 轮询)
 //   与后端 SakuraFilter.Core.DTOs.ReindexResult 对齐
 export interface ReindexResult {
   message: string
@@ -688,53 +646,6 @@ export interface ReindexResult {
   queued: number
   elapsedMs: number
   error?: string | null
-}
-
-// Day 9.1: dry-run 返回的样本行 (最多 5 行原始 JSON)
-export interface EtlDryRunResult {
-  dryRun: boolean
-  file: string
-  mode: string
-  lines: number
-  sizeBytes: number
-  samples: string[]
-}
-
-// Day 9.8: ETL 历史日志条目 (来自 /api/admin/etl/history)
-export interface EtlHistoryItem {
-  id: number
-  entityType: string
-  mode: string
-  status: string
-  reasonCode?: string | null
-  cancelReason?: string | null
-  cancelledAt?: string | null
-  readCount: number
-  insertedCount: number
-  updatedCount: number
-  skippedCount: number
-  skippedMissingOem: number
-  skippedNullField: number
-  skippedDuplicate: number
-  errorCount: number
-  indexedCount: number
-  indexPendingCount: number
-  lastError?: string | null
-  startedAt: string
-  finishedAt: string
-  durationSec: number
-}
-
-// Day 9.8: reason_code 聚合数据 (来自 /api/admin/etl/history/aggregate)
-export interface EtlReasonCodeBreakdown {
-  code: string
-  count: number
-  pct: number
-}
-
-export interface EtlReasonCodeAggregate {
-  total: number
-  breakdown: EtlReasonCodeBreakdown[]
 }
 
 // ===== P2-1 告警系统 (来自 /api/admin/alerts/*) =====
@@ -1215,17 +1126,13 @@ export interface ProductImageV2 {
 // WHY: 手工 types.ts 历史遗漏 38 个 Request/Reorder/Input DTO,
 //   导致前端调用 dictApi.machines.create() 等接口时参数无类型保护 (BUG B 根因).
 //   现从 generated-types.ts re-export, 与后端 Swagger 契约保持自动同步.
-//   重名的 interface (如 EtlTriggerRequest) 保留手工版 (含精确字面量类型,
-//   如 mode: 'full-load' | 'insert-only' | 'upsert', 比生成的 string 更严格).
 //   开发者新增 DTO 时, 优先在 generated-types.ts 检查是否已自动生成.
 export type {
-  CancelRequest,
   CompareRequest,
   EngineCreateRequest,
   EngineReorderItem,
   EngineReorderRequest,
   EngineUpdateRequest,
-  ImportRequest,
   MachineAppInput,
   MachineCreateRequest,
   MachineReorderItem,

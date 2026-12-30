@@ -76,11 +76,6 @@ export interface BatchOemResult {
   oem2?: string | null
 }
 
-export interface CancelRequest {
-  reason?: string | null
-  reasonCode?: string | null
-}
-
 export interface CatalogCompareRequest {
   oemNo1?: string[] | null
 }
@@ -155,14 +150,6 @@ export interface EngineUpdateRequest {
   sortOrder?: number | null
 }
 
-export interface EtlTriggerRequest {
-  jsonlPath?: string | null
-  mode?: string | null
-  dryRun?: boolean | null
-  entityType?: string | null
-  cascade?: boolean | null
-}
-
 export interface FrontendPerfBatch {
   samples?: FrontendPerfSample[] | null
 }
@@ -177,13 +164,6 @@ export interface FrontendPerfSample {
 
 export interface ImportCsvRequest {
   csv?: string | null
-}
-
-export interface ImportRequest {
-  jsonlPath?: string | null
-  mode?: string | null
-  entityType?: string | null
-  cascade?: boolean | null
 }
 
 export interface LinkOrphanRequest {
@@ -444,6 +424,20 @@ export interface RefreshRequest {
   refreshToken?: string | null
 }
 
+export interface ReindexStatusSnapshot {
+  inProgress?: boolean | null
+  status?: string | null
+  stage?: string | null
+  entityType?: string | null
+  indexed?: number | null
+  rowsTotal?: number | null
+  progressPct?: number | null
+  elapsedSec?: number | null
+  startedAt?: string | null
+  finishedAt?: string | null
+  lastError?: string | null
+}
+
 export interface ResetPasswordRequest {
   newPassword?: string | null
 }
@@ -552,4 +546,4 @@ export interface XrefReorderRequest {
   oemBrand?: string | null
   items?: XrefReorderItem[] | null
 }
-// 共生成 73 个 interface (跳过 1 个框架内置 schema)
+// 共生成 71 个 interface (跳过 1 个框架内置 schema)

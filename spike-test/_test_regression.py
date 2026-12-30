@@ -125,12 +125,6 @@ REGRESSION_CHECKS = [
     },
     # ===== P3 轻微级 (2 项, P3-3/4/5 跳过) =====
     {
-        "id": "P3-1", "level": "P3",
-        "title": "EtlProgressBroadcaster 参数化 pg_notify",
-        "file": "backend/src/SakuraFilter.Api/Services/EtlProgressBroadcaster.cs",
-        "fix_pattern": r"SELECT pg_notify\(@channel, @payload\)",
-    },
-    {
         "id": "P3-2", "level": "P3",
         # 🔧 fix(2026-08-23): 原防护要求"3 次 fallback 合并为 1 次 OR 查询" — 但百万行下
         #   OR+correlated EXISTS 触发 Seq Scan (EXPLAIN cost=9858729, 450ms), 走查实测已改为
@@ -320,12 +314,6 @@ REGRESSION_CHECKS = [
         "file": "backend/src/SakuraFilter.Search/ISearchProvider.cs",
         "fix_pattern": r'OemListPublishedBrands.*OemListPublishedNo3s',
     },
-    {
-        "id": "V2-SRCH-5", "level": "V2",
-        "title": "SyncSearchIndexAsync 调用 BuildMr1DocumentAsync 构建嵌套文档",
-        "file": "backend/src/SakuraFilter.Etl/EtlImportService.cs",
-        "fix_pattern": r'meili\.BuildMr1DocumentAsync',
-    },
     # ----- V2-SEO SEO URL (5 项): 301 + slug + Razor Pages -----
     {
         "id": "V2-SEO-1", "level": "V2",
@@ -356,45 +344,7 @@ REGRESSION_CHECKS = [
         "title": "buildProductUrl 前端工具 (与后端逻辑对齐, 降级走 /product/{oem} 301)",
         "file": "frontend/src/utils/build-product-url.ts",
         "fix_pattern": r'export\s+function\s+buildProductUrl',
-    },
-    # ----- V2-ETL ETL (6 项): mr_1 主键 + 枚举 + 计数器 -----
-    {
-        "id": "V2-ETL-1", "level": "V2",
-        "title": "LoadExistingOemMapAsync 改用 mr_1 (替代 oem_no_normalized)",
-        "file": "backend/src/SakuraFilter.Etl/EtlImportService.cs",
-        "fix_pattern": r'SELECT id, mr_1 FROM products WHERE mr_1 IS NOT NULL',
-    },
-    {
-        "id": "V2-ETL-2", "level": "V2",
-        "title": "IncrSkippedMissingMr1 计数器 (V2 替代 IncrSkippedMissingOem)",
-        "file": "backend/src/SakuraFilter.Etl/EtlImportService.cs",
-        "fix_pattern": r'public\s+void\s+IncrSkippedMissingMr1',
-    },
-    {
-        "id": "V2-ETL-3", "level": "V2",
-        "title": "ProcessXrefBatchAsync mr_1 关联 + machine_type 枚举预检",
-        "file": "backend/src/SakuraFilter.Etl/EtlImportService.cs",
-        "fix_pattern": r'MACHINE_TYPE_INVALID.*不在白名单',
-    },
-    {
-        "id": "V2-ETL-4", "level": "V2",
-        "title": "ImportAppsAsync mr_1 关联 + machine_category 枚举预检",
-        "file": "backend/src/SakuraFilter.Etl/EtlImportService.cs",
-        "fix_pattern": r'MACHINE_CATEGORY_INVALID.*不在白名单',
-    },
-    {
-        "id": "V2-ETL-5", "level": "V2",
-        "title": "ImportProductsAsync mr_1 必填校验 + oem_no_normalized 派生",
-        "file": "backend/src/SakuraFilter.Etl/EtlImportService.cs",
-        "fix_pattern": r'NormalizeMr1ToOemNo',
-    },
-    {
-        "id": "V2-ETL-6", "level": "V2",
-        "title": "AllowedMachineCategories 枚举白名单常量 (5 类)",
-        "file": "backend/src/SakuraFilter.Etl/EtlImportService.cs",
-        "fix_pattern": r'AllowedMachineCategories\s*=\s*\{[^}]*"agriculture"[^}]*"commercial"[^}]*"construction"[^}]*"industrial"[^}]*"others"',
-    },
-    # ----- V2-FE 前端 (4 项): JSON 数据岛 + Vue mount + buildProductUrl + 多入口 -----
+    },    # ----- V2-FE 前端 (4 项): JSON 数据岛 + Vue mount + buildProductUrl + 多入口 -----
     {
         "id": "V2-FE-1", "level": "V2",
         "title": "Detail.cshtml JSON 数据岛 (替代 window.__PRODUCT__, XSS 防御)",

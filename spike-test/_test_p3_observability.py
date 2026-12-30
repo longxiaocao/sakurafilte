@@ -6,12 +6,12 @@
 流程:
   1. GET /metrics 返回 200 + text/plain
   2. GET /metrics 响应含 sakurafilter_meili_circuit_breaker
-  3. GET /metrics 响应含 sakurafilter_etl_progress_read (依赖 /metrics 端点扩展)
+  3. GET /metrics 响应含 sakurafilter_etl_progress_read (ADR #71 后由 MeiliReindexService 状态驱动)
   4. GET /metrics 响应含 sakurafilter_dead_letter_depth
   5. grep 验证 CorrelationIdMiddleware.cs 存在
   6. grep 验证 Program.cs 含 UseMiddleware<CorrelationIdMiddleware>()
   7. grep 验证 appsettings.json 含 IncludeScopes: true
-  8. GET /api/etl/status 带 X-Correlation-Id header, 验证响应正常 (日志关联需手动检查)
+  8. GET /api/admin/etl/reindex/status 带 X-Correlation-Id header, 验证响应正常 (日志关联需手动检查)
 
  WHY 此测试: P3 系列覆盖可观测性三件套 (指标/日志/链路),
    /metrics 是 Prometheus 抓取入口, CorrelationId 是日志聚合关联键
@@ -135,11 +135,11 @@ def main():
         print(f"  [FAIL] appsettings.json 未设置 IncludeScopes=true")
         fail_cnt += 1
 
-    # ===== 用例 8: GET /api/etl/status 带 X-Correlation-Id header =====
-    print("\n[用例 8] GET /api/etl/status 带 X-Correlation-Id: test-123 header")
+    # ===== 用例 8: GET /api/admin/etl/reindex/status 带 X-Correlation-Id header =====
+    print("\n[用例 8] GET /api/admin/etl/reindex/status 带 X-Correlation-Id: test-123 header")
     corr_headers = dict(HEADERS)
     corr_headers["X-Correlation-Id"] = "test-123"
-    code, body, elapsed, _ = curl("GET", "/api/etl/status", timeout=5, headers=corr_headers)
+    code, body, elapsed, _ = curl("GET", "/api/admin/etl/reindex/status", timeout=5, headers=corr_headers)
     if code == 200:
         print(f"  [PASS] HTTP 200 (带 X-Correlation-Id 请求被接受) time={elapsed:.3f}s")
         print(f"  [WARN] 需手动验证: 后端日志应含 CorrelationId=test-123 (查 server 日志)")

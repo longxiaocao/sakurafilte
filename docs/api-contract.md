@@ -7,7 +7,7 @@
 
 ### X-Admin-Token
 
-`DevTokenAuthMiddleware` 保护 `/api/admin/*` 和 `/api/etl/*` 路径，要求请求头携带：
+`DevTokenAuthMiddleware` 保护 `/api/admin/*` 路径（`/api/etl/*` 已随 legacy ETL 退役移除，ADR #71），要求请求头携带：
 
 ```
 X-Admin-Token: <token>
@@ -121,11 +121,11 @@ HTTP 500 Internal Server Error
 2. **不得回连**：前台主路径与新功能一律只用 `oem-catalog/*`；仅 `/public/search` 页已标注的 legacy 分支（featured 明细表、搜索行对比）暂留旧表，待该页整体退役时一并清理。
 3. **注释与契约同步**：端点注释、`api-contract.md`、契约测试三者口径保持一致，防止"改字段时对着注释改错端点"复发。
 
-**写路径收敛状态（2026-12-29，ADR #67；2026-12-30，ADR #70 阶段 E）**：
+**写路径收敛状态（2026-12-29，ADR #67；2026-12-30，ADR #70 阶段 E；2026-12-30，ADR #71 阶段 F）**：
 
 - `catalog` 是唯一真相源。后台 OEM 3 排序/白名单管理（`/api/admin/xrefs/reorder` 的 `POST/PUT/DELETE /items` 与 `POST /` 批量排序）已收敛为「先写 `catalog.oem_cross_references` + `catalog.oem_cross_reference_admin`，同事务经 `catalog.sync_public_xref` 派生 `public.cross_references`」，`public.products.catalog_product_id` / `public.cross_references.catalog_xref_id` 为投影回指列。
 - **阶段 E（ADR #70）**：`public` 成为 `catalog` 的派生投影——正式导入发布（`catalog.publish_oem_clean_batch`，迁移 067）在同事务内把本次批次涉及的目录产品派生到 `public.products` / `public.cross_references` / `public.machine_applications`；分类派生 `catalog.refresh_product_families` 同事务同步 `public.products.type`。加上既有的手工创建（同事务写 catalog + public）、覆盖编辑（065）、白名单/排序（066），catalog 的每一条写路径都会维护 public 投影；旧公开只读端点继续读 public 即读到 catalog 派生结果。发布不批量写 `search_index_pending`（与 ADR #68 口径一致：聚合搜索 Meili 索引重建仍走运维入口 `/api/admin/etl/reindex-all`）。
-- 旧 `/api/etl/*` 与 `/api/admin/etl/trigger` 是 legacy JSONL 兼容入口，仅写 `public` 兼容投影、不反向写 `catalog`，不是正式导入路径（见 [legacy-etl-boundary.md](./legacy-etl-boundary.md)）；禁止作为新功能接入点，对已有 catalog 数据的生产库禁止调用。
+- **阶段 F（ADR #71）**：legacy JSONL ETL 正式退役——`EtlImportService` 及其上传/触发/模板/取消/暂停/恢复/进度 SSE/历史审计端点与 `/api/etl/*` 全部下线（404），`/api/admin/etl` 前缀仅保留 Meilisearch 索引重建运维端点（见 §4.3）；`public` 投影只由 catalog 写入路径维护（发布同事务派生 / 手工创建双写 / 覆盖编辑 / 白名单排序），不再存在绕过 catalog 直接写 `public` 的 HTTP 入口；孤儿机型绑定端点原样迁至 `AdminAppsEndpoints`（`/api/admin/apps/orphans*`）。
 - 本节遗留只读端点的「不得关闭 / 不得回连」规则不变；Perf 靶子与旧 E2E 仍依赖这些端点，尚未到下线阶段。一致性巡检 `scripts/check-catalog-public-consistency.sh` 作为只读门禁防止再次分叉。
 
 ### 3.1 产品搜索
@@ -238,20 +238,22 @@ GET /api/public/by-type
 | `GET` | `/api/admin/products/{mr1}/images` | 查询旧兼容图片列表（只读） |
 | `GET` | `/api/admin/products/{id}/history` | 变更历史 |
 
-### 4.3 ETL 任务管理
+### 4.3 Meilisearch 索引重建运维（ADR #71 阶段 F）
 
-> **Legacy 边界（ADR #67）**：`/api/admin/etl/trigger` 与 4.3 其余任务管理端点服务于旧版 JSONL ETL（`EtlImportService`），只写 `public` 兼容投影、不写 `catalog`；正式 OEM 三表导入已提供独立入口 `/api/admin/oem-import/*`（见 4.3.1，ADR #68），详情见 [legacy-etl-boundary.md](./legacy-etl-boundary.md)。
+> **ADR #71（阶段 F）**：旧版 JSONL ETL（`EtlImportService`）及其 `/api/admin/etl/{upload,trigger,template,task,pause,resume,progress,progress/stream,history,history/aggregate}` 与 `/api/etl/*` 端点已全部下线（请求返回 **404**）。`/api/admin/etl` 前缀仅保留 Meilisearch 索引重建运维端点，整组套限流策略 `etl`。正式 OEM 三表导入见 4.3.1（`/api/admin/oem-import/*`，ADR #68）。历史边界说明见 [legacy-etl-boundary.md](./legacy-etl-boundary.md)。
 
-| 方法 | 路径 | 用途 |
-|---|---|---|
-| `POST` | `/api/admin/etl/trigger` | 触发旧版 JSONL ETL（legacy 兼容入口，非正式导入） |
-| `DELETE` | `/api/admin/etl/task` | 取消 ETL 任务 |
-| `POST` | `/api/admin/etl/pause` | 暂停 ETL |
-| `POST` | `/api/admin/etl/resume` | 恢复 ETL |
-| `GET` | `/api/admin/etl/progress` | 查询进度快照 |
-| `GET` | `/api/admin/etl/progress/stream` | 实时 SSE 流（跨实例广播） |
-| `GET` | `/api/admin/etl/history` | ETL 历史记录 |
-| `GET` | `/api/admin/etl/history/aggregate` | 历史聚合统计 |
+| 方法 | 路径 | 鉴权 | 用途 |
+|---|---|---|---|
+| `POST` | `/api/admin/etl/reindex-all` | Operator | 触发全量重建 Meilisearch 索引（后台执行）；已有重建任务运行中 → 409 `{ "error": "已有重建任务在运行, 请等待完成" }` |
+| `POST` | `/api/admin/etl/reindex-resume?fromId={id}&limit={n}` | Operator | 按 `fromId` 断点续传重建（`limit` 可选）；任务运行中 → 409 |
+| `GET` | `/api/admin/etl/reindex/status` | ReadOnly | 重建状态快照 `{ inProgress, status, stage, entityType, indexed, rowsTotal, progressPct, elapsedSec, startedAt, finishedAt, lastError }`（前端按 2s 轮询） |
+
+**说明**：
+
+- 重建任务使用 PostgreSQL advisory lock（`EtlLockKeys.Global`）防重入；`reindex-all` 返回 `{ message, hint }`，任务在后台 `Task.Run` 执行，不绑定 HTTP 请求生命周期。
+- 状态快照保留在进程内存（单实例部署），服务重启后回到 idle。
+- 旧 SSE 进度流（`/api/admin/etl/progress/stream`）已移除，`docker/nginx.conf` 对应 SSE 代理块一并删除。
+
 
 ### 4.3.1 正式 OEM 目录导入（staging -> clean -> catalog，ADR #68）
 
@@ -360,32 +362,22 @@ GET /api/admin/auth/status
 }
 ```
 
-## 5. ETL 公开端点（X-Admin-Token，兼容旧入口）
+## 5. 旧 ETL 公开端点（已下线，ADR #71）
 
-> **关系说明**: 这些是兼容旧入口端点，与 4.3 节 `/api/admin/etl/trigger` 同属旧版 JSONL ETL（`EtlImportService`）入口：只写 `public` 兼容投影、不写 `catalog`，**不是**正式 OEM 三表导入路径（正式导入走 `staging -> clean -> catalog`，API 入口为 4.3.1 `/api/admin/oem-import/*`）。保留仅为向后兼容，新增导入功能不得复用（见 [legacy-etl-boundary.md](./legacy-etl-boundary.md)）。
+> **ADR #71（阶段 F）**：以下旧版 JSONL ETL 兼容入口已随 `EtlImportService` 退役全部下线，请求统一返回 **404**（`DevTokenAuthMiddleware` 的 `AdminPaths` 已移除 `/api/etl`，不存在路由）。正式数据导入统一走 4.3.1 `/api/admin/oem-import/*`（`staging -> clean -> catalog`）；历史说明见 [legacy-etl-boundary.md](./legacy-etl-boundary.md)。
 
-| 方法 | 路径 | 用途 |
+| 方法 | 路径 | 状态 |
 |---|---|---|
-| `POST` | `/api/etl/import` | 触发产品 ETL（等价 /api/admin/etl/trigger + entityType=products） |
-| `POST` | `/api/etl/import-xrefs` | 触发 cross_reference ETL（等价 /api/admin/etl/trigger + entityType=xrefs） |
-| `POST` | `/api/etl/import-apps` | 触发 machine_application ETL（等价 /api/admin/etl/trigger + entityType=apps） |
-| `GET` | `/api/etl/status` | 当前 ETL 任务状态 |
-
-**ETL 三种模式**：
-
-| 模式 | 语义 | 实现 |
-|---|---|---|
-| `full-load` | 全量加载 | `TRUNCATE + INSERT`（事务原子） |
-| `insert-only` | 仅新增 | `ON CONFLICT DO NOTHING` |
-| `upsert` | 更新或插入 | `ON CONFLICT DO UPDATE` |
-
-> 幂等性通过 UNIQUE 索引保证。多实例并发用 PG advisory lock（`pg_try_advisory_xact_lock`，不同 ETL 类型用不同 lock key）。
+| `POST` | `/api/etl/import` | 已下线（404） |
+| `POST` | `/api/etl/import-xrefs` | 已下线（404） |
+| `POST` | `/api/etl/import-apps` | 已下线（404） |
+| `GET` | `/api/etl/status` | 已下线（404） |
 
 ## 6. 限流
 
 | 端点类别 | 限流策略 |
 |---|---|
-| `/api/etl/*` | 30 req/min（`etl` 策略） |
+| `/api/admin/etl/*`（重建运维）、`/api/admin/oem-import/*`（正式导入） | 30 req/min（`etl` 策略） |
 | `/api/admin/*` | 60 req/min（`admin` 策略） |
 | `/api/search` | 300 req/min（`search` 策略） |
 | 公开搜索 `/api/public/*` | 120 req/min（`public` 策略） |

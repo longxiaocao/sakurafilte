@@ -5,7 +5,7 @@ namespace SakuraFilter.Api.Services;
 /// 用法: Bind 自 appsettings.json "RateLimit" section
 ///   - GlobalPermitsPerMinute: 全局默认 (管理类路径)
 ///   - SearchPermitsPerMinute: /api/search 前台搜索
-///   - EtlPermitsPerMinute: /api/etl ETL 触发
+///   - EtlPermitsPerMinute: /api/admin/etl/* 重建运维与 /api/admin/oem-import/* 正式导入
 ///   - AuthPermitsPerMinute: /api/auth/login 登录防暴力破解 (按 IP 分区)
 /// 设计: .NET 8 内置 RateLimiter (System.Threading.RateLimiting)
 ///   - sliding window + token bucket 混合

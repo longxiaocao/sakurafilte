@@ -283,13 +283,11 @@ public static class ServiceCollectionExtensions
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<EtlOptions>, EtlOptionsValidator>();
 
-        services.AddSingleton(sp => new EtlImportService(
+        // ADR #71: legacy EtlImportService 退役；仅保留 Meili 重建服务（原始连接串走 PG 默认 JIT）
+        services.AddSingleton(sp => new MeiliReindexService(
             pgConn,
-            sp.GetRequiredService<ILogger<EtlImportService>>(),
-            sp,
-            sp.GetRequiredService<IOptions<EtlOptions>>(),
-            sp.GetRequiredService<IEtlProgressBroadcaster>()));
-        services.AddSingleton<IEtlProgressBroadcaster, EtlProgressBroadcaster>();
+            sp.GetRequiredService<ILogger<MeiliReindexService>>(),
+            sp));
         services.AddSingleton<OemImportJobService>();
         services.AddSingleton<TypeaheadDictRebuildService>();
         return services;

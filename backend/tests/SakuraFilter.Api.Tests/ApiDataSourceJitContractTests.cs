@@ -68,12 +68,13 @@ public class ApiDataSourceJitContractTests
     }
 
     [Fact]
-    public void EtlConnection_KeepsPostgresDefaultJit()
+    public void ReindexConnection_KeepsPostgresDefaultJit()
     {
-        // ETL 走独立连接串, 批量导入的长事务仍可享受 JIT — 不要顺手把 ETL 也改了
+        // Meili 重建走独立连接串 (原始 pgConn)，长事务仍可享受 PG 默认 JIT — 不要顺手把它也改成 jit=off
+        // ADR #71: legacy EtlImportService 退役后，此处由 MeiliReindexService 承接同样约束
         var di = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Extensions", "ServiceCollectionExtensions.cs"));
 
-        di.Should().Contain("new EtlImportService(");
+        di.Should().Contain("new MeiliReindexService(");
         di.Should().Contain("pgConn,");
     }
 

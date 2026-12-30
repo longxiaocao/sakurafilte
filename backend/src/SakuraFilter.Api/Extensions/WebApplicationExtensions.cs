@@ -77,20 +77,6 @@ public static class StartupExtensions
         }
     }
 
-    public static void InitEtlBroadcaster(this WebApplication app)
-    {
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await app.Services.GetRequiredService<IEtlProgressBroadcaster>().InitAsync();
-            }
-            catch (Exception ex)
-            {
-                app.Logger.LogWarning(ex, "EtlProgressBroadcaster 启动失败, SSE 将退化为本地轮询");
-            }
-        });
-    }
 
     public static void InitAuthTokenStore(this WebApplication app)
     {

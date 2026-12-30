@@ -202,17 +202,7 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
     // 投影回填以 oem_no_normalized 规范化键匹配，不依赖 Meili 净化后的 mr_1
     expect(migration066).toContain('catalog.normalize_oem_no1(p.oem_no_normalized)')
 
-    // legacy 边界：EtlImportService 仍是唯一直接写 public 的兼容写入方，且不得被正式导入链路引用
-    const etlService = read('../backend/src/SakuraFilter.Etl/EtlImportService.cs')
-    expect(etlService).toContain('staging -> clean -> catalog')
-    expect(etlService).toContain('唯一保留的「直接写 public」兼容写入方')
-    expect(etlService).toContain('不反向写 catalog')
-    const etlEndpoints = read('../backend/src/SakuraFilter.Api/Endpoints/EtlEndpoints.cs')
-    expect(etlEndpoints).toContain('.RequireAuthorization(')
-    expect(etlEndpoints).toContain('.RequireRateLimiting("etl")')
-    const adminEtlEndpoints = read('../backend/src/SakuraFilter.Api/Endpoints/AdminEtlEndpoints.cs')
-    expect(adminEtlEndpoints).toContain('.RequireRateLimiting("etl")')
-    expect(adminEtlEndpoints).toMatch(/MapPost\("\/trigger"[\s\S]*?\.RequireAuthorization\("Operator"\)/)
+    // ADR #71: legacy EtlImportService 已退役，正式导入链路不得引用它
     for (const formal of [
       '../backend/src/SakuraFilter.Etl/Staging/StagingImportService.cs',
       '../backend/src/SakuraFilter.Etl/Staging/StagingCleanService.cs',
@@ -223,6 +213,7 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
     const boundaryDoc = read('../docs/legacy-etl-boundary.md')
     expect(boundaryDoc).toContain('/api/admin/xrefs/reorder')
     expect(boundaryDoc).toContain('check-catalog-public-consistency.sh')
+    expect(boundaryDoc).toContain('阶段 F：legacy JSONL ETL 正式退役')
   })
 
   it('ADR #68 正式 OEM 目录导入：新入口只走 staging -> clean -> catalog，与旧 ETL 隔离', () => {
@@ -284,5 +275,87 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
     // 文档同步：契约与边界文档必须声明阶段 E 口径
     expect(read('../docs/api-contract.md')).toContain('阶段 E（ADR #70）')
     expect(read('../docs/legacy-etl-boundary.md')).toContain('阶段 E：正式发布派生 public 投影')
+  })
+
+  it('ADR #71 阶段 F：legacy JSONL ETL / SSE / 广播器退役，仅保留 Meili 重建与孤儿机型端点', () => {
+    const repoFile = (relative: string) => path.resolve(__dirname, '../..', relative)
+    const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+
+    // 1) 旧实现文件物理删除
+    for (const removed of [
+      '../backend/src/SakuraFilter.Etl/EtlImportService.cs',
+      '../backend/src/SakuraFilter.Etl/EtlTemplateGenerator.cs',
+      '../backend/src/SakuraFilter.Etl/EtlSpreadsheetAdapter.cs',
+      '../backend/src/SakuraFilter.Etl/EtlEntityDetector.cs',
+      '../backend/src/SakuraFilter.Etl/IEtlProgressBroadcaster.cs',
+      '../backend/src/SakuraFilter.Api/Services/EtlProgressBroadcaster.cs',
+      '../backend/src/SakuraFilter.Api/Endpoints/EtlEndpoints.cs',
+      '../backend/src/SakuraFilter.Api/Endpoints/AdminEtlEndpoints.cs',
+      'src/composables/useEtlProgress.ts',
+      'src/components/EtlPipeline.vue',
+      'src/components/EtlKpiCards.vue',
+      'src/components/EtlReasonCodePie.vue',
+    ]) {
+      expect(fs.existsSync(repoFile(removed)), `${removed} 应已随 ADR #71 删除`).toBe(false)
+    }
+
+    // 2) 后端：重建服务与精简端点
+    const reindexService = read('../backend/src/SakuraFilter.Etl/MeiliReindexService.cs')
+    expect(reindexService).toContain('public async Task<ReindexResult> ReindexAllAsync')
+    expect(reindexService).toContain('public async Task<ReindexResult> ReindexFromIdAsync')
+    expect(reindexService).toContain('EtlLockKeys.Global')
+    expect(reindexService).toContain('GetStatus()')
+
+    const meiliEndpoints = read('../backend/src/SakuraFilter.Api/Endpoints/AdminMeiliEndpoints.cs')
+    // WHY stripComments: 文件头注释会说明“导入/上传/触发/进度/历史端点已下线”，
+    //   守卫只能约束真实路由代码，注释里提到旧路径不等于暴露端点。
+    const meiliCode = stripComments(meiliEndpoints)
+    for (const keep of ['/api/admin/etl', '"/reindex-all"', '"/reindex-resume"', '"/reindex/status"', '.RequireRateLimiting("etl")', '.RequireAuthorization("Operator")', '.RequireAuthorization("ReadOnly")']) {
+      expect(meiliCode).toContain(keep)
+    }
+    for (const gone of ['/trigger', '/upload', '/template', '/task', '/pause', '/resume', '/progress', '/history', 'progress/stream']) {
+      expect(meiliCode, `AdminMeiliEndpoints 不得再暴露 ${gone}`).not.toContain(gone)
+    }
+    expect(meiliCode).not.toContain('EtlImportService')
+
+    const appsEndpoints = read('../backend/src/SakuraFilter.Api/Endpoints/AdminAppsEndpoints.cs')
+    expect(appsEndpoints).toContain('/api/admin/apps/orphans')
+    expect(appsEndpoints).toContain('/api/admin/apps/orphan/{id}/link')
+    expect(appsEndpoints).toContain('.RequireAuthorization("ReadOnly")')
+    expect(appsEndpoints).toContain('.RequireAuthorization("Operator")')
+
+    const routes = read('../backend/src/SakuraFilter.Api/Extensions/EndpointRouteBuilderExtensions.cs')
+    expect(routes).not.toContain('MapEtlEndpoints')
+    expect(routes).not.toContain('MapAdminEtlEndpoints')
+    expect(routes).toContain('MapAdminMeiliEndpoints')
+    expect(routes).toContain('MapAdminAppsEndpoints')
+
+    const servicesCode = stripComments(read('../backend/src/SakuraFilter.Api/Extensions/ServiceCollectionExtensions.cs'))
+    expect(servicesCode).toContain('new MeiliReindexService(')
+    expect(servicesCode).not.toContain('new EtlImportService(')
+    expect(servicesCode).not.toContain('EtlProgressBroadcaster')
+    expect(read('../backend/src/SakuraFilter.Api/Program.cs')).not.toContain('InitEtlBroadcaster')
+    expect(read('../backend/src/SakuraFilter.Api/appsettings.json')).not.toContain('"/api/etl"')
+    expect(read('../backend/src/SakuraFilter.Api/Services/BusinessMetrics.cs')).toContain('MeiliReindexService')
+
+    // 3) 前端：etlApi 仅保留重建入口，页面只保留正式导入 + 重建 + 告警状态
+    const etlApiBlock = api.slice(api.indexOf('export const etlApi = {'), api.indexOf('// ===== 正式 OEM 目录导入'))
+    expect(etlApiBlock).toContain("http.post('/admin/etl/reindex-all'")
+    expect(etlApiBlock).toContain("http.get('/admin/etl/reindex/status'")
+    for (const gone of ['template(', 'upload(', 'trigger(', 'cancel(', 'pause(', 'resume(', 'progress(', 'legacyStatus(', 'history(', 'reasonCodeAggregate(']) {
+      expect(etlApiBlock, `etlApi 不得再暴露 ${gone}`).not.toContain(gone)
+    }
+    const etlView = read('src/views/admin/AdminEtlView.vue')
+    expect(etlView).toContain('<OemCatalogImportCard')
+    expect(etlView).toContain('etlApi.reindexStatus')
+    expect(etlView).toContain('etlApi.reindexAll')
+    for (const gone of ['etl-trigger-btn', 'etl-pause-btn', 'etl-cancel-btn', 'etl-resume-btn', 'useEtlProgress', 'form.jsonlPath', 'el-upload', 'lastDryRun']) {
+      expect(etlView, `AdminEtlView 不得再包含旧控件/字段 ${gone}`).not.toContain(gone)
+    }
+
+    // 4) 文档：契约与边界文档声明阶段 F 口径
+    expect(read('../docs/api-contract.md')).toContain('阶段 F（ADR #71）')
+    expect(read('../docs/legacy-etl-boundary.md')).toContain('阶段 F：legacy JSONL ETL 正式退役')
+    expect(read('../.ai/decisions.md')).toContain('#71 阶段 F')
   })
 })

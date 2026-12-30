@@ -6,7 +6,7 @@
 #
 #   设计原则 (源自 project_memory):
 #     - services 用 loop-based health check + 60s timeout,避免 5148 慢启动假阴性
-#     - 后端 health check 走认证端点 /api/etl/status (需 X-Admin-Token), 避免 401 误报
+#     - 后端 health check 走 /health/live 存活探针 (ADR #71: legacy ETL status 端点已下线 404)
 #     - 失败诊断用 ::error:: 注解, GitHub UI 可见, 不依赖 admin 日志权限
 #     - working-directory 与 cd 路径显式标注, 避免 set -e 触发 0 秒失败
 #     - 后端编译用 Release 配置匹配 Docker 生产
@@ -299,8 +299,8 @@ jobs:
         run: |
           # WHY: 5148 慢启动可能 30s+, 单次 curl 会 0s 失败; 循环重试 + ::error:: 暴露真实错误
           for i in $(seq 1 30); do
-            if curl -sf -H "X-Admin-Token: $ADMIN_TOKEN" \
-                    http://localhost:${{ env.BACKEND_PORT }}/api/etl/status > /tmp/health.json 2>/dev/null; then
+            if curl -sf \
+                    http://localhost:${{ env.BACKEND_PORT }}/health/live > /tmp/health.json 2>/dev/null; then
               echo "Backend ready after ${i} attempts"
               cat /tmp/health.json
               exit 0
@@ -504,8 +504,8 @@ jobs:
           ADMIN_TOKEN: ${{ env.ADMIN_TOKEN }}
         run: |
           for i in $(seq 1 30); do
-            if curl -sf -H "X-Admin-Token: $ADMIN_TOKEN" \
-                    http://localhost:${{ env.BACKEND_PORT }}/api/etl/status > /dev/null 2>&1; then
+            if curl -sf \
+                    http://localhost:${{ env.BACKEND_PORT }}/health/live > /dev/null 2>&1; then
               echo "Backend ready (drift check)"
               exit 0
             fi

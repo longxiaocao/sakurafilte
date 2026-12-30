@@ -149,7 +149,7 @@ jobs:
           echo "API PID: $API_PID"
           A_READY=0
           for i in $(seq 1 120); do
-            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:5148/api/etl/status -H "X-Admin-Token: $ADMIN_TOKEN" 2>/dev/null || echo 000)
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:5148/health/live 2>/dev/null || echo 000)
             if [ "$code" = "200" ]; then
               echo "API 5148 ready after ${i}s"
               A_READY=1
@@ -193,63 +193,20 @@ jobs:
           path: /tmp/api5148.log
           if-no-files-found: ignore
 
-      # Day 9.5/9.6/9.7/9.8 跨实例 ETL 测试
+      # Day 9.5/9.6 回归 (ADR #71: Day 9.7/9.8 legacy ETL SSE/history 专项脚本已删除)
       # 🔧 fix(审查): e2e job 缺 psycopg2 — pip install 只在 setup job (其他 job 环境独立),
-      #   _test_day98/_test_day10 import psycopg2 → ModuleNotFoundError → exit 1 无 ::error::
+      #   _test_day95/_test_day10 import psycopg2 → ModuleNotFoundError → exit 1 无 ::error::
       #   (CI Day 9.8 连续失败根因, 与后端代码无关)
       - name: Install Python deps (e2e job)
         run: pip install psycopg2-binary
 
-      - name: Run E2E Day 9.5 (cancel enum + alert filter + cursor HMAC)
+      - name: Run E2E Day 9.5 (legacy ETL 下线 + alert/cursor HMAC 回归)
         working-directory: spike-test
         run: python _test_day95.py
 
-      - name: Run E2E Day 9.6 (radio UI + CI gate + HMAC rotation + SSE broadcast)
+      - name: Run E2E Day 9.6 (CI gate + cursor HMAC + legacy 下线/重建状态)
         working-directory: spike-test
         run: python _test_day96.py
-
-      - name: Run E2E Day 9.7 (cross-instance SSE NOTIFY/LISTEN)
-        working-directory: spike-test
-        run: |
-          # Day 9.7 需要双实例, CI 内启动第二个 (5149)
-          cd ../backend/src/SakuraFilter.Api
-          dotnet run -c Release --no-build --urls "http://localhost:5149" > /tmp/api5149.log 2>&1 &
-          cd ../../../spike-test
-          B_READY=0
-          for i in $(seq 1 30); do
-            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:5149/api/etl/status -H "X-Admin-Token: $ADMIN_TOKEN" 2>/dev/null || echo 000)
-            if [ "$code" = "200" ]; then
-              echo "Instance B ready after ${i}s"
-              B_READY=1
-              break
-            fi
-            sleep 1
-          done
-          if [ "$B_READY" != "1" ]; then
-            echo "::error::Instance B (5149) 30s 内未就绪"
-            tail -n 80 /tmp/api5149.log
-            exit 1
-          fi
-          if ! python _test_day97.py; then
-            RC=$?
-            echo "::error::Day 9.7 FAIL (rc=$RC)"
-            echo "--- PG LISTEN etl_progress 进程数 ---"
-            python -c "
-          import psycopg2
-          c = psycopg2.connect(host='localhost', port=5432, dbname='spike_test_v3', user='postgres', password='784533')
-          cur = c.cursor()
-          cur.execute(\"SELECT pid, query FROM pg_stat_activity WHERE query ILIKE '%LISTEN etl_progress%'\")
-          for r in cur.fetchall():
-              print(f'  pid={r[0]} query={r[1][:80]}')
-          c.close()
-          "
-            tail -n 50 /tmp/api5149.log
-            exit $RC
-          fi
-
-      - name: Run E2E Day 9.8 (ETL history audit + reason_code pie chart)
-        working-directory: spike-test
-        run: python _test_day98.py
 
       - name: Run E2E Day 10 (OEM Brand 字典 CRUD + 排序 + typeahead)
         working-directory: spike-test
@@ -319,22 +276,6 @@ jobs:
             exit $RC
           fi
 
-      # P1 改-2: P1 并发安全防回归 (PauseActiveTask 加锁 + _activeCancelReason 读加锁)
-      #   WHY: P1-2.2/P1-2.3 修复后需 CI 防回归, 防止 ETL cancel reason 落库错误/死锁回归
-      - name: Run P1 concurrency regression
-        working-directory: spike-test
-        env:
-          ADMIN_TOKEN: ${{ env.ADMIN_TOKEN }}
-        run: |
-          echo "===== P1 并发安全防回归 ====="
-          if python _test_p1_concurrency.py; then
-            echo "[PASS] P1 并发安全防回归 全绿"
-          else
-            RC=$?
-            echo "::error::P1 并发安全回归失败 (rc=$RC)"
-            exit $RC
-          fi
-
       # P1 改-3: P1 性能防回归 (OSS 预签名 URL 并行化, 详情接口 6 张图 < 300ms)
       #   WHY: P1-4.1/P1-4.2 修复后需 CI 防回归, 防止 URL 生成退回串行导致 P95 飙升
       - name: Run P1 perf regression
@@ -353,22 +294,6 @@ jobs:
 
       # P2 改-1: P2 迁移安全防回归 — 已合并至 ci.yml (静态回归扫描, ADR #31)
       #   WHY: P2-7.1/P2-7.2 修复后需 CI 防回归, 防止生产启动时迁移超时/误执行
-
-      # P2 改-2: P2 ETL 健壮性防回归 (错误行日志补全 + 类型校验 + 文件预检)
-      #   WHY: P2-9.2/P2-9.3/P2-9.4 修复后需 CI 防回归, 防止 ETL 错误行丢失上下文/类型漂移
-      - name: Run P2 ETL robustness regression
-        working-directory: spike-test
-        env:
-          ADMIN_TOKEN: ${{ env.ADMIN_TOKEN }}
-        run: |
-          echo "===== P2 ETL 健壮性防回归 ====="
-          if python _test_p2_etl_robust.py; then
-            echo "[PASS] P2 ETL 健壮性防回归 全绿"
-          else
-            RC=$?
-            echo "::error::P2 ETL 健壮性回归失败 (rc=$RC)"
-            exit $RC
-          fi
 
       # P3 改-1: P3 可观测性防回归 (CorrelationId 中间件 + /metrics 端点)
       #   WHY: P3-5.2/P3-5.3 修复后需 CI 防回归, 防止 CorrelationId 丢失/metrics 端点 404
@@ -499,7 +424,7 @@ jobs:
           API_PID=$!
           A_READY=0
           for i in $(seq 1 120); do
-            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:5148/api/etl/status -H "X-Admin-Token: $ADMIN_TOKEN" 2>/dev/null || echo 000)
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:5148/health/live 2>/dev/null || echo 000)
             if [ "$code" = "200" ]; then
               echo "API 5148 (fc) ready after ${i}s"
               A_READY=1
@@ -515,10 +440,10 @@ jobs:
             exit 1
           fi
 
-      # v30-9 修复: frontend-contract job 缺 SQL migration step 导致 /api/admin/etl/history 500
+      # v30-9 修复 (ADR #71 更新): frontend-contract job 必须执行 SQL migration 保持 schema 一致
       #   WHY: frontend-contract job 有独立 PG 实例 (L452-465), 但此前只在 setup job 跑 SQL migration
       #     frontend-contract job 的 PG 是空库 (仅 EF Core EnsureCreated 基础表),
-      #     缺 etl_progress_log.skipped_missing_mr1 列 → /api/admin/etl/history 报 42703: column does not exist
+      #     (legacy ETL history 端点已下线，迁移仍保留以维持历史审计表与其它 schema 完整)
       #   修复: 复用 setup job L175-183 逻辑, 在 API server 就绪后顺序执行 backend/migrations/*.sql (全部 idempotent)
       #   顺序: 必须在 API server 就绪后, 因 EF Core EnsureCreated 在 dotnet run 时才创建 products 等基础表
       - name: Run SQL migrations (frontend-contract job)

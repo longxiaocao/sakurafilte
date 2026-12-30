@@ -80,7 +80,7 @@ jobs:
           dotnet run -c Release --no-build --urls "http://localhost:5148" > /tmp/api5148.log 2>&1 &
           A_READY=0
           for i in $(seq 1 60); do
-            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:5148/api/etl/status -H "X-Admin-Token: $ADMIN_TOKEN" 2>/dev/null || echo 000)
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:5148/health/live 2>/dev/null || echo 000)
             if [ "$code" = "200" ]; then
               echo "API 5148 ready after ${i}s"
               A_READY=1

@@ -419,7 +419,7 @@ test.describe('v30-22 深度 E2E: 后端 API 契约', () => {
 
   test('9.2 /api/perf (v30-19 需 Admin token) 鉴权', async ({ request }) => {
     // v30-22 修复: /api/perf 用 RequireAuthorization("Admin"), 只接受 JWT Bearer 不接受 X-Admin-Token
-    //   根因: DevTokenAuthMiddleware AdminPaths = ["/api/admin", "/api/etl"], /api/perf 不在其中
+    //   根因: DevTokenAuthMiddleware AdminPaths = ["/api/admin"] (ADR #71 已移除 /api/etl), /api/perf 不在其中
     // 无 token → 401
     const noToken = await request.get(`${BACKEND}/api/perf`, { timeout: 5000 })
     expect([401, 403]).toContain(noToken.status())

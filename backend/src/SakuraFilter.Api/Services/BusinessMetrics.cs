@@ -223,18 +223,18 @@ public class BusinessMetricsRefreshWorker : BackgroundService
                     _logger.LogDebug(ex, "[BusinessMetrics] Meili 熔断器状态读取失败 (非致命)");
                 }
 
-                // 4. ETL 进度 (从 EtlImportService.Progress.Read 读内存, Interlocked 线程安全)
+                // 4. 索引重建进度 (ADR #71: legacy EtlImportService 退役, 改读 MeiliReindexService 已处理文档数; 指标名保留兼容现有看板)
                 try
                 {
-                    var etl = _sp.GetService<EtlImportService>();
-                    if (etl != null)
+                    var reindex = _sp.GetService<MeiliReindexService>();
+                    if (reindex != null)
                     {
-                        _metrics.EtlProgressRead.Set(etl.Progress.Read);
+                        _metrics.EtlProgressRead.Set(reindex.GetStatus().Indexed);
                     }
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogDebug(ex, "[BusinessMetrics] ETL 进度读取失败 (非致命)");
+                    _logger.LogDebug(ex, "[BusinessMetrics] 索引重建进度读取失败 (非致命)");
                 }
 
                 // 5. v30-21: Meili 主路径性能指标 (从 MeiliSearchMetrics.GetSnapshot() 读内存)

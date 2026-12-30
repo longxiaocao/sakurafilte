@@ -11,9 +11,9 @@ public static class EndpointRouteBuilderExtensions
     {
         app.MapCommonEndpoints();
         app.MapProductEndpoints();
-        app.MapEtlEndpoints();
         app.MapAdminProductEndpoints();
-        app.MapAdminEtlEndpoints();
+        app.MapAdminMeiliEndpoints();  // ADR #71: legacy ETL 下线后仅保留 Meili 重建
+        app.MapAdminAppsEndpoints();  // 孤儿机型管理（自 legacy AdminEtlEndpoints 迁出）
         app.MapAdminOemImportEndpoints();  // 正式 OEM 目录导入 (staging -> clean -> catalog)
         app.MapAdminTypeaheadEndpoints();  // 2026-08-20: typeahead 字典表重建 (ETL 后刷新)
         app.MapAdminAlertEndpoints();  // P2-1
