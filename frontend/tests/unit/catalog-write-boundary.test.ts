@@ -259,4 +259,30 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
     expect(prodNginx).toContain('location = /api/admin/oem-import/upload')
     expect(prodNginx).toContain('client_max_body_size 110m')
   })
+
+  it('ADR #70 阶段 E：正式发布同事务派生 public 投影，public 成为 catalog 派生投影', () => {
+    const migration067 = read('../backend/migrations/067_catalog_public_projection_sync.sql')
+    // 重写的发布函数必须保留锚点收敛与 catalog 三表写入，并追加 public 投影同步段
+    expect(migration067).toContain('CREATE OR REPLACE FUNCTION catalog.publish_oem_clean_batch')
+    expect(migration067).toContain('ON CONFLICT (oem_key) DO UPDATE')
+    expect(migration067).toContain('ADR #70')
+    expect(migration067).toContain('INSERT INTO public.products')
+    expect(migration067).toContain('INSERT INTO public.cross_references')
+    expect(migration067).toContain('INSERT INTO public.machine_applications')
+    expect(migration067).toContain('DELETE FROM public.cross_references')
+    expect(migration067).toContain('DELETE FROM public.machine_applications')
+    // 投影必须带 catalog_product_id 回指，并按 chk_mr_1_format 过滤 mr_1
+    expect(migration067).toContain('catalog_product_id')
+    expect(migration067).toContain('^[A-Za-z0-9_-]{1,50}$')
+    // 分类派生同步 public.type（显式 type 覆盖优先）
+    expect(migration067).toContain('CREATE OR REPLACE FUNCTION catalog.refresh_product_families')
+    expect(migration067).toContain('UPDATE public.products lp')
+    // 正式导入任务依赖发布后刷新分类（与 067 配套）
+    const publishService = read('../backend/src/SakuraFilter.Etl/Staging/OemCatalogPublishService.cs')
+    expect(publishService).toContain('catalog.publish_oem_clean_batch')
+    expect(publishService).toContain('catalog.refresh_product_families')
+    // 文档同步：契约与边界文档必须声明阶段 E 口径
+    expect(read('../docs/api-contract.md')).toContain('阶段 E（ADR #70）')
+    expect(read('../docs/legacy-etl-boundary.md')).toContain('阶段 E：正式发布派生 public 投影')
+  })
 })

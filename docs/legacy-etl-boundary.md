@@ -31,3 +31,11 @@
 - 前端旧产品表单路由 `/admin/products/new`、`/admin/products/:id/edit` 已退役并重定向到 `/admin/products`；`AdminProductFormView.vue` 仅作为「批量粘贴 → 未匹配行 → 快捷添加」弹窗内表单，只调用 `oemCatalogApi.create` 与 `oemCatalogApi.uploadImage`，不再引用旧写 API。
 - `AdminProductService` 写方法（`CreateAsync/UpdateAsync/DeleteAsync/RestoreAsync`）保留为领域逻辑与测试覆盖对象，但不再由 HTTP 暴露；`EtlImportService` 仍是唯一直接写 `public` 的兼容写入方（只写 public 投影、不反向写 catalog）。
 - 守卫：`frontend/tests/unit/catalog-write-boundary.test.ts` 的 ADR #69 用例锁死旧端点不可回归、旧路由仅重定向、列表页非目录行只提示只读。
+
+## 阶段 E：正式发布派生 public 投影（2026-12-30，ADR #70）
+
+- 迁移 `067_catalog_public_projection_sync.sql` 重写 `catalog.publish_oem_clean_batch`：发布成功后在同事务将本次批次（`source_batch_id = 批次号`）涉及的目录产品投影到 `public.products`（含 `catalog_product_id` 回指、覆盖值 `oem_product_overrides` 优先）、`public.cross_references`（`catalog_xref_id` 回指）与 `public.machine_applications`；`catalog.refresh_product_families` 同事务把派生分类同步到 `public.products.type`（显式 `type` 覆盖优先）。
+- 至此 `public` 成为 `catalog` 的派生投影：手工创建（同事务双写）、覆盖编辑（065）、OEM 3 白名单/排序（066）、正式导入发布（067）四条写路径在同事务维护 public；旧公开只读端点（`/api/public/search/aggregate`、`/api/public/product/{**slug}`、`/api/public/featured` 等）读取 public 即读到 catalog 派生结果。
+- 发布不批量写 `public.search_index_pending`：与 ADR #68 口径一致，聚合搜索的 Meili 索引重建仍由运维入口 `/api/admin/etl/reindex-all` 触发；旧读端点与 SEO SSR 读取的是 public 表本身，已即时一致。
+- `EtlImportService` 仍是唯一不经过 catalog 直接写 `public` 的 legacy 兼容写入方（/api/etl/* 与 /api/admin/etl/trigger），不反向写 catalog；其调用后仍需执行 `scripts/check-catalog-public-consistency.sh` 核对投影未分叉。
+- 守卫：`frontend/tests/unit/catalog-write-boundary.test.ts` 的 ADR #70 用例锁死 067 迁移必须包含 publish 同事务投影（products / cross_references / machine_applications）与分类同步。

@@ -121,11 +121,12 @@ HTTP 500 Internal Server Error
 2. **不得回连**：前台主路径与新功能一律只用 `oem-catalog/*`；仅 `/public/search` 页已标注的 legacy 分支（featured 明细表、搜索行对比）暂留旧表，待该页整体退役时一并清理。
 3. **注释与契约同步**：端点注释、`api-contract.md`、契约测试三者口径保持一致，防止"改字段时对着注释改错端点"复发。
 
-**写路径收敛状态（2026-12-29，ADR #67）**：
+**写路径收敛状态（2026-12-29，ADR #67；2026-12-30，ADR #70 阶段 E）**：
 
 - `catalog` 是唯一真相源。后台 OEM 3 排序/白名单管理（`/api/admin/xrefs/reorder` 的 `POST/PUT/DELETE /items` 与 `POST /` 批量排序）已收敛为「先写 `catalog.oem_cross_references` + `catalog.oem_cross_reference_admin`，同事务经 `catalog.sync_public_xref` 派生 `public.cross_references`」，`public.products.catalog_product_id` / `public.cross_references.catalog_xref_id` 为投影回指列。
+- **阶段 E（ADR #70）**：`public` 成为 `catalog` 的派生投影——正式导入发布（`catalog.publish_oem_clean_batch`，迁移 067）在同事务内把本次批次涉及的目录产品派生到 `public.products` / `public.cross_references` / `public.machine_applications`；分类派生 `catalog.refresh_product_families` 同事务同步 `public.products.type`。加上既有的手工创建（同事务写 catalog + public）、覆盖编辑（065）、白名单/排序（066），catalog 的每一条写路径都会维护 public 投影；旧公开只读端点继续读 public 即读到 catalog 派生结果。发布不批量写 `search_index_pending`（与 ADR #68 口径一致：聚合搜索 Meili 索引重建仍走运维入口 `/api/admin/etl/reindex-all`）。
 - 旧 `/api/etl/*` 与 `/api/admin/etl/trigger` 是 legacy JSONL 兼容入口，仅写 `public` 兼容投影、不反向写 `catalog`，不是正式导入路径（见 [legacy-etl-boundary.md](./legacy-etl-boundary.md)）；禁止作为新功能接入点，对已有 catalog 数据的生产库禁止调用。
-- 本节遗留只读端点的「不得关闭 / 不得回连」规则不变；后续让 `public` 完全由 `catalog` 派生（或改为 catalog 派生视图）并下线旧写端点，须待 Perf 靶子与旧 E2E 退役的独立阶段执行。
+- 本节遗留只读端点的「不得关闭 / 不得回连」规则不变；Perf 靶子与旧 E2E 仍依赖这些端点，尚未到下线阶段。一致性巡检 `scripts/check-catalog-public-consistency.sh` 作为只读门禁防止再次分叉。
 
 ### 3.1 产品搜索
 
