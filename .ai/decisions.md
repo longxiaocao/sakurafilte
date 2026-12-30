@@ -1508,3 +1508,30 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 只读审计全量：`BASE_URL=http://localhost:5176` 下 CI 同款 10 个 spec **61 passed (3.3m)**，含全路由、i18n CJK 残留、移动端视口、运维 tab、机型过滤、搜索可见性、联想一致性、交互、UI 走查与 deep-flow
 
 关联文件: scripts/run-gate-frontend.ps1, scripts/ensure-perf-stack.ps1, scripts/run-gate-backend.ps1, .github/workflows/frontend-audit-regression.yml, scripts/compose-candidate-20261207.overlay.yml, scripts/compose-current-e2e.overlay.yml, scripts/compose-prod-image-smoke.overlay.yml, docker-compose.e2e.yml, .ai/suggestions.md
+
+# ADR #83 P2 建议清单收口：可落地项实施 + 全量状态回标
+
+决策:
+1. **CI 新增 PowerShell 编码/语法回归网**：`scripts/verify-ps1-encoding.ps1`（只读）遍历全仓 `*.ps1`，断言「含非 ASCII 必带 UTF-8 BOM」+ `Parser::ParseFile` 0 错误；接入 `frontend-audit-regression.yml` 的每次 push，把 ADR #78 的 BOM 修复变成自动回归项
+2. **集成测试 PG 实例隔离守卫**：`scripts/test-integration.ps1` 在库名守卫之后拒绝 `Port=25432`（perf 栈实例），消除与压测写入竞争触发 Npgsql 30s 超时导致的假失败；`Command Timeout=120` 与专用容器实例列为可选增强
+3. **后台 toast 模板前后缀 i18n 化**：`DictManagerLayout.vue` 批量导入结果串与 `AdminAlertsView.vue` 规则启停结果串改为整句双语键 + 具名插值（`dict.bulk.import_done_detail`、`admin.alertsview.rule_enabled/rule_disabled`），新增 `frontend/tests/unit/admin-toast-i18n.test.ts` 4 例源码/字典守卫
+4. **迁移约定文档化**：新增 `backend/migrations/README.md`，固化两类头注释模板、编号全局唯一、部署前 schema 闸门与 EF 双轨制已知差异（§5）；实测 57/57 迁移头注释已齐全
+5. **40 条 P2 逐条核实回标**：26 条 ✅ 已解决（含此前已修复但未回标的 14 条 + 本轮新解决 12 条），14 条给出明确归档状态（不适用 / 依赖覆盖率 / 增强项 / 内部演示页 / 环境前提 / 设计如此 / 已核查不成立 / 独立性能需求 / 已缓解-基建依赖），0 条悬而未决
+
+理由:
+- 清单中大量条目正文已含「✅ 已修复/已实施」或后续 ADR 已覆盖（如 L82 已由 ADR #76 实施、L69 `.gitattributes` 与 L54 `AuthTokenBroadcasterIntegrationTests` 早已存在），但标题未回标，会造成「40 条待办」的虚高认知
+- 剩余可低成本根治的 4 类问题（PS 编码回归、集成测试实例误连、后台 toast 中英混排、迁移约定文档化）均属确定性改动，风险低、收益明确
+- 真正需要外部条件或独立立项的项不强行塞进本轮：公开详情 5.8MB 响应分页（L79，需新摘要接口 + 前端联动且不得截断原始行）、runner 本地 mirror/专线（L85/86/89/90，属基建投资）、覆盖率阈值 40%（L9，当前基线 7.12%，5% 防回退门禁已生效）、Roslyn analyzer（L11，工程规范增强）、DemoView 演示页 i18n（L39，非用户面向）
+
+排除方案:
+  - 强行把 40 条全部当作代码缺陷逐条改造：会把已修复项重复施工，并把需要外部密钥/网络基建/产品立项的事项变成无法交付的伪待办
+  - 只回标清单不做任何代码改进：ADR #78 的 BOM 回归与集成测试实例误连仍会反复消耗排查时间
+  - 修改 `scripts/github-connect-proxy.py` 静态 IP 池自动刷新（L90）：当前系统代理级联（ADR #81）已是主路径、代理仅兜底，改动稳定基建的收益低于风险，留作运维增强
+
+验证:
+  - 全仓 PowerShell 校验：`scripts/verify-ps1-encoding.ps1` → `31 files, 0 errors`；`test-integration.ps1` 对 `Port=25432` 连接串实测拒绝并输出明确中文提示
+  - 前端检查：`npm run type-check` 0 error；`npm run lint` 0 error（5 warning 均为改造前既有）；`npx vitest run` 43 files / 416 passed / 1 skipped（含新增 `admin-toast-i18n.test.ts` 4/4 与既有 `compare-toast-i18n.test.ts` 11/11、`i18n-keys-contract.test.ts` 5/5）
+  - 浏览器审计：`BASE_URL=http://localhost:5176` 下 `i18n-cjk-leak-audit.spec.ts` + `full-route-audit.spec.ts` 2/2 passed
+  - YAML 解析：workflow 与 compose 相关文件 PyYAML 解析通过；生产 schema 闸门 `[PASS]`（57/57 迁移、28 表、10 列、3/3 契约）
+
+关联文件: scripts/verify-ps1-encoding.ps1, scripts/test-integration.ps1, .github/workflows/frontend-audit-regression.yml, frontend/src/components/DictManagerLayout.vue, frontend/src/views/admin/AdminAlertsView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/admin-toast-i18n.test.ts, backend/migrations/README.md, .ai/suggestions.md

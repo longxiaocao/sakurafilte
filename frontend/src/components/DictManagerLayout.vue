@@ -138,7 +138,9 @@ async function onImportFile(e: Event) {
     } else {
       res = await props.bulkApi.importCsv(await f.text())
     }
-    ElMessage.success(`${t('dict.bulk.import_done')}: 新增 ${res.created}, 更新 ${res.updated}, 删除 ${res.deleted}, 跳过 ${res.skipped}`)
+    ElMessage.success(`${t('dict.bulk.import_done')}: ${t('dict.bulk.import_done_detail', {
+      created: res.created, updated: res.updated, deleted: res.deleted, skipped: res.skipped
+    })}`)
     if (res.errors?.length) ElMessage.warning(`${t('dict.bulk.import_partial_fail')}: ${res.errors.slice(0, 3).join('; ')}`)
     props.mgr.load()
   } catch {

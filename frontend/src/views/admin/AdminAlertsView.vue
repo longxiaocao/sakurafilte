@@ -120,7 +120,10 @@ async function toggleRuleEnabled(rule: AlertRuleItem) {
   try {
     await alertsApi.updateRule(rule.id, { enabled: !rule.enabled })
     rule.enabled = !rule.enabled
-    ElMessage.success(`已${rule.enabled ? t('admin.usersview.string.active') : t('admin.usersview.string.inactive')} 规则 ${rule.type}`)
+    ElMessage.success(t(
+      rule.enabled ? 'admin.alertsview.rule_enabled' : 'admin.alertsview.rule_disabled',
+      { type: rule.type }
+    ))
   } catch {
     // 拦截器处理
   }

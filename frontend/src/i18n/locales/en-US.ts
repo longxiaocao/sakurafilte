@@ -494,6 +494,8 @@ export default {
       no_channel: 'No channel available (configure alert.webhook_url etc.)',
       test_sent: 'Test alert sent: {count} channel(s) succeeded',
       test_failed: 'Test alert failed: {count} channel(s) failed',
+      rule_enabled: 'Rule {type} enabled',
+      rule_disabled: 'Rule {type} disabled',
     },
     helpview: {
       string: {
@@ -2320,6 +2322,7 @@ export default {
       export_excel: 'Export Excel',
       import_csv: 'Import CSV',
       import_done: 'Import done',
+      import_done_detail: 'Created {created}, updated {updated}, deleted {deleted}, skipped {skipped}',
       hint: 'Edit CSV with a plain text editor before importing to avoid Excel auto number conversion (e.g. 00123 → 123, long IDs to scientific notation)',
       export_failed: 'Export failed, retry later',
       import_failed: 'Import failed, check format (each line: value[,sortOrder[,deleted]])',

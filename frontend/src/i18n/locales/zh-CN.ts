@@ -499,6 +499,8 @@ export default {
       no_channel: '无可用渠道 (请配置 alert.webhook_url 等)',
       test_sent: '测试告警已发送: {count} 个渠道成功',
       test_failed: '测试告警失败: {count} 个渠道失败',
+      rule_enabled: '已启用规则 {type}',
+      rule_disabled: '已停用规则 {type}',
     },
     helpview: {
       string: {
@@ -2331,6 +2333,7 @@ export default {
       export_excel: '导出 Excel',
       import_csv: '导入 CSV',
       import_done: '导入完成',
+      import_done_detail: '新增 {created}, 更新 {updated}, 删除 {deleted}, 跳过 {skipped}',
       hint: '建议用文本编辑器编辑 CSV 后再导入, 避免 Excel 自动转换数字 (如 00123 → 123、长编号转科学计数法)',
       export_failed: '导出失败, 请稍后重试',
       import_failed: '导入失败, 请检查文件格式 (每行: 值[,排序[,deleted]])',

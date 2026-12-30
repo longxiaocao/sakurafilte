@@ -78,6 +78,14 @@ jobs:
 
       - uses: actions/checkout@v4
 
+      # PowerShell 5.1 encoding/parse regression gate (P2 建议):
+      #   PS 5.1 reads UTF-8 without BOM as ANSI; ADR #78 fixed 16 existing scripts.
+      #   This step runs on every push (workflow has no paths filter) so any new or
+      #   edited .ps1 lacking BOM or failing Parser::ParseFile fails fast.
+      - name: Verify PowerShell script encoding and syntax
+        shell: powershell
+        run: '& "${{ github.workspace }}/scripts/verify-ps1-encoding.ps1"'
+
       # 判定本次提交是否触及前端运行时: 决定要不要跑完整的 61 项只读审计。
       # WHY 走 GitHub API 而非本地 git:
       #   - runner 的 checkout 是浅克隆 (depth=1), 本地只有 1 个提交,
