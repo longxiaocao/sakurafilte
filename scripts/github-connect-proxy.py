@@ -5,17 +5,34 @@ LISTEN = "127.0.0.1"
 PORT = 18924
 # DNS 污染时的兜底 GitHub 官方 IP；运行时始终优先合并系统 DNS 解析结果，
 # 使切换网络后无需重启即可自动发现新出口 IP。
+#
+# WHY 同时收录 web 与 api 两组: GitHub 边缘 IP 在每个 /24 内成对分布 ——
+#   .3/.4 服务 github.com (web), .5/.6 服务 api.github.com (API)。
+#   实测 2026-12-30: 用 .3/.4 探测 api.github.com 一律返回
+#   "301 -> https://github.com/" (只服务 web, 跨主机重定向),
+#   导致 API 请求被隧道到错误服务 -> 客户端跟随 301 -> 最终 404。
+#   故 API 段必须单独收录 .5/.6。
 IP_POOL = [
+    # --- github.com (web) ---
     "20.205.243.166", "20.247.166.64",
     "140.82.112.3", "140.82.112.4",
     "140.82.113.3", "140.82.113.4",
     "140.82.114.3", "140.82.114.4",
-    "140.82.116.3",
+    "140.82.116.3", "140.82.116.4",
+    # --- api.github.com (API) ---
+    "20.205.243.168",
+    "140.82.112.5", "140.82.112.6",
+    "140.82.113.5", "140.82.113.6",
+    "140.82.114.5", "140.82.114.6",
+    "140.82.116.5", "140.82.116.6",
 ]
 # 慢链路曾需 ~8s 才返回 200；并发探测下 6s/8s 兼顾慢链路与快速失败切换。
 CONNECT_TIMEOUT = 6
 TLS_TIMEOUT = 8
-HEALTHY_TTL = 60
+# WHY TTL 从 60s 降到 20s: 实测本机到 GitHub 的链路是秒级闪烁的 ——
+#   同一个 IP 在探测时健康、20s 后可能已不可达。缓存越久越容易把请求隧道到
+#   一个已失效的 IP（表现为连接被接受却立刻断开 / git 收到 502）。
+HEALTHY_TTL = 20
 CTX = ssl.create_default_context()
 _healthy = {"ip": None, "ts": 0.0, "host": None}
 _lock = threading.Lock()
@@ -37,15 +54,44 @@ def resolve_ips(host):
     return ips
 
 def probe_tls(ip, host, port):
-    """完整 TLS 握手 + 读一行 HTTP 状态, 确认该 IP 对该 host 健康 (200/301/302)"""
+    """完整 TLS 握手 + 读一行 HTTP 状态, 确认该 IP 对该 host 健康 (200/同主机 3xx)
+
+    WHY 必须拒绝「跨主机重定向」: 池中大量 IP 只服务 github.com, 对 api.github.com
+      会回 301 -> https://github.com/。旧实现把 301/302 也当健康, 于是把 api.github.com
+      的请求隧道到不服务 API 的 IP —— 客户端跟随 301 落到 github.com 首页, 最终拿到
+      404 (实测 2026-12-30: 推送持续 HTTP 404, 而 curl 打 /zen 却返回 200)。
+      判定规则: 200 一律健康; 3xx 仅当 Location 仍指向同一 host 时才算健康。
+    """
     try:
         s = socket.create_connection((ip, port), timeout=CONNECT_TIMEOUT)
         ss = CTX.wrap_socket(s, server_hostname=host)
         ss.settimeout(TLS_TIMEOUT)
         ss.sendall(f"GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: git/2.40\r\nConnection: close\r\n\r\n".encode())
-        line = ss.recv(120).split(b"\r\n", 1)[0].decode("utf-8", "ignore")
-        ss.close()
-        return any(code in line for code in ("200", "301", "302"))
+        raw = b""
+        while b"\r\n\r\n" not in raw and len(raw) < 4096:
+            chunk = ss.recv(1024)
+            if not chunk:
+                break
+            raw += chunk
+        head = raw.split(b"\r\n\r\n", 1)[0].decode("utf-8", "ignore")
+        lines = head.splitlines()
+        if not lines:
+            return False
+        status = lines[0]
+        # 200: 正常服务
+        if " 200" in status:
+            return True
+        # 403: 未鉴权探测被 GitHub 限流 (返回 "Hello future GitHubber!" 特征页) ——
+        #   只有真正服务该 host 的边缘节点才会这样回, 故视为健康。
+        if " 403" in status:
+            return True
+        # 3xx: 仅当 Location 仍指向同一 host 才接受
+        loc = next((l.split(":", 1)[1].strip() for l in lines
+                    if l.lower().startswith("location:")), "")
+        if any(code in status for code in ("301", "302", "307", "308")) and loc:
+            target = loc.split("//", 1)[-1].split("/", 1)[0].split(":", 1)[0].lower()
+            return target == host.lower()
+        return False
     except Exception:
         return False
 
@@ -169,8 +215,17 @@ def handle(client):
             pass
 
 srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-srv.bind((LISTEN, PORT))
+# WHY 不用 SO_REUSEADDR: 在 Windows 上该选项允许**两个**进程绑定同一端口，
+#   内核把后续连接交给后绑定者。若后绑定者是陈旧实例，连接会被接受却无人处理，
+#   表现为端口 LISTENING 但 curl 返回 000 / git 收到 CONNECT tunnel failed 502。
+#   实测 2026-12-30: 18924 上同时存在两个 python 实例即触发此现象。
+#   端口由计划任务独占，不需要 TIME_WAIT 复用；改为端口独占 + 绑定失败即退出，
+#   由 ensure-github-connectivity.ps1 负责清理残留实例后再拉起。
+try:
+    srv.bind((LISTEN, PORT))
+except OSError as e:
+    print(f"[FATAL] bind {LISTEN}:{PORT} failed: {e} — another instance still holds the port", flush=True)
+    raise SystemExit(2)
 srv.listen(128)
 threading.Thread(target=warmup, daemon=True).start()
 print(f"smart proxy v5 (dynamic DNS + parallel probe + warmup) ready on {LISTEN}:{PORT} (base_pool={len(IP_POOL)})", flush=True)

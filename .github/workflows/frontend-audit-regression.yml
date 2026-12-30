@@ -56,19 +56,21 @@ jobs:
       BACKEND_URL: http://localhost:5148
       SAKURA_API_PROXY_TARGET: http://localhost:5148
     steps:
-      # 必须在 checkout 前执行：runner DNS 间歇污染 github.com，代理由计划任务常驻。
-      # 与 perf-regression.yml 共用同一幂等脚本，避免配置漂移。
+      # 必须在 checkout 前执行：runner 到 github.com:443 的链路是秒级闪烁的，
+      # 代理由计划任务常驻，共享脚本内含带退避的预热（见下）。
       #
       # WHY 预热 + 重试: 本工作流的 job 名 `audit` 已在 required_status_checks 内
       #   (ADR #77), checkout 一旦失败即报 failure, 分支被锁死。而 checkout 失败是
-      #   基建问题 (实测 run 52695758541: curl 28 / 21s 直连超时, action 自带重试全败)。
-      #   既有 ensure-github-connectivity.ps1 只做一次探测就返回, 探测与 checkout 之间
-      #   存在时间窗 —— 此处补一层带退避的预热重试, 与 checkout 共用同一 HTTP 栈与
-      #   同一份 git 配置, 预热成功即证明链路可用 (并能触发代理 IP 池轮换)。
+      #   基建问题, 不是代码问题 —— 实测 run 52699701370: 直连 8 次探测连败 6 次、
+      #   第 7 次才成功；同一时刻走代理第 1 次即成功。checkout 自带重试只跨 93 秒,
+      #   期间全部 21s 连接超时。
+      #   预热必须在 checkout **之前**完成, 且要比 checkout 更有耐心 (12 次尝试)。
       #
       # WHY 预热重试下沉到共享脚本: 该脚本内含带退避的 ls-remote 预热 (与 checkout
       #   同一 HTTP 栈 / 同一份 git 配置), 成功才放行 checkout。两个 self-hosted 工作流
       #   共用同一脚本, 避免配置漂移。
+      # 前提: 代理优先要成立, 必须先修好代理的 IP 供给与探测判据 (ADR #80) ——
+      #   否则 api.github.com 的请求会被隧道到只服务 web 的 IP, 表现为 404 而非连接失败。
       - name: Ensure GitHub connectivity
         shell: powershell
         run: '& "F:/sakurafilter-real/scripts/ensure-github-connectivity.ps1"'

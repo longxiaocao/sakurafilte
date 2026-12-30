@@ -1383,3 +1383,64 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 两个工作流 YAML 经 PyYAML 解析通过（audit 12 steps / perf-regression 11 steps），步骤顺序与门控范围未变
 
 关联文件: scripts/ensure-github-connectivity.ps1, .github/workflows/frontend-audit-regression.yml, .ai/decisions.md, .ai/suggestions.md
+
+# ADR #79 GitHub 连通性主路径由「直连优先」改为「代理优先」：实测证明代理是直连能力的超集
+
+决策:
+1. `scripts/ensure-github-connectivity.ps1` 的路径选择改为 **代理为主、直连仅兜底**：不再因单次直连探测成功就 `--unset` 代理配置
+2. `scripts/github-connect-proxy.py` 去掉 `SO_REUSEADDR`（端口独占），绑定失败即以退出码 2 明确失败；健康 IP 缓存 TTL 从 60s 降到 20s
+3. 连通性脚本在拉起代理前**主动清理占用端口的残留实例**，保证「端口上只有一个代理进程」
+4. 代理路径预热 12 次尝试（直连兜底 8 次），退避 `min(30, 5*i)`，耐心必须超过 checkout 自带的 93 秒
+
+理由:
+- **实测证据（同一时刻、同一条链路、同一命令）**：直连路径 8 次探测 **连败 6 次、第 7 次才成功**（累计 30s+ 全断）；走代理路径 **第 1 次即成功**。根因：直连只认 DNS 给出的**单个** IP，而该 IP 是否可达完全随机；代理会**并行探测** 动态 DNS + 9 个静态 IP，取首个完成 TLS 握手并读通 HTTP 状态行的健康 IP —— 它是直连能力的**超集**（`upstream_connect` 依次尝试：健康 IP 缓存 → 全池并行探测 → 缓存回退 → 域名直连兜底）。
+- **旧策略把 checkout 交给最脆弱的路**：原实现「单次直连探测成功 → 旁路代理 → 走直连」。实测 run `52699701370` 即是这样失败的 —— 预热在 07:04:47 第 3 次成功，checkout 于 07:04:56 起连续 3 次 fetch 全部 `Failed to connect to github.com:443 after 21160 ms`（跨 93 秒全断），而同一提交的其他三条线（CI / E2E / docker）checkout 成功 —— 这正是「单次探测通过毫无代表性」的写照。
+- **失败不是时间窗问题，是持续中断**：ADR #78 曾把根因归纳为「探测与 checkout 之间存在时间窗」。run `52699701370` 的日志推翻了这个结论：预热成功后仅 9 秒 checkout 即开始失败，且此后连续 93 秒全断。checkout 自带 3 次重试（10s / 19s 退避）**不足以覆盖数分钟的链路中断**，因此预热尝试次数必须高于 checkout 的耐心。
+- **`SO_REUSEADDR` 在 Windows 上是双绑定陷阱**：该选项允许两个进程绑定同一端口，内核把后续连接交给后绑定者。实测 2026-12-30 端口 18924 上同时存在 PID 5388（相对路径启动的孤儿）与 PID 19380（计划任务实例）—— 端口显示 LISTENING，但 curl 走代理返回 `000`、git 收到 `CONNECT tunnel failed, response 502`。端口独占 + 主动清理残留实例是唯一可靠的修法。
+- **健康 IP 缓存 TTL 需缩短**：链路秒级闪烁时，60s 的缓存会把请求隧道到一个探测时健康、此刻已失效的 IP（表现为连接被接受却立刻断开）。降到 20s 把陈旧窗口压缩到 1/3。
+
+排除方案:
+  - 保持「直连优先、单次探测成功即旁路代理」：即 run `52695701370` 的失败配置，实测已被证伪
+  - 把 `audit` 从 required checks 移除以规避锁死：等于放弃 ADR #77 的门禁价值，重新打开治理缺口；正确方向是消除基础设施性失败，而不是取消门禁
+  - 用 `actions/checkout` 的 `fetch-depth` / `ref` 等参数重试：checkout 失败在网络层，不在仓库层参数
+  - 替换 `actions/checkout@v4` 为手写 checkout 脚本 + 自建重试循环：能拿到更强的重试语义，但会失去 checkout 自带的 token 注入、`safe.directory`、凭据清理与 LFS 处理；当前证据表明「代理并行探测 + 更长预热」已能覆盖实测的链路抖动，不值得替换官方 action
+  - 引入固定出口 IP 的专线或商业代理：能根治，但成本与协调成本超出本仓库自持范围；已作为 P2 归档
+  - 代理端口继续保留 `SO_REUSEADDR`：正是双绑定故障的成因，已证伪
+
+验证:
+  - 同刻对比（实测，非推演）：直连 8 次探测连败 6 次、第 7 次成功；代理第 1 次成功
+  - 新版 `ensure-github-connectivity.ps1` 实跑：清理孤儿 PID 8892 → 拉起单实例 PID 17020 → 代理预热第 1 次失败、第 2 次成功 → exit 0，耗时 39.5s；执行后代理实例数为 1，监听 PID 与进程 PID 一致
+  - 代理脚本改动后 `ast.parse` 通过；`ensure-github-connectivity.ps1` `ParseFile` 0 错误
+  - run `52699701370` 的 step 级结论：`Ensure GitHub connectivity` **success**（预热 attempt 3 于 07:04:47 成功），`actions/checkout@v4` **failure**（3 次 fetch 全部 21s 连接超时）—— 证明 ADR #78 的预热本身有效，但「直连优先」的路径选择仍会把 checkout 送进盲区
+
+关联文件: scripts/ensure-github-connectivity.ps1, scripts/github-connect-proxy.py, .github/workflows/frontend-audit-regression.yml, .ai/decisions.md, .ai/suggestions.md
+
+# ADR #80 GitHub 边缘 IP 的 web/api 成对分布：探测判据与 IP 池必须按 host 分域
+
+决策:
+1. `scripts/github-connect-proxy.py` 的静态 IP 池拆成 **web 组**（`.3/.4`，服务 github.com）与 **api 组**（`.5/.6`，服务 api.github.com）两组，分别收录
+2. 探测判据 `probe_tls` 收紧为：**200 → 健康；403 → 健康**（未鉴权探测被 GitHub 限流的特征页，只有真正服务该 host 的边缘节点才会这样回）；**3xx 仅当 Location 仍指向同一 host 时才健康**，跨主机重定向一律拒绝
+3. 配合 ADR #79 的「代理为主路径」——代理主路径成立的前提就是「池里必须有该 host 真正服务的 IP」
+
+理由:
+- **GitHub 边缘 IP 在每个 /24 内成对分布**：实测扫描 40 个候选 IP 得出确定规律 —— `.3` / `.4` 服务 **github.com**（web），`.5` / `.6` 服务 **api.github.com**（API）。
+  · 对 api.github.com 探测：`.3/.4` 一律返回 `301 -> https://github.com/`（只服务 web 的跨主机重定向）；`.5/.6` 返回 `403` + GitHub 特征页（`Hello future GitHubber! I bet you're here to...`，即正确服务对未鉴权探测的限流响应）。
+  · 对 github.com 探测：`.3/.4` 返回 `200 OK`。
+- **旧实现必然把 API 请求送到错误的服务端**：原 IP 池只收录了 `.3/.4`（全为 web），而原探测判据把 `200/301/302` 一律当健康 —— 于是 api.github.com 被判定为「健康」的 IP 恰恰是只服务 web 的那批，客户端跟随 `301` 被送到 `github.com` 首页，最终拿到 **404**。这正是 2026-12-30 推送脚本持续 `HTTP Error 404`、而 `curl /zen` 却返回 200 的成因：**同一条链路、同一时刻，两种结果**。
+- **判据必须以「服务的是不是这个 host」为准，而不是状态码白名单**：跨主机重定向是「IP 服务了别的站点」的唯一可靠信号；403 则是正确服务在限流时的正常表现 —— 一刀切要求 200 会把正确的 API IP 全判死（实测 `.5/.6` 对 `GET /` 与 `GET /zen` 均返回 403）。
+- **这条修复是 ADR #79「代理为主路径」成立的前提**：只改路径选择、不修池与判据，代理会把 API 请求送到错误服务 —— 表现为 404 而非连接失败，极易被误判为「权限问题」。
+
+排除方案:
+  - 判据改为「只接受 200」：会把正确的 api.github.com IP（403 限流页）全部误杀，实测已证
+  - 判据改为「接受任意状态码，只要 TLS 握手成功」：TLS 证书是 `*.github.com` 通配符，web 边缘同样能通过 api.github.com 的握手 —— 无法区分服务，跨主机重定向正是靠这一步排除
+  - 判据改为「用 api.github.com 专属路径探测」：可区分，但需维护 host→path 映射表；「状态码 + Location host」判据等价且更通用
+  - 只在脚本层修（不改代理）：路径选择与 IP 供给必须同处一个组件 —— 分开放会让「代理优先」在 API 场景静默退化
+  - 用 GitHub meta API 动态拉取当前 IP 列表：更彻底，但该 API 本身走 api.github.com —— 正是本 ADR 要修的场景，形成循环依赖；已作为 P2 归档
+
+验证:
+  - 逐 IP × host 矩阵实测（修复前）：`20.205.243.166` / `20.247.166.64` / `140.82.112.4` / `140.82.114.4` 对 api.github.com 全部返回 `301 -> https://github.com/`；`20.205.243.168` 对 api.github.com 返回 `403` + GitHub 特征页（正确服务，限流）
+  - 邻段扫描 40 个候选 IP，得出 `.5/.6` 系列（`140.82.112.5/6`、`140.82.113.5/6`、`140.82.114.5/6`、`140.82.116.5/6`、`20.205.243.168`）服务 api.github.com，`.3/.4` 服务 github.com
+  - 修复后端到端实测（经代理、带 token）：`GET /repos/longxiaocao/sakurafilte/git/ref/heads/master` **3/3 返回 200**，sha = `844d6b33…`（首次 6.8s，命中 20s 健康 IP 缓存后 0.7s）
+  - git 路径经代理实测：`git ls-remote https://github.com/longxiaocao/sakurafilte.git HEAD` 返回 `844d6b33…`
+
+关联文件: scripts/github-connect-proxy.py, .ai/decisions.md, .ai/suggestions.md
