@@ -360,6 +360,12 @@ jobs:
     needs: setup
     runs-on: ubuntu-latest
     continue-on-error: ${{ github.event_name == 'pull_request' }}
+    env:
+      # ADR #72 阶段 G: 空库 Playwright 套件有 3 套规格, 每个文件的 beforeAll 各登录一次
+      #   (共 3 次 / 分钟量级)。appsettings 默认 AuthPermitsPerMinute=5, 偶发并发下会 429
+      #   → loginAsAdmin 抛错 → 规格整片失败 (与被测行为无关的假失败)。
+      #   本 job 只验证功能正确性, 不验证限流, 故在此放宽。
+      RateLimit__AuthPermitsPerMinute: '999'
     services:
       postgres:
         image: postgres:16
@@ -536,6 +542,25 @@ jobs:
       #   WHY: 视觉回归 (visual/) 依赖数据, CI 空库会失败
       #        功能性 smoke 只验证页面加载 + 路由 + 组件渲染, 15 个测试不依赖数据
       #   覆盖: /search, /product/:oem, /admin/products, 8 字典页, /admin/etl, /admin/perf, /admin/help, /admin/compare
+      # ADR #72 阶段 G: 空库守卫 — 断言目录数据确实为空
+      #   WHY: 本 job 的价值在于「零目录数据」这一客户首装场景;
+      #        若后续有人在此 job 灌入种子数据, 空库覆盖将名存实亡 (CI 仍全绿), 必须硬失败。
+      #   判定: 5 张目录表任一非 0 行即 exit 1 (软警告等于没有守卫)
+      - name: "Guard: assert catalog DB is empty (ADR #72)"
+        env:
+          PGPASSWORD: ${{ env.PG_PASSWORD }}
+        run: |
+          echo "===== 空库守卫: 断言 5 张目录表均为 0 行 ====="
+          for tbl in public.products public.cross_references public.machine_applications catalog.oem_products catalog.oem_cross_references; do
+            cnt=$(psql -h localhost -p 5432 -U postgres -d spike_test_v3 -tAc "select count(*) from $tbl")
+            echo "  $tbl = $cnt"
+            if [ "$cnt" != "0" ]; then
+              echo "::error::空库守卫失败: $tbl 期望 0 行, 实际 $cnt 行 — 空库覆盖前提被破坏"
+              exit 1
+            fi
+          done
+          echo "[PASS] 空库守卫通过 (5 张目录表均为 0 行)"
+
       - name: Install Playwright chromium
         working-directory: frontend
         run: npx playwright install chromium --with-deps
@@ -568,19 +593,24 @@ jobs:
             exit 1
           fi
 
-      - name: Run P0-E2E-2 Playwright smoke (15 tests)
+      # ADR #72 阶段 G: 空库 Playwright 套件 (smoke + ui-walkthrough + empty-db)
+      #   WHY: 此前只跑 smoke.spec.ts, 只验证「页面能加载」;
+      #        空库数据面契约 (公开搜索 total=0 / 联想空 / legacy ETL 端点 404) 无人验证。
+      #   注意: 三套规格必须在同一次调用内, 避免只跑其中一套仍显示绿灯 (守卫测试会拦截)。
+      - name: Run 空库 Playwright 套件 (smoke + ui-walkthrough + empty-db)
         working-directory: frontend
         env:
           BASE_URL: http://localhost:5173
+          BACKEND_URL: ${{ env.BACKEND_URL }}
           ADMIN_TOKEN: ${{ env.ADMIN_TOKEN }}
+          INITIAL_ADMIN_PASSWORD: ${{ env.INITIAL_ADMIN_PASSWORD }}
         run: |
-          echo "===== P0-E2E-2 Playwright 功能性 smoke (15 tests) ====="
-          if npx playwright test tests/functional/smoke.spec.ts; then
-            echo "[PASS] Playwright smoke 15/15 全绿"
+          echo "===== ADR #72 空库 Playwright 套件 (smoke + ui-walkthrough + empty-db) ====="
+          if npx playwright test tests/functional/smoke.spec.ts tests/functional/ui-walkthrough.spec.ts tests/functional/empty-db.spec.ts; then
+            echo "[PASS] 空库 Playwright 套件全绿"
           else
             RC=$?
-            echo "::error::Playwright smoke FAIL (rc=$RC)"
-            # 上传失败诊断截图
+            echo "::error::空库 Playwright 套件 FAIL (rc=$RC)"
             exit $RC
           fi
 
