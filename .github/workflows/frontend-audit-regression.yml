@@ -71,10 +71,24 @@ jobs:
         id: changes
         shell: powershell
         run: |
+          # WHY 多级回退: 自托管 runner 上 $env:GITHUB_EVENT_BEFORE 实测为空
+          #   (2026-12-30 14:24 的运行输出 "no usable base", 说明该变量不可靠),
+          #   故依次尝试 push 事件 before -> git HEAD^ -> 保守判定。
           $base = $env:GITHUB_EVENT_BEFORE
           if ([string]::IsNullOrWhiteSpace($base) -or $base -match '^0+$') {
-            # 首次推送或 force-push: 无法比较, 保守起见跑完整审计
+            $base = (git rev-parse HEAD^ 2>$null)
+            if ($LASTEXITCODE -ne 0) { $base = '' }
+            Write-Host "fallback base from git HEAD^ : $base"
+          }
+          if ([string]::IsNullOrWhiteSpace($base) -or $base -match '^0+$') {
             Write-Host "changed_frontend=true (no usable base)"
+            Write-Host "changed_frontend=true" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          # 基线对象必须在本地存在 (浅克隆会让 diff 失败)
+          git cat-file -e "$base^{commit}" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "changed_frontend=true (base object not available locally)"
             Write-Host "changed_frontend=true" >> $env:GITHUB_OUTPUT
             exit 0
           }

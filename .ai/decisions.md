@@ -1328,14 +1328,16 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 用第三方 `dorny/paths-filter` action 判定变更：会引入新依赖（供应链面扩大），且本工作流已在 checkout 之后，直接 `git diff --name-only base..head` 即可，无需额外 action。
   - 把 61 项审计改成每次 push 都跑：正确性上没问题，但该审计需真实 perf 栈 + Playwright 浏览器，单次约 3.5 分钟（CI 上 10 分钟量级），每次提交都付这个成本不划算；门控后前端提交仍必跑完整审计，nightly 与人工触发也始终跑完整审计。
 约束:
-  - 变更检测放在 checkout 之后（需要 git 仓库与 base..head 对象），用 `${{ github.event.before }}` 作为 base；force-push 或首次推送（base 全 0）时保守判定为「有前端变更」，跑完整审计，绝不因为无法比较而漏检
+  - 变更检测放在 checkout 之后（需要 git 仓库与 base..head 对象）；基线（base）按三级回退获取：① `$env:GITHUB_EVENT_BEFORE`（标准 push 事件）→ ② `git rev-parse HEAD^`（本次提交的直接父提交）→ ③ 仍不可用则保守判定为「有前端变更」跑完整审计，绝不因为无法比较而漏检
+  - 之所以必须回退到 `git rev-parse HEAD^`：2026-12-30 14:24 在自托管 runner 上的首次运行输出 `changed_frontend=true (no usable base)` —— 实测 `$env:GITHUB_EVENT_BEFORE` **为空**（GitHub 只在 push 事件 payload 里带 `before`，未可靠注入为环境变量），若不设回退，门控将形同虚设、每次提交都跑完整 61 项审计；base 全 0（force-push / 首次推送）同样走 `HEAD^` 回退 —— 本次提交的直接父提交是比较基线的精确选择
   - 判定路径范围：`frontend/src/**`、`frontend/tests/**`、以及 `frontend/` 顶层的 `*.ts` / `*.json`（含 `vite.config.ts`、`package.json`、字典契约入口）；纯文档与 `.ai/` / `scripts/` 变更不触发完整审计
   - 被门控的重依赖步骤：`Setup Node`、`Install frontend deps`（`npm ci`）、`Ensure Playwright chromium` —— 非前端提交不必付冷缓存安装成本；始终执行的步骤为连通性预处理、变更检测、凭据加载、门禁栈自愈与身份断言（后者正是 ADR #74 的探针，是 required check 的实际价值所在）
   - `schedule`（nightly）与 `workflow_dispatch` 始终执行完整审计
   - 工作流内联 PowerShell 保持 ASCII-only（PowerShell 5.1 以 ANSI 读取 UTF-8 脚本，中文注释会吞掉相邻行 —— 本轮编写校验脚本时已实际踩到）
 验证:
   - YAML 经 PyYAML 解析通过（12 steps）；7 个内联 `run` 块经 `System.Management.Automation.Language.Parser::ParseFile` 解析 0 错误（校验时先把 `${{ ... }}` 表达式替换为中性字符串，否则 PowerShell 解析器会因非法变量名误报）
-  - 变更检测逻辑用本机真实提交对实测：`9b607bc1 -> 6c8c15be` 判定为「有前端变更」（命中 `frontend/src/composables/useCompareStore.ts`、两个语言包、新增测试共 4 个文件）；工作区仅有 `.github/workflows/` 变更时判定为「无前端变更」；无 base（首次推送/force-push）保守判定为「有前端变更」
+  - 变更检测逻辑用本机真实提交对实测（修正后版本，四场景全对）：① `GITHUB_EVENT_BEFORE` 为空（自托管 runner 实测场景）→ 回退 `git rev-parse HEAD^`，判定「无前端变更」（HEAD 为 ADR #77 提交，只含 `.ai/` 与工作流变更）；② `GITHUB_EVENT_BEFORE` 正常提供 → 同样判定「无前端变更」；③ base 对象不在本地（模拟浅克隆）→ 保守判定「有前端变更」；④ `9b607bc1 -> 6c8c15be`（含 frontend 变更）判定为「有前端变更」，命中 `frontend/src/composables/useCompareStore.ts`、两个语言包、新增测试共 4 个文件
+  - 首次线上运行的实测结论：提交 `e19d3722`（ADR #77 改造本身）的审计运行 **success**，且日志中**无** playwright 输出 —— 证明步骤级门控生效（该提交不含 frontend 变更，完整审计被正确跳过）；但同一次运行暴露出 `$env:GITHUB_EVENT_BEFORE` 为空导致输出为 `no usable base`，遂补上 `git rev-parse HEAD^` 回退
   - 本 ADR 提交自身的 check-run 即为该改造的第一次真实验证：它不含 frontend 变更，预期只跑轻量守卫并产出 `audit` check
   - 分支保护：将 `audit` 加入 `required_status_checks.contexts`（原 10 项 → 11 项）
 关联文件: .github/workflows/frontend-audit-regression.yml, .ai/decisions.md, .ai/suggestions.md
