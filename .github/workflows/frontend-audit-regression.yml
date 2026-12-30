@@ -111,6 +111,30 @@ jobs:
           if ($be -ne 200 -or $fe -ne 200) {
             throw "perf stack not ready (backend=$be frontend=$fe). Start F:/sakurafilter-perf backend and Vite 5175 first."
           }
+          # Gate identity assertion: 5175 must be the gate frontend proxying to the
+          # gate backend 5148. Port 5175 is ALSO the documented local dev port
+          # (vite.config.ts / AGENTS.md), so a stray `npm run dev` can own it; a plain
+          # HTTP 200 on 5175 cannot tell the two apart.
+          # The gate admin credential only validates against the gate backend (the E2E
+          # stack answers 401 for it), so a successful login THROUGH 5175 proves which
+          # server owns the port.
+          # WHY: without this assertion a hijacked 5175 fails the audit with a
+          # misleading 10-minute diff (19 admin routes bounced to /login, empty
+          # machine-type / search data) instead of an immediate actionable error.
+          $payload = @{ username = 'admin'; password = $env:ADMIN_PWD } | ConvertTo-Json -Compress
+          $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+          $code = 0
+          try {
+            $null = Invoke-RestMethod -Uri 'http://localhost:5175/api/auth/login' -Method Post `
+              -ContentType 'application/json' -Body $bytes -TimeoutSec 20
+            $code = 200
+          } catch {
+            if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode } else { $code = 0 }
+          }
+          Write-Host "gate-identity-login=$code"
+          if ($code -ne 200) {
+            throw "port 5175 is not the gate frontend (login via 5175 returned $code). A local dev server may have taken over port 5175; stop it and re-run scripts/ensure-perf-stack.ps1."
+          }
 
       - name: Read-only audits (i18n / viewport / ops tabs / machine-type filter / full-route / interaction / UI walkthrough / deep flow)
         shell: powershell

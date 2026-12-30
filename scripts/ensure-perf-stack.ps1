@@ -10,10 +10,59 @@ function Test-HttpOk([string]$Url) {
   try { return ([int](curl.exe -s -o NUL -w "%{http_code}" $Url) -eq 200) } catch { return $false }
 }
 
+# Gate identity probe: prove that whatever listens on 5175 really proxies to the
+# gate backend 5148 (and not to some other stack).
+# WHY: 5175 is BOTH the documented local dev port and the gate frontend port, so a
+#   stray `npm run dev` can end up owning it. A plain HTTP 200 on 5175 does NOT
+#   identify the server: observed 2026-12-30, a leftover dev server proxied /api
+#   to the E2E stack (55148), whose catalog is empty and whose admin password
+#   differs -> the audit reported 19 admin routes redirected to /login plus empty
+#   machine-type/search data, i.e. a 10-minute misleading failure.
+#   The gate admin credential only validates against the gate backend (the E2E
+#   stack answers 401 for it), so a successful login THROUGH 5175 proves identity.
+#   When ADMIN_PWD is absent (manual invocation) the probe is skipped, preserving
+#   the previous behaviour.
+$script:IdentityProbeReported = $false
+function Test-GateIdentity {
+  if ([string]::IsNullOrWhiteSpace($env:ADMIN_PWD)) { return $true }
+  try {
+    $payload = @{ username = 'admin'; password = $env:ADMIN_PWD } | ConvertTo-Json -Compress
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+    $resp = Invoke-RestMethod -Uri 'http://localhost:5175/api/auth/login' -Method Post `
+      -ContentType 'application/json' -Body $bytes -TimeoutSec 20
+    $ok = ($null -ne $resp) -and (-not [string]::IsNullOrWhiteSpace($resp.accessToken))
+    if (-not $ok -and -not $script:IdentityProbeReported) {
+      Write-Host 'gate identity probe: login through 5175 returned no access token'
+      $script:IdentityProbeReported = $true
+    }
+    return $ok
+  } catch {
+    if (-not $script:IdentityProbeReported) {
+      Write-Host "gate identity probe failed: $($_.Exception.Message)"
+      $script:IdentityProbeReported = $true
+    }
+    return $false
+  }
+}
+
+# Restart the gate frontend task, first evicting whatever else holds port 5175.
+# WHY: a stale listener (often a leftover dev server) that answers 200 on 5175
+#   would otherwise satisfy every HTTP-only health check and keep the gate stack
+#   misidentified; evicting it restores the gate as the sole owner of the port.
+function Restart-GateFrontend([string]$TaskName, [int]$Port) {
+  try { Stop-ScheduledTask -TaskName $TaskName -ErrorAction Stop } catch {}
+  Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+    Select-Object -ExpandProperty OwningProcess -Unique |
+    ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+  Start-ScheduledTask -TaskName $TaskName
+  Write-Host "Restarted scheduled task: $TaskName"
+}
+
 $backendOk = Test-HttpOk 'http://localhost:5148/health/ready'
 $frontendOk = Test-HttpOk 'http://localhost:5175'
-if ($backendOk -and $frontendOk) {
-  Write-Host 'OK: perf gate stack already live (5148=200, 5175=200)'
+$identityOk = $frontendOk -and (Test-GateIdentity)
+if ($backendOk -and $frontendOk -and $identityOk) {
+  Write-Host 'OK: perf gate stack already live (5148=200, 5175=200, gate identity verified)'
   exit 0
 }
 
@@ -24,6 +73,11 @@ $specs = @(
 
 foreach ($s in $specs) {
   $ok = Test-HttpOk $s.Url
+  # The frontend must not merely answer 200: it must be the gate frontend.
+  if ($s.Name -eq 'SakuraPerfGateFrontend5175' -and $ok) {
+    $ok = Test-GateIdentity
+    if (-not $ok) { Write-Host "Port 5175 answers HTTP but fails the gate identity probe; evicting it." }
+  }
   if ($ok) { continue }
 
   # Clear a stale listener on the gate port before (re)starting the scheduled task.
@@ -50,8 +104,13 @@ for ($i = 0; $i -lt 60; $i++) {
   $be = Test-HttpOk 'http://localhost:5148/health/ready'
   $fe = Test-HttpOk 'http://localhost:5175'
   if ($be -and $fe) {
-    Write-Host 'OK: perf gate stack live (5148=200, 5175=200)'
-    exit 0
+    if (Test-GateIdentity) {
+      Write-Host 'OK: perf gate stack live (5148=200, 5175=200, gate identity verified)'
+      exit 0
+    }
+    # HTTP is fine but the identity is not: the port is held by a foreign server.
+    Restart-GateFrontend 'SakuraPerfGateFrontend5175' 5175
+    $script:IdentityProbeReported = $false
   }
   Start-Sleep -Seconds 2
 }

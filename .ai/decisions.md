@@ -1234,3 +1234,27 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 不改动后端、不改部署配置、不改 CI 工作流
 验证: `npm run type-check`（vue-tsc --noEmit）0 error；`npx vitest run` 41 files / 401 passed / 1 skipped（改造前 40 files / 388 passed，新增 13 例守卫用例，既有 3 份错误码契约测试 58 例全绿且未修改）；`npm run build`（vue-tsc -b && vite build）成功；`npm run lint` 0 error（5 warning 均为改造前既有，非本次引入）；zh-CN/en-US 语言包 diff 仅 +41 行、文件尾部结构完整（`git diff --stat` 无删除行）；守卫用例实测 en-US 下 `resolveHttpStatusMessage` 对全部 7 个 4xx 返回值不含 CJK、zh-CN 下与 `ERROR_CODE_MAP` 逐字一致、`resolveRequestFailedMessage(undefined)` 返回「请求失败」而非「请求失败 (undefined)」
 关联文件: frontend/src/utils/http.ts, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/error-message-i18n.test.ts, frontend/tests/unit/error-code-i18n.test.ts, frontend/tests/unit/error-code-map.test.ts, frontend/tests/unit/i18n-keys-contract.test.ts, frontend/tests/functional/i18n-cjk-leak-audit.spec.ts, .ai/decisions.md, .ai/suggestions.md
+
+# ADR #74 自托管门禁栈身份加固：前端改绑 127.0.0.1 + 门禁身份探针（自愈 + CI 断言）
+决策: 不改端口号（5175 保持不变），改用「绑定地址 + 身份探针」两层手段消除「谁在服务 5175」的歧义：(1) `scripts/run-gate-frontend.ps1` 的 Vite 由 `--host 0.0.0.0` 改为 `--host 127.0.0.1`，使门禁独占「特化」回环地址，后来启动的本地 dev server 绑定 5175 会失败并自动退到下一个空闲端口，而不会静默接管门禁；(2) 新增「门禁身份探针」——用只有门禁后端认可的 admin 凭据经 5175 发起一次登录，登录成功即证明 5175 后面的确是门禁后端 5148；该探针在 `scripts/ensure-perf-stack.ps1` 中用于健康判定与自愈（身份不符即驱逐 5175 上的外来进程并重启门禁前端计划任务），在 `frontend-audit-regression.yml` 的 Guard 步骤中作为显式断言（不符即 fail-fast 并给出可执行的修复指引）。
+理由:
+  - 2026-12-30 12:10:36 触发的 Frontend Audit Regression 在 `c18db61` 上失败，症状为 19 条 `/admin/*` 路由全部重定向到 `/login`、`/admin/users` 与 `/admin/alerts` 控制台 401、机型类型目录 0 条、搜索无真实数据 —— 表面上像大范围鉴权与数据回归。
+  - 真实根因与代码无关：本机上一轮遗留的临时 dev server（`vite --port 5175 --host 127.0.0.1`，12:11:47 启动，恰在审计开跑 1 分钟后）抢占了 5175。Windows 上「特化绑定 127.0.0.1」优先于「通配绑定 0.0.0.0」，`localhost` 解析到 127.0.0.1 时命中的正是该 dev server；其 `/api` 代理指向 E2E 栈 55148 —— 该栈的 admin 密码与 `.env.prod` 不符（实测 401）且目录数据为空，于是产生「登录失败 + 空目录」这一整套假失败。
+  - 证据链：同一提交上 CI / E2E Tests / docker 三个工作流 success；`spike_test_v3`（门禁库）与 `sakurafilter`（生产检验库）的 admin 密码哈希一致且未锁定；以 `.env.prod` 密码直连门禁后端 5148 返回 200、直连 E2E 后端 55148 返回 401；门禁栈目录接口返回 450 个机型类型（294 个含空格），与审计文件注释里的基线一致；上一个提交 `2e06216` 的审计在 11:12 跑（当时无冲突）为 success。
+  - 结构性成因：5175 同时是**文档化的本地 dev 端口**（`AGENTS.md`、`vite.config.ts` 的 `server.port`、`scripts/dev-up.ps1`）与**门禁栈端口**（`run-gate-frontend.ps1`、`ensure-perf-stack.ps1`、CI 的 `BASE_URL`）。只要两者共用端口，「谁在服务 5175」就是无法从 HTTP 状态码判定的歧义，而 HTTP 200 恰恰最容易被误当作健康信号 —— 既有 `ensure-perf-stack.ps1` 的健康判定只查 200，会把外来服务器当成门禁。
+  - 该缺陷会**反复发生**而非偶发：日常开发随时会起 `npm run dev`，一次遗留进程就能让审计门禁红 10 分钟并产生误导性 diff，CI 绿灯的信任度被稀释。
+  - 探针选用 admin 登录而非数据特征：门禁库 `spike_test_v3` 与生产检验库 `sakurafilter` 的 admin 哈希一致，而 E2E 栈的 admin 密码不同 —— 同一份 `.env.prod` 凭据在门禁后端 200、在 E2E 后端 401，因此「经 5175 登录成功」是既稳定又能区分栈的身份判据（已双向实测验证）。
+排除方案:
+  - 把门禁栈迁到独立端口（如 5176）、dev 端口另置：能根治，但要同时改 `AGENTS.md`、`vite.config.ts`、4 个 compose overlay 的 `Cors__AllowedOrigins__1`、3 个脚本与 2 个工作流，且会改变团队日常开发端口 —— 影响面与沟通成本远超本次故障范围；本轮用绑定地址 + 身份探针达成同等效果，端口分离登记为 P1 后续项
+  - 只在 CI 工作流加断言：能给出清晰报错，但不能自愈（每次都要人工清端口），且 `ensure-perf-stack.ps1` 仍会把外来服务器误判为健康
+  - 只改绑定地址不改探针：能防住「后来启动的 dev server 静默接管」，但防不住「dev server 先启动、门禁起不来」与「其他进程占位返回 200」的场景，失败时仍无定位线索
+  - 在 `vite.config.ts` 给 dev server 加 `strictPort`：会让日常开发在端口被占时直接启动失败，体验更差，且不解决 CI 侧的身份歧义
+约束:
+  - 端口号保持 5175 不变（`AGENTS.md` / `vite.config.ts` / `frontend-audit-regression.yml` 的 `BASE_URL` / 多个 overlay 的 CORS 白名单均引用该值）
+  - 门禁前端只绑定 `127.0.0.1`：CI 与 `ensure-perf-stack.ps1` 均经 `http://localhost:5175` 访问（纯回环），不需要 `0.0.0.0`；若将来需要局域网访问须显式评估
+  - 身份探针在 `ADMIN_PWD` 缺失时**跳过**（视为通过），保持手动调用 `ensure-perf-stack.ps1` 的既有行为不变
+  - 探针使用 `POST /api/auth/login`，属只读审计范畴内的认证动作（审计用例本身也做同样的登录），不写业务数据；门禁后端 `RateLimit__Enabled=false`，探测不触发限流
+  - 新增脚本注释一律 ASCII（Windows PowerShell 5.1 以 ANSI 读取 UTF-8 脚本，中文注释会吞掉相邻行）
+  - 本次只改 `scripts/` 与 `.github/workflows/frontend-audit-regression.yml`，不改前端运行时代码、不改审计用例、不改端口号
+验证: 两个 ps1 经 `System.Management.Automation.Language.Parser::ParseFile` 解析 0 错误；工作流 YAML 经 PyYAML 解析通过（11 steps）；身份探针双向实测：门禁后端 5148 → True、E2E 后端 55148 → False（正确拒绝）、经 5175 代理 → True；改造后执行 `scripts/ensure-perf-stack.ps1`（带 `.env.prod` 的 ADMIN_PWD）输出 `OK: perf gate stack already live (5148=200, 5175=200, gate identity verified)` 且 exit 0，未驱逐任何进程；ADR #73 所在提交的审计重跑在 `actions/checkout` 阶段因 GitHub 直连超时（`curl 28`，ADR #52 已记载的基建抖动）失败，尚未跑到审计步骤 —— 本 ADR 提交后由其触发的 audit 运行一并验证 Guard 断言
+关联文件: scripts/run-gate-frontend.ps1, scripts/ensure-perf-stack.ps1, .github/workflows/frontend-audit-regression.yml, .ai/decisions.md, .ai/suggestions.md
