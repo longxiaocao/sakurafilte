@@ -1535,3 +1535,24 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - YAML 解析：workflow 与 compose 相关文件 PyYAML 解析通过；生产 schema 闸门 `[PASS]`（57/57 迁移、28 表、10 列、3/3 契约）
 
 关联文件: scripts/verify-ps1-encoding.ps1, scripts/test-integration.ps1, .github/workflows/frontend-audit-regression.yml, frontend/src/components/DictManagerLayout.vue, frontend/src/views/admin/AdminAlertsView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/admin-toast-i18n.test.ts, backend/migrations/README.md, .ai/suggestions.md
+
+# ADR #84 PS 5.1 写 GITHUB_OUTPUT 编码缺陷：push 触发的前端审计曾被静默跳过
+
+决策:
+- `.github/workflows/frontend-audit-regression.yml` 的 `Detect frontend changes` 步骤改用 `[System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "changed_frontend=$Value`n", (New-Object System.Text.UTF8Encoding($false)))` 写出 output，禁止使用 `>>` 重定向
+
+理由:
+- **实测门禁失效**：run 52747394077（提交 `41443e4`，含 6 个 `frontend/src|tests` 文件）日志明确输出 `changed_frontend=true`，但 `Setup Node`、`Install frontend deps`、`Ensure Playwright chromium`、`Read-only audits` 全部 `skipped`；`41443e4` 之前的 `60a36d1` 同样如此。即 ADR #77 的「按需运行 61 项只读审计」在 push 触发下从未真正执行，只有 nightly `schedule` 与 `workflow_dispatch`（条件里显式 `||`）跑过完整审计 —— 这是比 UI 文案混排更严重的门禁空洞。
+- **根因**：Windows PowerShell 5.1 的 `>>` 重定向按 **UTF-16LE** 写入 `$env:GITHUB_OUTPUT`，而 GitHub Actions 按 UTF-8 解析 `key=value`，导致 `steps.changes.outputs.changed_frontend` 为空、所有 `== 'true'` 条件为假。脚本自身的 `Write-Host` 输出正常，因此从日志看不出编码异常，极具隐蔽性。
+- **发现路径**：P2 收口推送后复核 CI 步骤结论，发现 `changed_frontend=true` 与 `Setup Node skipped` 的矛盾，进而定位编码根因。
+
+排除方案:
+  - `Add-Content -Encoding utf8`：PS 5.1 的 `-Encoding utf8` 会写 UTF-8 BOM，若 output 文件尚无内容则首行 key 前带 BOM，同样可能被 Actions 解析失败；显式 `UTF8Encoding($false)` 无 BOM 才确定
+  - 改用 `shell: bash` 跑检测步骤：自托管 Windows runner 不保证 Git Bash 在 PATH，且同 workflow 其余步骤均为 `powershell`，混用增加脆弱性
+  - 取消按需判断、每次 push 全跑 61 项审计：会浪费 runner 时间（3.3m/次），ADR #77 的按需门控本身正确，缺陷仅在 output 编码
+
+验证:
+  - 本地：提取 workflow 内联脚本经 `Parser::ParseFile` 0 错误；`Set-Output 'true'` 实测写出的 `GITHUB_OUTPUT` 为 22 字节、无 BOM、内容 `changed_frontend=true\n`
+  - 远端：提交 `0eca14f`（含 `frontend/tests/unit/admin-toast-i18n.test.ts` 改动）/ run 52748857363 的 `Detect frontend changes` → `Setup Node` → `Install frontend deps` → `Ensure Playwright chromium` → `Read-only audits` 全部 `success`，审计日志 **61 passed (3.3m)**；11/11 required checks 全 success（含 `audit`）
+
+关联文件: .github/workflows/frontend-audit-regression.yml, frontend/tests/unit/admin-toast-i18n.test.ts, .ai/decisions.md
