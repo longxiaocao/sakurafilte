@@ -1284,3 +1284,29 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 本次只改 `scripts/push-single-commit.py`，不改任何运行时代码、不改 CI 工作流、不改 ADR 之外的项目文件
 验证: `ast.parse` 语法 OK；幂等守卫实测输出「远端 master (<sha>) 的 tree 已等于本地 HEAD (<tree>), 内容已推送, 跳过」且不新建提交；修复后推送的远端 tree 与本地 tree 完全一致（`280bb800...`），`git update-ref` 后本地 HEAD == 远端 master == `6c34be88`，工作区干净；编码修复后推送的提交标题在远端按 UTF-8 正确显示（`6c34be88 fix(ci): 推送脚本的 git 输出必须按 UTF-8 解码...`）；blob 源修复后推送内容与提交内容逐字节一致（远端 blob 的 CR 数为 0，与对象库一致）
 关联文件: scripts/push-single-commit.py, .ai/decisions.md, .ai/context.md
+# ADR #76 对比 store 的业务 toast 语言感知化：收口 ADR #73 的 P2 遗留
+决策: 把 `useCompareStore.ts` 内 12 处硬编码中文 toast 全部改为 i18n 优先，在 `compare` 命名空间下新增 `toast` 子块（zh-CN / en-US 各 12 键），并新增独立守卫测试 `frontend/tests/unit/compare-toast-i18n.test.ts`（11 例）把「双语完整性 + 占位符不丢 + 源码级硬编码扫描」钉死。
+理由:
+  - ADR #73 已把 axios 拦截器与 HTTP 状态码兜底改为语言感知，但其收尾时登记的 P2 遗留（`useCompareStore.ts` / `DictManagerLayout.vue` / `AdminAlertsView.vue` 共 3 文件 12 处中文 toast）本轮实测确认：真实硬编码集中在 `useCompareStore.ts`（12 处），另两文件各仅 1 处且已由既有 `t()` 调用包裹了动态部分（属可接受形态，非本轮范围）。
+  - 这类缺陷在 CI 中完全不可见：页面级 CJK 审计 `i18n-cjk-leak-audit.spec.ts` 只扫正文，不扫 toast 文本；`i18n-keys-contract.test.ts` 只校验「已写入字典的 key 是否存在」，不校验「硬编码文案是否被 i18n 化」。因此英文模式下弹出中文提示不会被任何现有检查拦下。
+  - 对比功能是公开页的核心转化路径（搜索结果 → 加入对比 → 抽屉对比），en-US 站点出现中文 toast 会直接损伤专业观感。
+排除方案:
+  - 只改 `DictManagerLayout.vue` / `AdminAlertsView.vue` 那 2 处：它们的动态片段（`新增/更新/删除` 计数、`已启用/已停用`）已走 `t()`，仅模板前后缀仍是中文，改造会牵动 `dict.bulk.*` 与 `admin.usersview.string.*` 的既有键结构，收益低于风险；本轮聚焦真正的全量硬编码集中区。
+  - 在 store 里用 `useI18n()`：本模块是模块级单例（模块顶层即调用 `restore()`），不在组件 `setup()` 上下文中，`useI18n()` 会抛 "Must be called at the top of a setup function"。改用 `i18n.global.t`，与 `router/index.ts` 的既有范式一致。
+  - 把文案留在 store 内、用 `.replace()` 手工替换占位符：实测证明这是错的（见下方「实施中发现的真实缺陷」），已由守卫测试禁止该写法。
+  - 复用 ADR #73 的 `safeT` / `safeTWithParams`：那两个函数是 `http.ts` 的模块私有实现，不导出；跨文件复用需要提取公共模块，属于超出本轮范围的抽象改动。
+实施中发现的真实缺陷（vue-i18n 9 的插值语义）:
+  - vue-i18n 9 的 `t(key, 第二参)` 语义是「具名插值对象」。若第二参传字符串，该字符串会被当作插值上下文，`{n}` / `{max}` 占位符被替换成空串。实测（frontend/ 内 node 探针）：`t('c.added', '已加入对比 ({n}/{max})')` 在 en-US 下得到 `"Added to comparison (/)"` —— 占位符整段消失。
+  - 因此含占位符的文案必须走 `t(key, { ... })`（字典命中时由 vue-i18n 插值），且「字典未命中时的中文兜底」无法通过第二参传入 —— 因为一旦传入就会破坏插值语义。解决方案是拆成两个函数：`t(key, fallback)` 用于无插值文案；`tWithParams(key, params, fallback)` 用于含占位符文案，字典命中时交给 vue-i18n 插值，未命中时由实现自行替换 fallback 中的 `{占位符}`（fallback 是纯字符串，vue-i18n 不会碰它）。
+  - 该缺陷已由守卫测试的「vue-i18n 把 t() 第二参当插值上下文 —— 传字符串会丢占位符」一例显式固化（断言 `toContain('(/)')`），确保任何人试图改回字符串兜底写法时会立即失败。
+验证:
+  - `npx vitest run tests/unit/ tests/contract/` → 42 文件 / 412 passed / 1 skipped（改造前 41 文件 / 401 passed，新增 11 例）；`npx vue-tsc --noEmit` → 0 error；`npx eslint src` → 0 error（5 warning 为既有，与本次改动无关）；`npx vite build` → 成功。
+  - 浏览器实测（Playwright，真实点击 `/public/search` 页的「加入对比」按钮触发 store.add()，非伪造 DOM）：en-US → `Added to comparison (1/6)`（无 CJK、占位符完整），zh-CN → `已加入对比 (1/6)`，两种语言均无空占位残留；截图 `_backups/adr76-toast-en-US.png`、`_backups/adr76-toast-zh-CN.png`。
+  - 实测过程修正了一次自身错误：首版脚本在 `/search/aggregate` 页找按钮，而该页无对比入口（对比入口只在 `/public/search` 的 PublicSearchView），导致 `clicked=false` 的假通过；改为真实路由后 `clicked=true` 才判定 PASS。
+  - 契约测试 `i18n-keys-contract.test.ts` 曾因源码注释里出现的 `t('c.added', ...)` 字面量被静态扫描器提取为「缺失键 c.added」而失败 —— 说明该扫描器不剥离注释；已改写 WHY 注释措辞规避，未修改共享的契约测试（避免影响其他约束）。
+约束:
+  - `compare.toast` 命名空间在 zh-CN 与 en-US 的叶子 key 集合必须完全一致（由既有 `i18n-keys-contract.test.ts` 的双向校验 + 本 ADR 守卫双保险）
+  - 守卫测试的源码扫描必须先剥离行注释再匹配 —— WHY 注释会引用中文原文与 `useI18n()` 等字样，不剥离会产生误报（实施中已实际发生）
+  - 含占位符的文案一律走 `tWithParams`，禁止「字符串兜底 + 事后 `.replace()` 链式替换」
+  - 本轮只改前端（`frontend/src/composables/useCompareStore.ts` + 两个语言包 + 新增测试），不改后端、不改路由、不改 API 契约
+关联文件: frontend/src/composables/useCompareStore.ts, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/compare-toast-i18n.test.ts, .ai/decisions.md, .ai/suggestions.md

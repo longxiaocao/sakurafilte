@@ -1,7 +1,34 @@
 import { reactive, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import i18n from '@/i18n'
 import { publicCompareApi, publicOemCatalogCompareApi } from '@/api'
 import type { PublicProductDetail } from '@/api/types'
+
+// WHY 用 i18n.global.t 而非 useI18n(): 本模块是模块级单例 (模块顶层即调用 restore()),
+//   不在组件 setup() 上下文中, useI18n() 会抛 "Must be called at the top of a setup function"。
+//   与 router/index.ts 的既有范式保持一致。
+const t = (key: string, fallback: string) => {
+  const msg = i18n.global.t(key)
+  return msg && msg !== key ? msg : fallback
+}
+
+// WHY 必须与 t 分开: vue-i18n 9 的 t(key, 第二参) 语义是「具名插值对象」,
+//   传字符串会被当成插值上下文 —— 实测把 "已加入 ({n}/{max})" 当第二参传入时,
+//   得到 "Added to comparison (/)" (占位符被替换成空串)。
+//   因此含占位符的文案一律走本函数: 字典命中时由 vue-i18n 插值,
+//   未命中时自行替换 fallback 中的 {占位符} (fallback 是纯字符串, vue-i18n 不会碰它)。
+const tWithParams = (
+  key: string,
+  params: Record<string, string | number>,
+  fallback: string
+): string => {
+  const msg = i18n.global.t(key, params)
+  if (msg && msg !== key) return msg
+  return Object.entries(params).reduce(
+    (acc, [name, value]) => acc.replace(`{${name}}`, String(value)),
+    fallback
+  )
+}
 
 // V3(2026-08-25) 用户反馈: 加入对比后没有常驻浮动 N/6 控件, 客户没地方点"查看对比".
 //   全局共享对比状态 (模块级单例) — 任何页面 (聚合搜索/高级搜索/详情页) 的
@@ -110,7 +137,8 @@ async function fetchProducts() {
     state.products = idsSnapshot.map((id) => map.get(id)).filter((p): p is PublicProductDetail => !!p)
   } catch (e: any) {
     if (e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED') return  // 主动 abort, 忽略
-    ElMessage.error(e?.problem?.detail || e?.response?.data?.error || e?.message || '对比加载失败')
+    ElMessage.error(e?.problem?.detail || e?.response?.data?.error || e?.message
+      || t('compare.toast.load_failed', '对比加载失败'))
   } finally {
     if (fetchAbort === ctrl) fetchAbort = null
     state.loading = false
@@ -163,7 +191,8 @@ async function fetchCatalogProducts() {
     })
   } catch (e: any) {
     if (e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED') return
-    ElMessage.error(e?.problem?.detail || e?.response?.data?.detail || e?.response?.data?.error || e?.message || '目录对比加载失败')
+    ElMessage.error(e?.problem?.detail || e?.response?.data?.detail || e?.response?.data?.error || e?.message
+      || t('compare.toast.catalog_load_failed', '目录对比加载失败'))
   } finally {
     // 被新请求取消的旧请求不得提前覆盖新请求的 loading 状态。
     if (catalogFetchAbort === ctrl) {
@@ -185,11 +214,18 @@ export function useCompareStore() {
     /** 加入对比 (任意页面调用). 返回是否成功 */
     add(id: number): boolean {
       if (state.ids.includes(id)) {
-        ElMessage.info('已在对比列表中')
+        ElMessage.info(t('compare.toast.already_added', '已在对比列表中'))
         return false
       }
       if (state.ids.length >= MAX_COMPARE) {
-        ElMessage.warning({ message: `最多对比 ${MAX_COMPARE} 个产品, 可点击浮动栏"清空对比"后重新添加`, duration: 4000 })
+        ElMessage.warning({
+          message: tWithParams(
+            'compare.toast.max_reached',
+            { max: MAX_COMPARE },
+            '最多对比 {max} 个产品, 可点击浮动栏"清空对比"后重新添加'
+          ),
+          duration: 4000,
+        })
         return false
       }
       state.ids.push(id)
@@ -197,7 +233,11 @@ export function useCompareStore() {
       // V3(2026-08-26): 每次 add 都触发 fetchProducts — 内部用 AbortController 取消旧请求,
       //   保证 products 数组最终覆盖为最新完整 ids 的详情 (修复竞态导致 3 个只显示 2 个的 bug).
       fetchProducts().catch(() => {})
-      ElMessage.success(`已加入对比 (${state.ids.length}/${MAX_COMPARE})`)
+      ElMessage.success(tWithParams(
+        'compare.toast.added',
+        { n: state.ids.length, max: MAX_COMPARE },
+        '已加入对比 ({n}/{max})'
+      ))
       return true
     },
 
@@ -205,21 +245,32 @@ export function useCompareStore() {
     addCatalog(oemNo1: string): boolean {
       const key = normalizeOemKey(oemNo1)
       if (!key) {
-        ElMessage.warning('缺少有效 OEM NO 1，无法加入目录对比')
+        ElMessage.warning(t('compare.toast.missing_oem_no1', '缺少有效 OEM NO 1，无法加入目录对比'))
         return false
       }
       if (catalogState.oemNo1.some((value) => normalizeOemKey(value) === key)) {
-        ElMessage.info('该目录产品已在对比列表中')
+        ElMessage.info(t('compare.toast.catalog_already_added', '该目录产品已在对比列表中'))
         return false
       }
       if (catalogState.oemNo1.length >= MAX_COMPARE) {
-        ElMessage.warning({ message: `目录产品最多对比 ${MAX_COMPARE} 个，请清空目录对比后重新添加`, duration: 4000 })
+        ElMessage.warning({
+          message: tWithParams(
+            'compare.toast.catalog_max_reached',
+            { max: MAX_COMPARE },
+            '目录产品最多对比 {max} 个，请清空目录对比后重新添加'
+          ),
+          duration: 4000,
+        })
         return false
       }
       catalogState.oemNo1.push(oemNo1.trim())
       persistCatalog()
       fetchCatalogProducts().catch(() => {})
-      ElMessage.success(`已加入目录对比 (${catalogState.oemNo1.length}/${MAX_COMPARE})`)
+      ElMessage.success(tWithParams(
+        'compare.toast.catalog_added',
+        { n: catalogState.oemNo1.length, max: MAX_COMPARE },
+        '已加入目录对比 ({n}/{max})'
+      ))
       return true
     },
 
@@ -258,13 +309,13 @@ export function useCompareStore() {
       state.products = []
       state.open = false
       persist()
-      ElMessage.success('已清空对比')
+      ElMessage.success(t('compare.toast.cleared', '已清空对比'))
     },
 
     /** 打开对比抽屉 (首次打开拉详情) */
     async openCompare() {
       if (state.ids.length === 0) {
-        ElMessage.warning('请先在结果中点击"加入对比"')
+        ElMessage.warning(t('compare.toast.pick_first', '请先在结果中点击"加入对比"'))
         return
       }
       state.open = true
@@ -273,7 +324,7 @@ export function useCompareStore() {
 
     async openCatalogCompare() {
       if (catalogState.oemNo1.length === 0) {
-        ElMessage.warning('请先从 OEM 目录产品详情加入对比')
+        ElMessage.warning(t('compare.toast.pick_catalog_first', '请先从 OEM 目录产品详情加入对比'))
         return
       }
       catalogState.open = true
