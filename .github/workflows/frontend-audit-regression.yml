@@ -67,43 +67,66 @@ jobs:
       # 判定本次提交是否触及前端运行时: 决定要不要跑完整的 61 项只读审计。
       # WHY 用 git diff 而非第三方 paths-filter action: 不引入新依赖, 且本工作流
       #   已在 checkout 之后, 直接对比 base..head 的变更路径即可。
+      # 判定本次提交是否触及前端运行时: 决定要不要跑完整的 61 项只读审计。
+      # WHY 走 GitHub API 而非本地 git:
+      #   - runner 的 checkout 是浅克隆 (depth=1), 本地只有 1 个提交,
+      #     `git rev-parse HEAD^` 报 "unknown revision" (实测 run 52694710078)
+      #   - PowerShell 5.1 在 ErrorActionPreference=Stop 下, git 写 stderr 会抛
+      #     NativeCommandError 中断脚本, 2>$null 拦不住 (异常在 PowerShell 层)
+      #   - API 的 commits/{sha}.files 直接给出「本次提交改动的文件」, 语义精确,
+      #     既不需要父提交对象, 也不受浅克隆影响
+      # 保守原则: 任一环节不可用一律判定为「有前端变更」跑完整审计, 绝不漏检。
       - name: Detect frontend changes
         id: changes
         shell: powershell
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          # WHY 多级回退: 自托管 runner 上 $env:GITHUB_EVENT_BEFORE 实测为空
-          #   (2026-12-30 14:24 的运行输出 "no usable base", 说明该变量不可靠),
-          #   故依次尝试 push 事件 before -> git HEAD^ -> 保守判定。
-          $base = $env:GITHUB_EVENT_BEFORE
-          if ([string]::IsNullOrWhiteSpace($base) -or $base -match '^0+$') {
-            $base = (git rev-parse HEAD^ 2>$null)
-            if ($LASTEXITCODE -ne 0) { $base = '' }
-            Write-Host "fallback base from git HEAD^ : $base"
+          $ErrorActionPreference = 'Continue'
+          $headers = @{ 'User-Agent' = 'sakurafilter-audit'; 'Accept' = 'application/vnd.github+json' }
+          if (-not [string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+            $headers['Authorization'] = "Bearer $env:GH_TOKEN"
           }
-          if ([string]::IsNullOrWhiteSpace($base) -or $base -match '^0+$') {
-            Write-Host "changed_frontend=true (no usable base)"
+          $files = $null
+          try {
+            $uri = "https://api.github.com/repos/$env:GH_REPO/commits/$env:GH_SHA"
+            $resp = Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec 30
+            $files = @($resp.files | ForEach-Object { $_.filename })
+          } catch {
+            Write-Host "commit API failed: $($_.Exception.Message)"
+          }
+          if ($null -eq $files -or $files.Count -eq 0) {
+            # 文件列表为空有两种可能: 该提交确实没改文件, 或 API 失败。
+            # 用父提交信息交叉验证: 若能取到父提交且 files 为空, 视为「无变更」;
+            # 否则保守判定有前端变更。
+            $files = @()
+            try {
+              $uri2 = "https://api.github.com/repos/$env:GH_REPO/commits/$env:GH_SHA"
+              $resp2 = Invoke-RestMethod -Uri $uri2 -Headers $headers -TimeoutSec 30
+              $fileCount = @($resp2.files).Count
+              $parentCount = @($resp2.parents).Count
+              Write-Host "files=$fileCount parents=$parentCount"
+              if ($fileCount -eq 0 -and $parentCount -gt 0) {
+                Write-Host "changed_frontend=false (commit has no file changes)"
+                Write-Host "changed_frontend=false" >> $env:GITHUB_OUTPUT
+                exit 0
+              }
+            } catch {
+              Write-Host "verify failed: $($_.Exception.Message)"
+            }
+            Write-Host "changed_frontend=true (cannot determine file list)"
             Write-Host "changed_frontend=true" >> $env:GITHUB_OUTPUT
             exit 0
           }
-          # 基线对象必须在本地存在 (浅克隆会让 diff 失败)
-          git cat-file -e "$base^{commit}" 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "changed_frontend=true (base object not available locally)"
-            Write-Host "changed_frontend=true" >> $env:GITHUB_OUTPUT
-            exit 0
-          }
-          $changed = git diff --name-only "$base..$env:GITHUB_SHA" 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "changed_frontend=true (diff failed)"
-            Write-Host "changed_frontend=true" >> $env:GITHUB_OUTPUT
-            exit 0
-          }
-          $hit = $changed | Where-Object { $_ -like 'frontend/src/*' -or $_ -like 'frontend/tests/*' -or $_ -like 'frontend/*.ts' -or $_ -like 'frontend/*.json' }
+          $hit = $files | Where-Object { $_ -like 'frontend/src/*' -or $_ -like 'frontend/tests/*' -or $_ -like 'frontend/*.*' }
           if ($hit) {
             Write-Host "changed_frontend=true"
-            Write-Host "  $($hit -join ', ')"
+            Write-Host ("  " + ($hit -join ', '))
           } else {
-            Write-Host "changed_frontend=false (no frontend runtime/test change)"
+            Write-Host "changed_frontend=false (no frontend change)"
+            Write-Host ("  changed files: " + ($files -join ', '))
           }
           Write-Host "changed_frontend=$([bool]$hit)" >> $env:GITHUB_OUTPUT
 
