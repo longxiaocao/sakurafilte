@@ -2,12 +2,16 @@ import json, subprocess, urllib.request, urllib.error, base64, os, sys
 
 # 单 commit 推送: 用 Git Data API (blob→tree→commit→ref) 一次提交所有文件
 # 替代 Contents API 逐文件 PUT (每个文件一个 commit → 中间态编译失败 → CI/E2E 失败邮件)
-# 用法: python push_single_commit.py
+# 用法: python scripts/push-single-commit.py
 
 def sh(cmd):
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True,
                        encoding="gbk", errors="replace")
     return r.stdout.strip()
+
+def git_bytes(args):
+    """list 形式调用 git (不经 shell), 避免中文路径经过 shell/argv 时的编码与转义问题。"""
+    return subprocess.run(['git'] + args, capture_output=True, cwd=repo).stdout
 
 def api(url, method="GET", data=None, token=None):
     req = urllib.request.Request(url, method=method,
@@ -34,8 +38,31 @@ if not token:
     sys.exit(1)
 
 commit = sh(f'cd /d {repo} && git rev-parse HEAD')
-files = [f for f in sh(f'cd /d {repo} && git diff-tree --no-commit-id --name-only -r {commit}').splitlines() if f.strip()]
 msg = sh(f'cd /d {repo} && git log -1 --format=%B {commit}')
+
+def changed_paths():
+    """本次提交的变更文件路径 (UTF-8 字节流, 不经 shell, 中文路径不被 GBK 破坏)。"""
+    out = git_bytes(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', commit])
+    return [p.decode('utf-8') for p in out.split(b'\0') if p]
+
+def blob_of(path):
+    """从 git 对象库取该路径在 HEAD 中的 blob 内容与 mode。
+
+    WHY 不能读工作区文件: Windows 按 core.autocrlf 检出为 CRLF, 而对象库存的是 LF
+    blob, 直接读工作区会把 CRLF 版本推上远端 —— 远端 tree 与本地 tree 不一致
+    (2026-12-30 实测相差 76 处 CR), CI 跑的内容与本地提交内容不同。
+    """
+    out = git_bytes(['ls-tree', '-r', '-z', commit])
+    for rec in out.split(b'\0'):
+        if not rec:
+            continue
+        meta, _, name = rec.partition(b'\t')
+        if name.decode('utf-8') == path:
+            mode, _typ, sha = meta.decode('utf-8').split()
+            return mode, git_bytes(['cat-file', 'blob', sha])
+    raise KeyError(path)
+
+files = changed_paths()
 print(f"提交 {commit[:8]}, {len(files)} 个文件, 单 commit 推送中...")
 
 # 1. 当前 master 最新 commit (parent)
@@ -53,14 +80,14 @@ if parent_tree == local_tree:
     print(f"✅ 远端 master ({parent[:8]}) 的 tree 已等于本地 HEAD ({local_tree[:8]}), 内容已推送, 跳过")
     sys.exit(0)
 
-# 2. 每个文件创建 blob
+# 2. 每个文件创建 blob (内容取自对象库, mode 取真实值)
 tree_items = []
 for fp in files:
-    content = open(os.path.join(repo, fp), "rb").read()
+    mode, content = blob_of(fp)
     blob = api("https://api.github.com/repos/longxiaocao/sakurafilte/git/blobs",
                "POST", {"content": base64.b64encode(content).decode(), "encoding": "base64"}, token)
-    tree_items.append({"path": fp, "mode": "100644", "type": "blob", "sha": blob["sha"]})
-    print(f"  blob: {fp}")
+    tree_items.append({"path": fp, "mode": mode, "type": "blob", "sha": blob["sha"]})
+    print(f"  blob: {fp} ({mode}, {len(content)} B)")
 
 # 3. 创建 tree (base = parent 的 tree)
 tree = api("https://api.github.com/repos/longxiaocao/sakurafilte/git/trees",
