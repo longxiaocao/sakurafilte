@@ -1258,3 +1258,29 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 本次只改 `scripts/` 与 `.github/workflows/frontend-audit-regression.yml`，不改前端运行时代码、不改审计用例、不改端口号
 验证: 两个 ps1 经 `System.Management.Automation.Language.Parser::ParseFile` 解析 0 错误；工作流 YAML 经 PyYAML 解析通过（11 steps）；身份探针双向实测：门禁后端 5148 → True、E2E 后端 55148 → False（正确拒绝）、经 5175 代理 → True；改造后执行 `scripts/ensure-perf-stack.ps1`（带 `.env.prod` 的 ADMIN_PWD）输出 `OK: perf gate stack already live (5148=200, 5175=200, gate identity verified)` 且 exit 0，未驱逐任何进程；本地以 `.env.prod` 的 ADMIN_PWD 复现 CI 同款只读审计（10 个 spec、`--project=chromium`）**61 passed (3.5m) 全绿**，含此前全部失败项（i18n CJK 残留、全路由 19 条、机型过滤、搜索可见性、deep-flow 登录与目录抽屉）；CI 侧 Frontend Audit Regression 两次失败均止步于 `actions/checkout`（`curl 28` 直连超时 / `CONNECT tunnel failed, response 502`），属自托管 runner 的 GitHub 连通性基建抖动（ADR #52 已记载），**未进入审计步骤**；**已知历史瑕疵**：推送时 GitHub API 直连间歇 `SSL EOF`，重试导致 master 上出现 3 个 tree 相同的连续提交（f23d9e6 → 141cdde → d306333），protected branch 禁止 force-push（10/10 required checks）故无法回滚 —— 已在 `scripts/push-single-commit.py` 补幂等守卫（远端 tree 等于本地 tree 即跳过）并修复其 token 获取（临时 token 文件已被清理导致原实现 FileNotFoundError，回退 `gh auth token`）
 关联文件: scripts/run-gate-frontend.ps1, scripts/ensure-perf-stack.ps1, .github/workflows/frontend-audit-regression.yml, .ai/decisions.md, .ai/suggestions.md
+
+# ADR #75 推送工具链可靠性：幂等性、内容一致性与编码正确性
+决策: 修复 `scripts/push-single-commit.py`（仓库唯一的正式推送工具）的三处缺陷，并记录由此产生的历史瑕疵：(1) **幂等性** —— 推送前比对远端 master 的 tree 与本地 HEAD 的 tree，已推送则直接退出，不再重建提交；(2) **内容一致性** —— 待推送的 blob 改为从 git 对象库读取（`git ls-tree -r -z` 定位 blob SHA 与真实 mode，`git cat-file blob` 取内容），不再读工作区文件；(3) **编码正确性** —— `sh()` 的 git 输出解码由 GBK 改为 UTF-8，变更文件列表改用 `git diff-tree --name-only -r -z` 的 UTF-8 字节流。同时补上 token 获取回退（原读已被清理的临时 token 文件，导致脚本整体 FileNotFoundError）。三处缺陷均已由实测复现与验证。
+理由:
+  - 这三处缺陷不是理论风险，而是本轮（2026-12-30）**实际发生并已在 master 历史上留下痕迹**的故障，修复的目的是止血与防止复发：
+    - 幂等性缺陷：GitHub API 直连间歇 `SSL EOF`，调用方重试 3 次 → master 上出现 3 个 tree 完全相同的连续提交（`f23d9e6` → `141cdde` → `d306333`）。protected branch 禁止 force-push（`10 of 10 required status checks are expected. Cannot force-push to this branch`），这些重复提交**永久留在历史里，无法回滚**。
+    - 内容一致性缺陷：脚本用 `open(工作区文件, "rb")` 取待推送内容，而 Windows 按 `core.autocrlf` 检出为 CRLF、git 对象库存的是 LF blob —— 推送后远端 tree（`6620ef2`）与本地 tree（`6011e08`）不符，`scripts/push-single-commit.py` 相差 76 处 CR。后果是 **CI 跑的内容与本地提交内容不同**；`sync_sha.py` 的 tree 一致性校验也因此拒绝对齐，本地/远端指针无法收敛。
+    - 编码正确性缺陷：`sh()` 用 `encoding="gbk"` 解码 `git log --format=%B`，UTF-8 中文被按 GBK 解码成乱码后原样 POST 给 GitHub，**乱码写进了 commit message** —— `16b41eb` / `6b32586` / `6ca10e6` 三个提交的标题均为乱码（如「闂ㄧ佹爤韬€浠藉姞鍥€」）。同一问题也会破坏含中文的变更文件路径，导致这类文件无法推送。
+  - 三者共同指向同一类工程缺陷：**推送工具把「本地工作区状态」当作「提交内容」的事实来源**，而 Git 的事实来源是对象库。以工作区为准，在 `core.autocrlf` 环境与中文提交信息下必然出错。
+  - 幂等性是推送类工具的**基本契约**：网络必然会有瞬时故障，重试是常态。工具必须让「重试」与「只推一次」等价，否则每次故障都会污染受保护分支的不可改写历史。
+  - 本轮最终形态：远端 master = 本地 HEAD = `6c34be88`，工作区干净，远端 tree == 本地 tree，重复提交与乱码标题均已停止产生。
+排除方案:
+  - 直接用 `git push` 推送：历史 `F:\sakurafilter-real\.git\config` 与 runner 环境均存在 `insteadOf` 重写与代理不稳定问题（ADR #52 记载「仅 `git push origin master` 可能静默不更新远端」），且直连 DNS 间歇污染导致 21s 级超时 —— 正是本轮 `git fetch` 前两次失败的成因，不可靠。
+  - 用 GitHub CLI `gh api` 逐个 PUT 文件（Contents API）：每个文件一个 commit，中间态会触发失败的 CI/E2E —— 这正是本脚本当初被创建的原因。
+  - 只修幂等性、不修内容一致性与编码：重复提交会止住，但 CI 跑的内容仍可能与本地提交不同、中文提交标题仍会乱码，等于把问题从「显眼」换成「隐蔽」。
+  - 把本地与远端的 SHA 对齐交给 `sync_sha.py`：它要求 tree 与 parent 均一致才敢 `update-ref`（防丢本地改动），在 tree 已分叉时会**正确地拒绝** —— 因此对齐能力依赖于先修好内容一致性，二者是前后关系而非替代关系。
+约束:
+  - `scripts/push-single-commit.py` 仍是「经 GitHub API 推送」的实现，不改推送通道（Contents API 逐文件 PUT 会产生中间态提交）
+  - 幂等守卫比较的是 **tree**（内容）而非 commit SHA：API 创建的提交与本地提交 SHA 必然不同（时区与 message 尾字节差异），比较 SHA 会永远判定为「未推送」
+  - tree 取值必须用 `git show -s --format=%T`，不能用 `git rev-parse <sha>^{tree}` —— cmd.exe 会把 `^` 当转义符吃掉，git 收到的是 `<sha>{tree}`
+  - blob 必须从对象库取，且 tree item 的 mode 沿用 `ls-tree` 的真实值（不硬编码 100644，否则会改掉可执行脚本的权限位）
+  - 所有 git 调用改用 list 形式的 `subprocess`（不经 shell），避免中文路径经过 cmd 与 GBK 解码
+  - token 只从本地文件或 `gh auth token` 获取，**不入库、不打印**（本轮曾因诊断脚本把 token 打印到终端输出，已避免复用该写法）
+  - 本次只改 `scripts/push-single-commit.py`，不改任何运行时代码、不改 CI 工作流、不改 ADR 之外的项目文件
+验证: `ast.parse` 语法 OK；幂等守卫实测输出「远端 master (<sha>) 的 tree 已等于本地 HEAD (<tree>), 内容已推送, 跳过」且不新建提交；修复后推送的远端 tree 与本地 tree 完全一致（`280bb800...`），`git update-ref` 后本地 HEAD == 远端 master == `6c34be88`，工作区干净；编码修复后推送的提交标题在远端按 UTF-8 正确显示（`6c34be88 fix(ci): 推送脚本的 git 输出必须按 UTF-8 解码...`）；blob 源修复后推送内容与提交内容逐字节一致（远端 blob 的 CR 数为 0，与对象库一致）
+关联文件: scripts/push-single-commit.py, .ai/decisions.md, .ai/context.md
