@@ -67,7 +67,7 @@ services:
       RateLimit__Enabled: "false"
       RateLimit__AuthPermitsPerMinute: "999"
       Cors__AllowedOrigins__0: http://localhost:58080
-      Cors__AllowedOrigins__1: http://localhost:5175
+      Cors__AllowedOrigins__1: http://localhost:5176
       Auth__DevStaticToken: e2e-isolated-static-token-please-change-32-chars
       Jwt__SigningKey: e2e-isolated-jwt-signing-key-please-change-32-chars
       Search__CursorHmacKey: e2e-isolated-cursor-hmac-key-please-change

@@ -52,7 +52,7 @@ jobs:
     runs-on: [self-hosted, perf]
     timeout-minutes: 90
     env:
-      BASE_URL: http://localhost:5175
+      BASE_URL: http://localhost:5176
       BACKEND_URL: http://localhost:5148
       SAKURA_API_PROXY_TARGET: http://localhost:5148
     steps:
@@ -191,26 +191,24 @@ jobs:
           $be = 0
           $fe = 0
           try { $be = [int](curl.exe -s -o NUL -w "%{http_code}" http://localhost:5148/health/ready) } catch {}
-          try { $fe = [int](curl.exe -s -o NUL -w "%{http_code}" http://localhost:5175) } catch {}
+          try { $fe = [int](curl.exe -s -o NUL -w "%{http_code}" http://localhost:5176) } catch {}
           Write-Host "backend=$be frontend=$fe"
           if ($be -ne 200 -or $fe -ne 200) {
-            throw "perf stack not ready (backend=$be frontend=$fe). Start F:/sakurafilter-perf backend and Vite 5175 first."
+            throw "perf stack not ready (backend=$be frontend=$fe). Start F:/sakurafilter-real backend and Vite gate 5176 first."
           }
-          # Gate identity assertion: 5175 must be the gate frontend proxying to the
-          # gate backend 5148. Port 5175 is ALSO the documented local dev port
-          # (vite.config.ts / AGENTS.md), so a stray `npm run dev` can own it; a plain
-          # HTTP 200 on 5175 cannot tell the two apart.
-          # The gate admin credential only validates against the gate backend (the E2E
-          # stack answers 401 for it), so a successful login THROUGH 5175 proves which
-          # server owns the port.
-          # WHY: without this assertion a hijacked 5175 fails the audit with a
+          # Gate identity assertion (ADR #82): 5176 is exclusively the gate frontend
+          # proxying to gate backend 5148, while 5175 belongs to local `npm run dev`.
+          # This probe is retained as defence in depth: the gate admin credential only
+          # validates against the gate backend (the E2E stack answers 401 for it), so a
+          # successful login THROUGH 5176 proves which server owns the port.
+          # WHY: without this assertion a hijacked gate port fails the audit with a
           # misleading 10-minute diff (19 admin routes bounced to /login, empty
           # machine-type / search data) instead of an immediate actionable error.
           $payload = @{ username = 'admin'; password = $env:ADMIN_PWD } | ConvertTo-Json -Compress
           $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
           $code = 0
           try {
-            $null = Invoke-RestMethod -Uri 'http://localhost:5175/api/auth/login' -Method Post `
+            $null = Invoke-RestMethod -Uri 'http://localhost:5176/api/auth/login' -Method Post `
               -ContentType 'application/json' -Body $bytes -TimeoutSec 20
             $code = 200
           } catch {
@@ -218,7 +216,7 @@ jobs:
           }
           Write-Host "gate-identity-login=$code"
           if ($code -ne 200) {
-            throw "port 5175 is not the gate frontend (login via 5175 returned $code). A local dev server may have taken over port 5175; stop it and re-run scripts/ensure-perf-stack.ps1."
+            throw "port 5176 is not the gate frontend (login via 5176 returned $code). Stop any foreign listener and re-run scripts/ensure-perf-stack.ps1."
           }
 
       # WHY 有条件: 非 frontend 变更的提交只跑轻量守卫 (上面的 Guard 步骤), 不重复跑 61 项审计。

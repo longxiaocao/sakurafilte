@@ -19,7 +19,7 @@ services:
       - "127.0.0.1:56148:5148"
     environment:
       Cors__AllowedOrigins__0: http://localhost:58090
-      Cors__AllowedOrigins__1: http://localhost:5175
+      Cors__AllowedOrigins__1: http://localhost:5176
 
   frontend:
     image: sakurafilter-current-e2e-web:5b078d59473f

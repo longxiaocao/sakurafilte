@@ -47,7 +47,7 @@ services:
     environment:
       ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=sakurafilter_candidate_20261207;Username=postgres;Password=e2e-only-password
       Cors__AllowedOrigins__0: http://localhost:58100
-      Cors__AllowedOrigins__1: http://localhost:5175
+      Cors__AllowedOrigins__1: http://localhost:5176
 
   frontend:
     image: sakurafilter-web:candidate-20261207-wt

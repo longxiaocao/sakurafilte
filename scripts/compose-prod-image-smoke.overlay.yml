@@ -20,7 +20,7 @@ services:
     environment:
       ASPNETCORE_URLS: http://+:8080
       Cors__AllowedOrigins__0: http://localhost:58092
-      Cors__AllowedOrigins__1: http://localhost:5175
+      Cors__AllowedOrigins__1: http://localhost:5176
     networks:
       default:
         aliases:

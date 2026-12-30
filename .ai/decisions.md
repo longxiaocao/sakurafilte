@@ -1481,3 +1481,30 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - git 路径经代理实测：`git ls-remote https://github.com/longxiaocao/sakurafilte.git HEAD` 返回 `844d6b33…`
 
 关联文件: scripts/github-connect-proxy.py, .ai/decisions.md, .ai/suggestions.md
+
+# ADR #82 门禁栈端口与本地 dev 端口彻底分离（5175 归 dev，5176 归门禁）
+
+决策:
+1. **5175 专属本地开发**：`AGENTS.md`、`frontend/vite.config.ts`、`scripts/dev-up.ps1`/`dev-up.bat`/`dev-down.ps1`/`_run-frontend.ps1` 与 `frontend/tests/` 下 36 个测试文件的 `BASE_URL || 'http://localhost:5175'` 默认值全部保持不动，开发习惯零改动
+2. **5176 专属自托管门禁栈**：`scripts/run-gate-frontend.ps1` 以 `--port 5176 --host 127.0.0.1` 启动；`scripts/ensure-perf-stack.ps1` 全部 17 处端口/任务名迁到 5176，计划任务重建为 `SakuraPerfGateFrontend5176`；`scripts/run-gate-backend.ps1` 的 `Cors__AllowedOrigins__0` 与 `.github/workflows/frontend-audit-regression.yml` 的 `BASE_URL`、Guard 身份探针同步迁到 5176
+3. **4 处本地/E2E 隔离栈 overlay 的 `Cors__AllowedOrigins__1` 同步改 5176**：`scripts/compose-candidate-20261207.overlay.yml`、`scripts/compose-current-e2e.overlay.yml`、`scripts/compose-prod-image-smoke.overlay.yml`、`docker-compose.e2e.yml`
+4. **保留 ADR #74 的门禁身份探针作为纵深防御**：端口已物理分离，但探针仍能在 5176 被外来服务占用时 fail-fast 并自愈，不因分离而移除
+
+理由:
+- ADR #74 的「绑定 127.0.0.1 + 身份探针」只解决了「门禁不被静默接管」与「失败可诊断/可自愈」，**未消除争抢本身**：若本地 `npm run dev` 先占 5175，CI 会驱逐 dev 进程；反之 `npm run dev` 因端口被占退到 5176，与 `AGENTS.md` 文档不一致
+- 5176 实测空闲，门禁栈全部消费方（CI workflow、`ensure-perf-stack.ps1`）均走 `localhost` 回环，迁移不引入局域网暴露面
+- 生产走 nginx:443，CORS 白名单中生产 compose 用的是 `http://localhost:80`，与 5175/5176 无关 —— 生产零影响
+
+排除方案:
+  - 方案 B（维持现状靠身份探针驱逐）：零改动，但 CI 与本地 dev 仍会互相打断，P1 遗留无法收口
+  - 方案 C（dev 迁 5176、门禁留 5175）：需改 `AGENTS.md`、`vite.config.ts`、dev 脚本及 36 个测试文件默认值，团队沟通与回归成本显著更高
+  - 迁移时只改脚本、不重建计划任务：`SakuraPerfGateFrontend5175` 仍占 5175 并持续启动旧端口 Vite，dev 与门禁冲突依旧
+
+验证:
+  - 静态检查：3 个 ps1 经 `Parser::ParseFile` 0 错误；workflow 与 4 处 compose YAML 经 PyYAML 解析通过；门禁相关文件无任何运行态 5175 残留（仅注释中保留「5175 归 dev」的说明）
+  - 计划任务与端口：`SakuraPerfGateFrontend5175` 已注销、`SakuraPerfGateFrontend5176` 创建并 Running；`SakuraPerfGateBackend5148` 重启后 Running；`netstat` 确认 5175 空闲、5176 门禁前端、5148 门禁后端
+  - CORS 预检实测：`Origin: http://localhost:5176` 返回 `Access-Control-Allow-Origin: http://localhost:5176`；`Origin: http://localhost:5175` 无该响应头（确认旧后端进程已完全替换）
+  - 身份探针与自愈幂等：`backend=200 frontend=200 gate-identity-login=200 token=True`；带 `ADMIN_PWD` 复跑 `scripts/ensure-perf-stack.ps1` 输出 `OK: perf gate stack already live (5148=200, 5176=200, gate identity verified)`，exit 0，未驱逐进程
+  - 只读审计全量：`BASE_URL=http://localhost:5176` 下 CI 同款 10 个 spec **61 passed (3.3m)**，含全路由、i18n CJK 残留、移动端视口、运维 tab、机型过滤、搜索可见性、联想一致性、交互、UI 走查与 deep-flow
+
+关联文件: scripts/run-gate-frontend.ps1, scripts/ensure-perf-stack.ps1, scripts/run-gate-backend.ps1, .github/workflows/frontend-audit-regression.yml, scripts/compose-candidate-20261207.overlay.yml, scripts/compose-current-e2e.overlay.yml, scripts/compose-prod-image-smoke.overlay.yml, docker-compose.e2e.yml, .ai/suggestions.md
