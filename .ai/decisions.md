@@ -1315,3 +1315,27 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 含占位符的文案一律走 `tWithParams`，禁止「字符串兜底 + 事后 `.replace()` 链式替换」
   - 本轮只改前端（`frontend/src/composables/useCompareStore.ts` + 两个语言包 + 新增测试），不改后端、不改路由、不改 API 契约
 关联文件: frontend/src/composables/useCompareStore.ts, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/compare-toast-i18n.test.ts, .ai/decisions.md, .ai/suggestions.md
+# ADR #77 把 Frontend Audit Regression 纳入 required checks：消除 path 过滤造成的治理缺口
+决策: 去掉审计工作流 `on.push.paths` 的路径过滤，改为每次 push 都运行（check-run 始终产生），把完整的 61 项只读审计用步骤级 `if` 门控到「本次提交触及前端运行时/测试」时才执行；随后把该 job 名加入分支保护的 `required_status_checks.contexts`。
+理由:
+  - 治理缺口：`Frontend Audit Regression` 长期不在 required checks 内（分支保护现为 10 项，全部来自 CI / E2E / docker 的 job），所以它反复变红也从不阻断合并 —— 这正是它「被忽视却反复变红」的根因。ADR #74 加固门禁栈、ADR #76 修复文案语言感知后，若审计仍无阻断力，下次回归依旧只是「一条红记录」。
+  - 直接加 required checks 是危险的，本 ADR 的实测证据决定了必须先改工作流：path 过滤会让工作流在匹配的提交上「根本不运行」，该 check-run 因此不存在。实测提交 `9b607bc1`（仅 `.ai/` + `scripts/` 变更，不匹配 `frontend/**`）的 check-runs 只有 10 项且**没有 audit**；提交 `6c8c15be`（含 `frontend/` 变更）有 11 项含 `audit`。把一个「有时根本不产生 check-run」的名字放进 required checks，会让所有不匹配 paths 的提交永远等不到该 check —— 直接锁死分支。
+  - 改造后两条性质同时成立：(1) check-run 每次 push 都产生 —— 不会锁死分支；(2) 前端一旦改动，完整 61 项审计照跑 —— 阻断力不打折。
+  - 步骤级门控而非 job 级分流：保持单 job（`audit`），check 名稳定，分支保护只需加一项；避免拆成两个 job 导致 required check 名随触发条件漂移。
+排除方案:
+  - 直接把现有 `audit` 加进 required checks：会锁死分支（上述实测已证），不可行。
+  - 拆成两个 job（轻量 job 永远跑 + 重审计 job 条件跑），把两个名字都加进 required checks：可行但 required check 名会多一个，且两个 job 的 check-run 都需在每次提交上出现；单 job + 步骤级 `if` 更简洁且 check 名唯一。
+  - 用第三方 `dorny/paths-filter` action 判定变更：会引入新依赖（供应链面扩大），且本工作流已在 checkout 之后，直接 `git diff --name-only base..head` 即可，无需额外 action。
+  - 把 61 项审计改成每次 push 都跑：正确性上没问题，但该审计需真实 perf 栈 + Playwright 浏览器，单次约 3.5 分钟（CI 上 10 分钟量级），每次提交都付这个成本不划算；门控后前端提交仍必跑完整审计，nightly 与人工触发也始终跑完整审计。
+约束:
+  - 变更检测放在 checkout 之后（需要 git 仓库与 base..head 对象），用 `${{ github.event.before }}` 作为 base；force-push 或首次推送（base 全 0）时保守判定为「有前端变更」，跑完整审计，绝不因为无法比较而漏检
+  - 判定路径范围：`frontend/src/**`、`frontend/tests/**`、以及 `frontend/` 顶层的 `*.ts` / `*.json`（含 `vite.config.ts`、`package.json`、字典契约入口）；纯文档与 `.ai/` / `scripts/` 变更不触发完整审计
+  - 被门控的重依赖步骤：`Setup Node`、`Install frontend deps`（`npm ci`）、`Ensure Playwright chromium` —— 非前端提交不必付冷缓存安装成本；始终执行的步骤为连通性预处理、变更检测、凭据加载、门禁栈自愈与身份断言（后者正是 ADR #74 的探针，是 required check 的实际价值所在）
+  - `schedule`（nightly）与 `workflow_dispatch` 始终执行完整审计
+  - 工作流内联 PowerShell 保持 ASCII-only（PowerShell 5.1 以 ANSI 读取 UTF-8 脚本，中文注释会吞掉相邻行 —— 本轮编写校验脚本时已实际踩到）
+验证:
+  - YAML 经 PyYAML 解析通过（12 steps）；7 个内联 `run` 块经 `System.Management.Automation.Language.Parser::ParseFile` 解析 0 错误（校验时先把 `${{ ... }}` 表达式替换为中性字符串，否则 PowerShell 解析器会因非法变量名误报）
+  - 变更检测逻辑用本机真实提交对实测：`9b607bc1 -> 6c8c15be` 判定为「有前端变更」（命中 `frontend/src/composables/useCompareStore.ts`、两个语言包、新增测试共 4 个文件）；工作区仅有 `.github/workflows/` 变更时判定为「无前端变更」；无 base（首次推送/force-push）保守判定为「有前端变更」
+  - 本 ADR 提交自身的 check-run 即为该改造的第一次真实验证：它不含 frontend 变更，预期只跑轻量守卫并产出 `audit` check
+  - 分支保护：将 `audit` 加入 `required_status_checks.contexts`（原 10 项 → 11 项）
+关联文件: .github/workflows/frontend-audit-regression.yml, .ai/decisions.md, .ai/suggestions.md

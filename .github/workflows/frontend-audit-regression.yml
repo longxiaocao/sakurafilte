@@ -14,11 +14,16 @@
 name: Frontend Audit Regression
 
 on:
+  # WHY 不再用 paths 过滤: path 过滤会让工作流在匹配的提交上「根本不运行」,
+  # 该 check-run 因此不存在。实测: 提交 9b607bc1 (仅 .ai/scripts 变更) 的 check-runs
+  # 只有 10 项且无 audit, 而 6c8c15be (含 frontend 变更) 有 11 项含 audit ——
+  # 把一个「有时根本不产生 check-run」的名字放进 required_status_checks 会锁死分支
+  # (所有不匹配 paths 的提交永远等不到该 check)。
+  # 改为: 每次 push 都运行本工作流 (check 始终产生, 可安全纳入 required checks),
+  # 完整的 61 项只读审计只在 frontend 相关变更时执行 (见 "Detect frontend changes" 步骤),
+  # 其余提交只跑秒级的轻量守卫, 不浪费 runner 时间。
   push:
     branches: [master]
-    paths:
-      - 'frontend/**'
-      - '.github/workflows/frontend-audit-regression.yml'
   workflow_dispatch:
     inputs:
       include_write_op:
@@ -59,7 +64,37 @@ jobs:
 
       - uses: actions/checkout@v4
 
+      # 判定本次提交是否触及前端运行时: 决定要不要跑完整的 61 项只读审计。
+      # WHY 用 git diff 而非第三方 paths-filter action: 不引入新依赖, 且本工作流
+      #   已在 checkout 之后, 直接对比 base..head 的变更路径即可。
+      - name: Detect frontend changes
+        id: changes
+        shell: powershell
+        run: |
+          $base = $env:GITHUB_EVENT_BEFORE
+          if ([string]::IsNullOrWhiteSpace($base) -or $base -match '^0+$') {
+            # 首次推送或 force-push: 无法比较, 保守起见跑完整审计
+            Write-Host "changed_frontend=true (no usable base)"
+            Write-Host "changed_frontend=true" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $changed = git diff --name-only "$base..$env:GITHUB_SHA" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "changed_frontend=true (diff failed)"
+            Write-Host "changed_frontend=true" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $hit = $changed | Where-Object { $_ -like 'frontend/src/*' -or $_ -like 'frontend/tests/*' -or $_ -like 'frontend/*.ts' -or $_ -like 'frontend/*.json' }
+          if ($hit) {
+            Write-Host "changed_frontend=true"
+            Write-Host "  $($hit -join ', ')"
+          } else {
+            Write-Host "changed_frontend=false (no frontend runtime/test change)"
+          }
+          Write-Host "changed_frontend=$([bool]$hit)" >> $env:GITHUB_OUTPUT
+
       - name: Setup Node
+        if: steps.changes.outputs.changed_frontend == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -67,10 +102,12 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install frontend deps
+        if: steps.changes.outputs.changed_frontend == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         shell: powershell
         run: npm ci --prefix frontend
 
       - name: Ensure Playwright chromium
+        if: steps.changes.outputs.changed_frontend == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         shell: powershell
         run: |
           Set-Location frontend
@@ -136,7 +173,10 @@ jobs:
             throw "port 5175 is not the gate frontend (login via 5175 returned $code). A local dev server may have taken over port 5175; stop it and re-run scripts/ensure-perf-stack.ps1."
           }
 
+      # WHY 有条件: 非 frontend 变更的提交只跑轻量守卫 (上面的 Guard 步骤), 不重复跑 61 项审计。
+      #   schedule 与 workflow_dispatch 始终跑完整审计 (nightly 巡检与人工触发不应被跳过)。
       - name: Read-only audits (i18n / viewport / ops tabs / machine-type filter / full-route / interaction / UI walkthrough / deep flow)
+        if: steps.changes.outputs.changed_frontend == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         shell: powershell
         working-directory: frontend
         run: |
