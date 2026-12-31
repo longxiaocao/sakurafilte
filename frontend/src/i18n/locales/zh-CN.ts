@@ -875,6 +875,9 @@ export default {
       error: {
         data_has_been_modified_by: '数据已被其他管理员修改, 请刷新后重试',
         product_already_exists_please: '产品已存在, 请检查 OEM 号',
+        anchor_required: '请至少填写 OEM 2、MR.1 或一条交叉引用 OEM NO.3',
+        conflict_xref_occupied: '该编号已被既有产品用作交叉引用 OEM NO.3，不能重复建档，请核对 OEM 号',
+        conflict_mr1_occupied: '该 MR.1 已关联到其他产品，请更换 MR.1 或核对 OEM 号',
         mr1_or_oem2_required: 'MR.1 与 OEM 2 至少填写一项',
         mr1_format: 'MR.1 必须为 1-10 位字母/数字/下划线/连字符',
         load_failed: '产品加载失败',

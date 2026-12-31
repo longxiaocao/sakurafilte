@@ -280,24 +280,47 @@ public class AdminOemCatalogEndpointsContractTests
     [InlineData(null, "  ", " mr00001 ", "MR00001")]
     [InlineData(null, "OEM-2", null, "OEM-2")]
     [InlineData("  0H56617  ", null, null, "0H56617")]
-    // 覆盖: 本次迭代「取消 OEM 2 必填，MR.1 与 OEM 2 至少填一项、不互斥」
-    public void ManualCatalogAnchor_PrefersOem2ThenFallsBackToMr1(string? oemNo1, string? oem2, string? mr1, string expected)
+    // 覆盖: 本次迭代「OEM 2 与 MR.1 均非必填；两者皆空时用有效交叉引用 OEM NO.3 作目录锚点」
+    public void ManualCatalogAnchor_PrefersOem2Mr1ThenXrefNo3(string? oemNo1, string? oem2, string? mr1, string expected)
     {
         var form = new ProductFormDto { OemNo1 = oemNo1, Oem2 = oem2 ?? "", Mr1 = mr1 };
 
         AdminOemCatalogEndpoints.ResolveManualCatalogAnchor(form).Should().Be(expected);
     }
 
+    [Fact]
+    public void ManualCatalogAnchor_FallsBackToFirstValidCrossReferenceNo3()
+    {
+        // 覆盖: OEM 2 与 MR.1 全空时，不得伪造内部编号，直接取客户 Excel 的 Oem NO.3 列作锚点
+        var form = new ProductFormDto
+        {
+            CrossReferences =
+            [
+                new XrefInput(null, "", "SKIP-NO-BRAND", null, 0, null, true),
+                new XrefInput(null, "BALDWIN", "PT 23276 MPG", null, 0, null, true),
+                new XrefInput(null, "DONALDSON", "P 17-3464", null, 0, null, true)
+            ]
+        };
+
+        AdminOemCatalogEndpoints.ResolveManualCatalogAnchor(form).Should().Be("PT 23276 MPG");
+    }
+
     [Theory]
     [InlineData(null, null, null)]
     [InlineData("", "   ", "\t")]
-    // 覆盖: MR.1 与 OEM 2 皆空时返回明确二选一提示，而非旧的「OEM NO 1 必填」
-    public void ManualCatalogAnchor_RejectsWhenAllAnchorsBlank(string? oemNo1, string? oem2, string? mr1)
+    // 覆盖: 无任何真实编号（含无有效交叉引用）时拒绝，避免 catalog.oem_key 非空唯一约束被违反
+    public void ManualCatalogAnchor_RejectsWhenAllIdentifiersBlank(string? oemNo1, string? oem2, string? mr1)
     {
-        var form = new ProductFormDto { OemNo1 = oemNo1, Oem2 = oem2 ?? "", Mr1 = mr1 };
+        var form = new ProductFormDto
+        {
+            OemNo1 = oemNo1,
+            Oem2 = oem2 ?? "",
+            Mr1 = mr1,
+            CrossReferences = [new XrefInput(null, "BALDWIN", "", null, 0, null, true)]
+        };
 
         Action act = () => AdminOemCatalogEndpoints.ResolveManualCatalogAnchor(form);
-        act.Should().Throw<ArgumentException>().WithMessage("MR.1 与 OEM 2 至少填写一项");
+        act.Should().Throw<ArgumentException>().WithMessage("请至少填写 OEM 2、MR.1 或一条交叉引用 OEM NO.3");
     }
 
     private static string FindRepoFile(params string[] parts)

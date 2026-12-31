@@ -2,8 +2,8 @@
 // 后台产品管理「未匹配 OEM 快捷添加」专用表单（ADR #69 收口为仅嵌入模式）
 //   - 只写正式 OEM 目录 catalog（POST /api/admin/oem-catalog/products + 目录图片上传），
 //     不再调用旧 /api/admin/products 写端点，也不再承担 /admin/products/new、/admin/products/:id/edit 独立页面。
-//   - MR.1 与 OEM 2 二选一即可保存（客户三张源数据表均无这两列，不再强制 OEM 2）：
-//     优先取界面可见的 OEM 2 作目录锚点，OEM 2 为空时以 MR.1 作锚点（提交时写入 oemNo1）。
+//   - MR.1 与 OEM 2 均非必填（客户三张源数据表均无这两列，且 catalog 锚点需真实编号）：
+//     锚点依次为 OEM 2 → MR.1 → 首条有效交叉引用 OEM NO.3（提交时写入 oemNo1），三者皆空才提示补充编号。
 //   - 图片先暂存本地预览，产品创建成功后按 OEM NO 1 上传到目录图片槽位（slot 1 主图，2-6 详情图）。
 //   - 保留既有 7 分区字段布局、7 字段 typeahead、体积自动计算与图片槽位能力。
 import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
@@ -155,29 +155,29 @@ async function save() {
       return
     }
   }
-  // WHY: 客户三张源数据表均无 MR.1 与 OEM 2，取消 OEM 2 强制后改为两者至少填一项
-  if (!form.oem2?.trim() && !form.mr1?.trim()) {
-    ElMessage.error(t('admin.productformview.error.mr1_or_oem2_required'))
+  // V24-F59: 剥离客户端 _uid 字段, 不提交后端
+  //   _uid 仅用于 v-for key, 后端 XrefInput/MachineAppInput 不识别此字段
+  const stripUid = (arr: any[]) => arr.map(({ _uid, ...rest }) => rest)
+  // 交叉引用两列在数据库为 NOT NULL；客户常只填基础信息，跳过未填完的空草稿行避免 23502。
+  const validXrefs = stripUid(form.crossReferences).filter(
+    (x) => Boolean(String(x.oemBrand ?? '').trim() && String(x.oemNo3 ?? '').trim())
+  )
+  // 车型行与后端口径一致：品牌/型号至少填一个才算有效行，空草稿行不提交
+  const validApps = stripUid(form.machineApplications).filter(
+    (m) => Boolean(String(m.machineBrand ?? '').trim() || String(m.machineModel ?? '').trim())
+  )
+  // WHY: catalog.oem_products.oem_key 非空唯一，必须有一个真实编号作为锚点；
+  //   但 OEM 2 与 MR.1 均非必填，客户 Excel 中的 OEM NO.3 交叉引用号同样可作锚点，避免伪造内部编号。
+  const anchorInput = form.oem2?.trim() || form.mr1?.trim() || String(validXrefs[0]?.oemNo3 ?? '').trim()
+  if (!anchorInput) {
+    ElMessage.error(t('admin.productformview.error.anchor_required'))
     return
   }
   saving.value = true
   try {
-    // V24-F59: 剥离客户端 _uid 字段, 不提交后端
-    //   _uid 仅用于 v-for key, 后端 XrefInput/MachineAppInput 不识别此字段
-    const stripUid = (arr: any[]) => arr.map(({ _uid, ...rest }) => rest)
-    // 交叉引用两列在数据库为 NOT NULL；客户常只填基础信息，跳过未填完的空草稿行避免 23502。
-    const validXrefs = stripUid(form.crossReferences).filter(
-      (x) => Boolean(String(x.oemBrand ?? '').trim() && String(x.oemNo3 ?? '').trim())
-    )
-    // 车型行与后端口径一致：品牌/型号至少填一个才算有效行，空草稿行不提交
-    const validApps = stripUid(form.machineApplications).filter(
-      (m) => Boolean(String(m.machineBrand ?? '').trim() || String(m.machineModel ?? '').trim())
-    )
     const payload = {
       ...form,
-      // MR.1 与 OEM 2 二选一：优先以 OEM 2 为目录锚点，OEM 2 留空时以 MR.1 为锚点，
-      // 否则客户在弹窗里改正编号后仍按原始粘贴值落库。
-      oemNo1: form.oem2?.trim() || form.mr1?.trim() || '',
+      oemNo1: anchorInput,
       crossReferences: validXrefs,
       machineApplications: validApps
     }
@@ -205,7 +205,15 @@ async function save() {
     // P0-1.3: 识别 409 (产品已存在), 给出用户友好提示
     //   catalog 创建端点的 409 同样表示 OEM 编号已存在；拦截器已按 suppressConflictToast 抑制通用弹窗
     if (e?.response?.status === 409 || e?.problem?.status === 409) {
-      ElMessage.error(t('admin.productformview.error.product_already_exists_please'))
+      // 按后端冲突原因映射为 UI 友好文案，避免把原始异常堆栈透传给用户
+      const detail = String(e?.response?.data?.detail ?? e?.problem?.detail ?? '')
+      if (detail.includes('交叉引用 OEM NO.3')) {
+        ElMessage.error(t('admin.productformview.error.conflict_xref_occupied'))
+      } else if (detail.includes('MR.1')) {
+        ElMessage.error(t('admin.productformview.error.conflict_mr1_occupied'))
+      } else {
+        ElMessage.error(t('admin.productformview.error.product_already_exists_please'))
+      }
     }
   } finally {
     saving.value = false

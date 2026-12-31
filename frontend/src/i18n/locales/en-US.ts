@@ -870,6 +870,9 @@ export default {
       error: {
         data_has_been_modified_by: 'Data has been modified by another admin, Please refresh and retry',
         product_already_exists_please: 'Product already exists, Please check the OEM number',
+        anchor_required: 'Fill in OEM 2, MR.1, or at least one cross-reference OEM NO.3',
+        conflict_xref_occupied: 'This number is already used as a cross-reference OEM NO.3 by another product',
+        conflict_mr1_occupied: 'This MR.1 is already assigned to another product',
         mr1_or_oem2_required: 'Fill in either MR.1 or OEM 2',
         mr1_format: 'MR.1 must be 1-10 letters/digits/underscores/hyphens',
         load_failed: 'Failed to load product',

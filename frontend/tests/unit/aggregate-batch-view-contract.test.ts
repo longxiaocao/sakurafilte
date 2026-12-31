@@ -128,17 +128,22 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).toContain('data-testid="batch-clear-btn"')
   })
 
-  it('快捷新建复用完整产品表单，MR.1 可编辑且与 OEM 2 二选一', () => {
+  it('快捷新建复用完整产品表单，MR.1 与 OEM 2 均非必填且支持交叉引用 OEM NO.3 兜底', () => {
     // 覆盖: AC-9 完整字段与图片在同一流程内；ADR #69 收口为仅嵌入模式且只写 catalog
-    // 覆盖: 本次迭代取消 OEM 2 必填、放开 MR.1，两者至少填一项
+    // 覆盖: 本次迭代取消 OEM 2 必填、放开 MR.1；catalog 非空唯一锚点由 OEM2 → MR.1 → 交叉 OEM NO.3 兜底
     const dialog = admin.slice(admin.indexOf('v-model="quickAddVisible"'))
     expect(dialog).toContain('<AdminProductFormView')
     expect(dialog).toContain(':initial-oem="quickAddSourceOem"')
     expect(dialog).not.toContain('embedded')
     expect(form).not.toContain(':disabled="true"')
+    // 旧 key 名沿用但文案已去掉「(必填)」
+    expect(read('src/i18n/locales/zh-CN.ts')).toContain("oem_required: 'OEM 2'")
+    expect(read('src/i18n/locales/en-US.ts')).toContain("oem_required: 'OEM 2'")
     expect(form).toContain("t('admin.productformview.mr1_optional')")
-    expect(form).toContain("t('admin.productformview.error.mr1_or_oem2_required')")
-    expect(form).toContain("!form.oem2?.trim() && !form.mr1?.trim()")
+    expect(form).toContain("t('admin.productformview.error.anchor_required')")
+    expect(form).toContain('const anchorInput = form.oem2?.trim() || form.mr1?.trim() || String(validXrefs[0]?.oemNo3 ?? \'\').trim()')
+    expect(form).toContain("t('admin.productformview.error.conflict_xref_occupied')")
+    expect(form).toContain("t('admin.productformview.error.conflict_mr1_occupied')")
     // 图片槽位随完整表单一起提供（本地暂存 + 创建成功后上传 catalog），不另开页面
     expect(form).toContain('pendingPrimaryPreview')
     expect(form).toContain('pendingDetailPreviews')
@@ -149,8 +154,8 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     // 快捷添加必须写入正式目录 catalog（主列表/批量查询/公开搜索同源），不能只写 legacy products
     expect(form).toContain('oemCatalogApi.create(payload')
     expect(form).toContain('oemCatalogApi.uploadImage(anchor')
-    // 快捷添加界面以 OEM 2 为优先锚点，OEM 2 留空时以 MR.1 为锚点
-    expect(form).toContain("oemNo1: form.oem2?.trim() || form.mr1?.trim() || ''")
+    // 快捷添加锚点优先级与后端 ResolveManualCatalogAnchor 一致
+    expect(form).toContain('oemNo1: anchorInput')
     expect(form).not.toContain('::placeholder')
   })
 

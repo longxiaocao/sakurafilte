@@ -1600,3 +1600,22 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - Playwright `admin-record-cost-flow.spec.ts` + `public-batch-results.spec.ts` + `oem-catalog-images.spec.ts` 共 4 passed；诊断中出现的 Element Plus `unregisterPane` 报错已定位为 E2E mock 将图片列表契约误写为 `{ items: [] }`（正确为数组），修正 mock 后消失，非业务缺陷。
   - `/health/live` 返回 200 `{"status":"alive"}`；未对客户目录执行真实写操作，真实 POST 建单路径未做端到端写库实测。
 关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/views/admin/AdminProductFormView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, frontend/tests/unit/aggregate-batch-view-contract.test.ts, frontend/tests/unit/catalog-write-boundary.test.ts, frontend/tests/e2e/admin-record-cost-flow.spec.ts, frontend/tests/e2e/public-batch-results.spec.ts
+
+#88 纠正 ADR #87 锚点口径：MR.1/OEM 2 均非必填 + 交叉号兜底 + 冲突与并发边界修复 (2026-12-31)
+决策:
+  - 撤回 ADR #87「MR.1 与 OEM 2 至少填一项」约束：OEM 2 与 MR.1 均非必填字段；锚点优先级改为 `OemNo1 → Oem2 → Mr1 → 首条有效交叉引用 OEM NO.3`（客户 `OEM NUMBER0827.xlsx` 的 Oem NO.3 列），四者皆空才返回 400「请至少填写 OEM 2、MR.1 或一条交叉引用 OEM NO.3」。
+  - 写库前拦截三类冲突并统一返回 409 `OEM_CATALOG_PRODUCT_EXISTS`：①锚点与既有 `oem_key` 重复；②锚点已是其他产品的 `oem_no_3` 交叉引用（实测可建出同号双产品，导致批量查询同一编号命中 SH 75063 与新记录）；③生效 MR.1 已关联其他产品。另兜底捕获 PostgreSQL 23505 避免 500。
+  - 前端 409 按原因映射双语友好文案（`conflict_xref_occupied` / `conflict_mr1_occupied` / `product_already_exists_please`），不透传后端 detail。
+  - 编辑抽屉保存遇 `CATALOG_OVERRIDE_CONFLICT` 后刷新 `overrideRowVersion` 但保留已编辑字段，避免连续 409 死锁。
+  - legacy `products.oem_2` 留空时写 NULL 而非空串。
+理由:
+  - `catalog.oem_products.oem_no_1_normalized`/`oem_key` 与 `public.products.oem_no_normalized` 均为 NOT NULL UNIQUE，完全无编号无法落库且不应伪造内部编号；但客户三张源 Excel 均无 MR.1/OEM 2 列，交叉 OEM NO.3 是真实业务编号，用作兜底锚点既满足数据库身份约束又真正解除 MR.1/OEM 2 必填。
+  - 用户要求对已知冲突与边界建议直接修复而非仅列为风险；真实后端实测（凭据 admin，库 `sakurafilter-perf-postgres-1/spike_test_v3`）逐项复现并验证修复，全部测试数据在 finally 中按精确 ID 删除，基线 48733 catalog / 10021 legacy 前后一致。
+排除方案:
+  - 完全无任何编号也允许建档: 需生成伪造锚点，污染目录与公开检索。
+  - 仅在文档中标注冲突风险不修复: 实测同号双产品可复现，属 P0 数据污染。
+验证:
+  - 真实后端 8 项探针全 PASS（真实登录、交叉号重叠 409、OEM2/MR1 全空用交叉号 201、锚点重复 409、双填 201、MR.1 重复 409、全空 400、真实批量查询命中 + 详情 + 覆盖保存）；真实浏览器 Playwright 登录 → 批量查询 SH 75063 → 全屏 → 命中行编辑抽屉 → Esc 层级 → 新建弹窗 0 必填标识、MR.1 可编辑、0 页面错误。
+  - 真实浏览器表单写入闭环：409 交叉号冲突映射提示 → 改为唯一交叉号提交 → DB 落库 `oem2=<null>|mr1=<null>` → 清理后基线一致。
+  - 完整门控：前端 `type-check` 0 error、`vitest` 44 files / 420 passed / 1 skipped、`build` 成功、`lint` 0 error（5 既有 warning）、Playwright 6 passed；后端 `dotnet build` 0 error（1 既有 CS1587 warning）、`dotnet test --filter "Category!=Integration"` 774 passed。
+关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, frontend/src/views/admin/AdminProductFormView.vue, frontend/src/views/admin/AdminProductsView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/aggregate-batch-view-contract.test.ts, frontend/tests/unit/catalog-write-boundary.test.ts, frontend/tests/e2e/admin-record-cost-flow.spec.ts

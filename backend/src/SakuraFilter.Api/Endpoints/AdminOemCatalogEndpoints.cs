@@ -1039,6 +1039,11 @@ public static class AdminOemCatalogEndpoints
             {
                 return Results.Conflict(new { code = "OEM_CATALOG_PRODUCT_EXISTS", title = "产品已存在", detail = ex.Message });
             }
+            catch (PostgresException ex) when (ex.SqlState == "23505")
+            {
+                // WHY: 双存储唯一索引兜底，避免并发下定稿落库时把唯一键冲突泄漏为 500
+                return Results.Conflict(new { code = "OEM_CATALOG_PRODUCT_EXISTS", title = "产品已存在", detail = "编号或 MR.1 已存在，请核对后重试" });
+            }
         }).WithName("AdminCreateOemCatalogProduct").WithOpenApi();
 
         return app;
@@ -1177,6 +1182,34 @@ public static class AdminOemCatalogEndpoints
             existsCmd.Parameters.AddWithValue("oem", display);
             if (await existsCmd.ExecuteScalarAsync(ct) is not null)
                 throw new CatalogProductConflictException($"产品已存在 (OEM NO 1={display})");
+        }
+
+        // WHY: 若候选锚点已是其他产品的 OEM NO.3 交叉引用，再建一条同号产品会让批量查询/公开检索
+        //   对同一编号命中两个产品，形成同号双产品歧义（实测可复现），必须在写库前拦截并返回 409。
+        await using (var xrefOwnerCmd = new NpgsqlCommand("""
+            SELECT p.oem_no_1_display
+            FROM catalog.oem_cross_references x
+            JOIN catalog.oem_products p ON p.id = x.oem_product_id
+            WHERE regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') = lower(@key)
+              AND p.oem_key <> @key
+            LIMIT 1
+            """, conn, tx))
+        {
+            xrefOwnerCmd.Parameters.AddWithValue("key", oemKey);
+            if (await xrefOwnerCmd.ExecuteScalarAsync(ct) is string owner)
+                throw new CatalogProductConflictException($"编号 {display} 已被产品 {owner} 用作交叉引用 OEM NO.3，不能重复建档");
+        }
+
+        // WHY: catalog.set_oem_mr1_mapping 与 legacy products.mr_1 均要求生效 MR.1 全局唯一；
+        //   写库前先检查，把 PostgreSQL 23505 转为可读的 409，避免未捕获异常返回 500。
+        if (mr1 is not null)
+        {
+            await using var mr1OwnerCmd = new NpgsqlCommand("""
+                SELECT 'catalog' FROM catalog.oem_mr1_mappings WHERE mr1 = @mr1 AND ended_at IS NULL LIMIT 1
+                """, conn, tx);
+            mr1OwnerCmd.Parameters.AddWithValue("mr1", mr1);
+            if (await mr1OwnerCmd.ExecuteScalarAsync(ct) is not null)
+                throw new CatalogProductConflictException($"MR.1 {mr1} 已关联到其他产品");
         }
 
         long batchId;
@@ -1325,7 +1358,9 @@ public static class AdminOemCatalogEndpoints
             AddNullable(insertLegacy, "pn2", NpgsqlDbType.Text, form.ProductName2?.Trim());
             AddNullable(insertLegacy, "type", NpgsqlDbType.Varchar, category);
             AddNullable(insertLegacy, "mr1", NpgsqlDbType.Varchar, mr1);
-            AddNullable(insertLegacy, "oem2", NpgsqlDbType.Text, form.Oem2?.Trim());
+            // WHY: OEM 2 留空时必须落 NULL 而非空串，避免 legacy 视图/检索把空串当成有效编号
+            AddNullable(insertLegacy, "oem2", NpgsqlDbType.Text,
+                string.IsNullOrWhiteSpace(form.Oem2) ? DBNull.Value : form.Oem2.Trim());
             AddNullable(insertLegacy, "published", NpgsqlDbType.Boolean, form.IsPublished);
             AddNullable(insertLegacy, "d1", NpgsqlDbType.Numeric, form.D1Mm);
             AddNullable(insertLegacy, "d2", NpgsqlDbType.Numeric, form.D2Mm);
@@ -1553,16 +1588,24 @@ public static class AdminOemCatalogEndpoints
 
     /// <summary>
     /// 解析手工新建产品的 catalog 锚点。
-    /// WHY: 客户三张源数据表均无 MR.1 与 OEM 2；按需求两者至少填一项、不互斥，
-    ///   OEM 2 优先作为锚点，OEM 2 留空时以 MR.1 兜底，两者皆空时明确提示二选一。
+    /// WHY: catalog.oem_products.oem_key 与 legacy products.oem_no_normalized 均为 NOT NULL UNIQUE，
+    ///   无任何编号时无法为产品建立身份；但客户三张源 Excel 均无 MR.1/OEM 2 列，故 OEM 2 与 MR.1
+    ///   都不是必填字段。锚点依次取 OEM NO 1 → OEM 2 → MR.1 → 首条有效交叉引用 OEM NO.3
+    ///   （客户 Excel 的 Oem NO.3 列），四者皆空才拒绝，避免伪造内部编号污染目录。
     /// </summary>
     public static string ResolveManualCatalogAnchor(ProductFormDto form)
     {
+        var xrefAnchor = form.CrossReferences
+            .Select(x => !string.IsNullOrWhiteSpace(x.OemBrand) && !string.IsNullOrWhiteSpace(x.OemNo3)
+                ? x.OemNo3?.Trim()
+                : null)
+            .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
         var rawAnchor = !string.IsNullOrWhiteSpace(form.OemNo1) ? form.OemNo1
             : !string.IsNullOrWhiteSpace(form.Oem2) ? form.Oem2
-            : form.Mr1;
+            : !string.IsNullOrWhiteSpace(form.Mr1) ? form.Mr1
+            : xrefAnchor;
         return StagingKeyNormalizer.NormalizeOemNo1(rawAnchor)
-            ?? throw new ArgumentException("MR.1 与 OEM 2 至少填写一项");
+            ?? throw new ArgumentException("请至少填写 OEM 2、MR.1 或一条交叉引用 OEM NO.3");
     }
 
     /// <summary>

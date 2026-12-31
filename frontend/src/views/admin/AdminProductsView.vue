@@ -466,6 +466,16 @@ async function saveCatalogEdit() {
   } catch (error: any) {
     if (error?.response?.status === 409 || error?.response?.data?.code === 'CATALOG_OVERRIDE_CONFLICT') {
       ElMessage.error(t('admin.productsview.string.cat_override_conflict'))
+      // WHY: 乐观锁冲突后若不刷新 rowVersion，用户直接重试会连续 409 死锁；
+      //   仅刷新版本令牌，保留抽屉内已编辑字段，用户可确认后再次保存。
+      if (catalogEditOemNo1.value) {
+        try {
+          const latest = await oemCatalogApi.detail(catalogEditOemNo1.value)
+          catalogEditRowVersion.value = latest.overrideRowVersion
+        } catch {
+          // 刷新失败时维持原值，不覆盖已展示的冲突提示
+        }
+      }
     } else {
       ElMessage.error(error?.response?.data?.detail || error?.message || t('admin.productsview.string.cat_override_save_failed'))
     }
