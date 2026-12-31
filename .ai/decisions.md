@@ -1619,3 +1619,15 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 真实浏览器表单写入闭环：409 交叉号冲突映射提示 → 改为唯一交叉号提交 → DB 落库 `oem2=<null>|mr1=<null>` → 清理后基线一致。
   - 完整门控：前端 `type-check` 0 error、`vitest` 44 files / 420 passed / 1 skipped、`build` 成功、`lint` 0 error（5 既有 warning）、Playwright 6 passed；后端 `dotnet build` 0 error（1 既有 CS1587 warning）、`dotnet test --filter "Category!=Integration"` 774 passed。
 关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, frontend/src/views/admin/AdminProductFormView.vue, frontend/src/views/admin/AdminProductsView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/aggregate-batch-view-contract.test.ts, frontend/tests/unit/catalog-write-boundary.test.ts, frontend/tests/e2e/admin-record-cost-flow.spec.ts
+
+#89 修复 IndexReplayWorker 孤儿条目双重删除导致补偿队列阻塞 (2026-12-31)
+决策:
+  - 移除 `IndexReplayWorker.ProcessPendingAsync` 中 `needRebuild` 分支对无效（产品已删除）`pendingRec` 的提前 `SaveChangesAsync`，仅保留 `Remove(pendingRec)` 标记，与下方 `RemoveRange(toIndex)` 合并为同一次 `SaveChangesAsync` 提交。
+理由:
+  - ADR #88 真实写库探针按精确 ID 删除测试产品后，遗留 9 条 `search_index_pending` 简化 payload（`product_id` 指向已删产品）。Worker 命中后在第 191 行提前提交删除，随后第 200–201 行再次删除同一行，EF Core 抛 `DbUpdateConcurrencyException`（预期影响 1 行、实际 0 行），`UpdateRetryAsync` 随即二次失败，日志无限刷屏且整批有效条目无法消费。
+  - 合并为单次保存后，已标记 Deleted 的孤儿条目被幂等提交，成功与失败分支均保持同一事务语义。
+验证:
+  - 清理 9 条探针遗留 pending 行后重建 Release DLL，经计划任务 `SakuraPerfGateBackend5148` 拉起 5148（`/health/live` 200）。
+  - 注入 1 条指向不存在 `product_id=999999999` 的孤儿 pending 行，10s 轮询后该行被正常消费，`search_index_dead_letter` 仍为 0，无并发异常刷屏。
+  - 后端 `dotnet build` 0 error（1 既有 CS1587 warning）、`dotnet test --filter "Category!=Integration"` 774 passed；数据库基线 `48733 catalog / 10021 legacy / 0 pending / 0 deadletter / 0 sentinel`。
+关联文件: backend/src/SakuraFilter.Api/Services/IndexReplayWorker.cs

@@ -188,7 +188,11 @@ public class IndexReplayWorker : BackgroundService
                         var doc = await meili.BuildMr1DocumentAsync(product, ct);
                         fullDocs.Add(doc);
                     }
-                    await db.SaveChangesAsync(ct);  // 保存已删除的无效条目
+                    // WHY: 此处不 SaveChanges —— 已标记删除的孤儿条目仍留在 toIndex 中,
+                    //   下方 RemoveRange(toIndex) 会再次将其标记为 Deleted; 若提前保存,
+                    //   第二次 SaveChanges 会因影响 0 行抛 DbUpdateConcurrencyException,
+                    //   进而使 UpdateRetryAsync 反复失败并阻塞整个补偿队列。
+                    //   统一在下方成功/失败分支后单次 SaveChanges 提交, 保持同一事务语义。
                 }
 
                 if (fullDocs.Count > 0)
