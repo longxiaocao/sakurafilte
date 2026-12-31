@@ -20,15 +20,30 @@ export interface AdminAuth {
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:5148'
 const ADMIN_USER = 'admin'
 
-// WHY: 本机与 CI 不一定显式导出 ADMIN_PWD；按 env → 仓库 .env.prod/.env → 内置兜底的顺序解析，
+function isLoopbackBackend(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, '')
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1'
+  } catch {
+    return false
+  }
+}
+
+// WHY: 本机与 CI 不一定显式导出 ADMIN_PWD；按 env → 仓库 .env/.env.prod → 内置兜底的顺序解析，
 //   让所有依赖真实登录的 E2E 零配置可运行，同时口令仍只存在环境文件、不进入源码与日志。
+//   安全边界：仅当后端是本机回环地址时才读取仓库环境文件；指向远端环境时必须显式提供 ADMIN_PWD，
+//   防止测试误用本地保存的生产口令操作远端系统。
 export function resolveAdminPassword(): { password: string; source: string } {
   if (process.env.ADMIN_PWD) return { password: process.env.ADMIN_PWD, source: 'ADMIN_PWD' }
   if (process.env.INITIAL_ADMIN_PASSWORD) {
     return { password: process.env.INITIAL_ADMIN_PASSWORD, source: 'INITIAL_ADMIN_PASSWORD' }
   }
+  if (!isLoopbackBackend(BACKEND)) {
+    return { password: 'Admin@2026', source: '内置兜底默认值(远端后端请显式设置 ADMIN_PWD)' }
+  }
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../')
-  for (const name of ['.env.prod', '.env']) {
+  // 本地开发环境文件优先于生产环境文件；口令值不回显到任何输出。
+  for (const name of ['.env', '.env.prod']) {
     const file = path.join(repoRoot, name)
     if (!fs.existsSync(file)) continue
     const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')

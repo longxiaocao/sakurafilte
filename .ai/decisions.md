@@ -1650,3 +1650,20 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - `IndexReplayWorker` 真机回归：注入孤儿 pending 被正常消费；注入畸形载荷行 `retry_count=1`、`last_error` 可读、worker 存活、死信 0。
   - 门控：后端 `dotnet build` 0 警告 0 错误、`dotnet test --filter "Category!=Integration"` 781 passed；前端 `type-check` 0 error、`vitest` 44 files 420 passed 1 skipped、`build` 成功、`lint` 0 警告 0 error；Playwright 默认环境 244 passed（其余 9 项为隔离写入/空库安全闸门按设计拦截，27 项串行跳过），本次相关 5 例全 passed。
 关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/src/SakuraFilter.Api/Services/IndexReplayWorker.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, frontend/src/api/index.ts, frontend/src/views/admin/AdminProductsView.vue, frontend/tests/e2e/helpers/auth.ts, frontend/tests/e2e/*.spec.ts
+
+#91 缺陷修复：含符号锚点落库键对齐数据库归一化 + 新建产品防误弹 + E2E 凭据读取边界 (2026-12-31)
+决策:
+  - 手工建档锚点存储键改用 `CatalogKeyOf`（去全部空白、转大写、保留 - / . 等符号），与数据库 `catalog.normalize_oem_no1` 完全一致；`CompactCatalogKey` 仅用于 catalog / legacy / 交叉号 / 重复建档冲突检测，继续阻止仅分隔符变体建出同号双产品。
+  - 新增产品保存回调 `onFullProductSaved` 仅在 `batchInput` 非空时刷新批量结果，避免从右上角「新增产品」入口创建后误弹「请粘贴 OEM 编号」。
+  - E2E 共享凭据解析仅在本机回环后端时读取仓库 `.env`/`.env.prod`；远端后端必须显式设置 `ADMIN_PWD`，避免测试误用本地保存的生产口令操作远端环境。
+理由:
+  - ADR #90 将落库键写成去符号紧凑键，导致新建含 `-` / `/` / `.` 锚点后图片列表与覆盖保存返回 404、交叉引用/机型分页静默返回空、MR.1 映射与 legacy 唯一键口径不一致；真实后端复现 `ZZ-RECOST-01`、`ZZ/PUNCT-02` 后修复并验证全链路。
+  - 原无条件 `doBatchSearch()` 在无批量上下文时触发 warning toast，真实浏览器复现并验证修复后 0 误弹。
+排除方案:
+  - 改造 `catalog.normalize_oem_no1` 去掉所有符号并重写存量 48,733 行键: 存量存在 `CR6003` / `CR60/03` 碰撞且影响面过大，不采用。
+  - 仅在图片/覆盖端点追加紧凑键别名回退: 会继续与 legacy `oem_no_normalized = oem_key` 投影、MR.1 映射及数据库函数语义漂移，不采用。
+验证:
+  - 真实后端：含 `-` 锚点建档后详情 / 图片列表 / 覆盖保存 / 交叉引用分页 / 机型分页 / 批量查询全部正常；含 `/` 锚点 URL 编码路由同样正常；真实浏览器完成「右上角新增 → 不误弹提示 → 批量全屏 → 命中行编辑抽屉 → 覆盖保存落库」，页面错误 0。
+  - 边界探针 10/10 PASS：紧凑键命中交叉引用/锚点 409、品牌空 400、并发同交叉号 1×201+1×409、标点锚点落库保留符号、无标点变体 409、批量查询 1 命中、清理后基线 `48733/10021/0 pending` 一致。
+  - 门控：后端 build 0 警告 0 错误 / 787 passed；前端 type-check 0 error / vitest 44 files 421 passed 1 skipped / build 成功 / lint 0 警告 0 错误；相关 Playwright 24 passed。
+关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, frontend/src/views/admin/AdminProductsView.vue, frontend/tests/unit/aggregate-batch-view-contract.test.ts, frontend/tests/e2e/admin-record-cost-flow.spec.ts, frontend/tests/e2e/helpers/auth.ts

@@ -102,8 +102,9 @@ test.describe('降低录入成本交互', () => {
     expect(createPayload.oem2).toBe('')
     expect(createPayload.mr1).toBe('')
 
-    // 成功后弹窗关闭；重新打开空白表单，无任何真实编号 → 前端拦截并提示补充编号，不提交创建请求
+    // 成功后弹窗关闭且不误弹「请粘贴 OEM 编号」；重新打开空白表单，无任何真实编号 → 前端拦截并提示补充编号，不提交创建请求
     await expect(dialog).toBeHidden()
+    await expect(page.getByText('请粘贴 OEM 编号')).toHaveCount(0)
     createPayload = null
     await page.getByTestId('admin-new-product-btn').click()
     await page.getByRole('dialog').getByRole('button', { name: '保存' }).click()

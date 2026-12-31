@@ -1081,10 +1081,12 @@ public static class AdminOemCatalogEndpoints
     {
         var display = ResolveManualCatalogAnchor(form);
         CheckMaxLength("OEM NO 1", display, 50);
-        // WHY: 与 batch-lookup / 详情别名回退的紧凑归一化口径一致，防止仅分隔符不同的
-        //   PT 23276 MPG 与 PT23276MPG 建出同号双产品。
-        var oemKey = CompactCatalogKey(display);
-        if (oemKey.Length == 0)
+        // WHY: 落库键必须与数据库 catalog.normalize_oem_no1 同口径（仅去空白、保留 - / . 等符号），
+        //   否则新建含符号锚点后，编辑抽屉保存覆盖、图片上传/删除、交叉/机型分页都按 display 查不到行。
+        //   紧凑键只用于查重/重叠检测，防止仅分隔符不同的变体建出同号双产品。
+        var catalogKey = CatalogKeyOf(display);
+        var compactKey = CompactCatalogKey(display);
+        if (compactKey.Length == 0)
             throw new ArgumentException("请至少填写 OEM 2、MR.1 或一条交叉引用 OEM NO.3（须包含字母或数字）");
 
         CheckMaxLength("产品名 1", form.ProductName1, 100);
@@ -1186,7 +1188,7 @@ public static class AdminOemCatalogEndpoints
             LIMIT 1
             """, conn, tx))
         {
-            existsCmd.Parameters.AddWithValue("compact", oemKey);
+            existsCmd.Parameters.AddWithValue("compact", compactKey);
             if (await existsCmd.ExecuteScalarAsync(ct) is not null)
                 throw new CatalogProductConflictException($"产品已存在 (OEM NO 1={display})");
         }
@@ -1199,7 +1201,7 @@ public static class AdminOemCatalogEndpoints
             LIMIT 1
             """, conn, tx))
         {
-            legacyExistsCmd.Parameters.AddWithValue("compact", oemKey);
+            legacyExistsCmd.Parameters.AddWithValue("compact", compactKey);
             if (await legacyExistsCmd.ExecuteScalarAsync(ct) is not null)
                 throw new CatalogProductConflictException($"产品已存在 (OEM NO 1={display})");
         }
@@ -1216,7 +1218,7 @@ public static class AdminOemCatalogEndpoints
             LIMIT 1
             """, conn, tx))
         {
-            xrefOwnerCmd.Parameters.AddWithValue("compact", oemKey);
+            xrefOwnerCmd.Parameters.AddWithValue("compact", compactKey);
             if (await xrefOwnerCmd.ExecuteScalarAsync(ct) is string owner)
                 throw new CatalogProductConflictException($"编号 {display} 已被产品 {owner} 用作交叉引用 OEM NO.3，不能重复建档");
         }
@@ -1254,7 +1256,7 @@ public static class AdminOemCatalogEndpoints
             RETURNING id, product_category;
             """, conn, tx))
         {
-            insertProduct.Parameters.AddWithValue("norm", oemKey);  // 存储紧凑键，使生成列 oem_key 与批量检索口径唯一对齐
+            insertProduct.Parameters.AddWithValue("norm", catalogKey);  // 与 catalog.normalize_oem_no1 同口径，保证读路径按 display 可定位
             insertProduct.Parameters.AddWithValue("display", display);
             insertProduct.Parameters.AddWithValue("names", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(names));
             insertProduct.Parameters.AddWithValue("spec", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(spec));
@@ -1340,7 +1342,7 @@ public static class AdminOemCatalogEndpoints
         {
             await using var mr1Cmd = new NpgsqlCommand(
                 "SELECT catalog.set_oem_mr1_mapping(@norm, @mr1, @by, 'manual_create')", conn, tx);
-            mr1Cmd.Parameters.AddWithValue("norm", oemKey);
+            mr1Cmd.Parameters.AddWithValue("norm", catalogKey);
             mr1Cmd.Parameters.AddWithValue("mr1", mr1);
             mr1Cmd.Parameters.AddWithValue("by", changedBy);
             await mr1Cmd.ExecuteNonQueryAsync(ct);
@@ -1349,8 +1351,9 @@ public static class AdminOemCatalogEndpoints
         // 同步写入 legacy products/xrefs/apps：公开旧搜索、SEO SSR 详情页与 sitemap 仍读取 legacy 表，
         // 只写 catalog 会导致新加产品在直接打开详情 URL 时 404。同一事务保证两套存储一致。
         var legacyDisplay = display;
-        // WHY: 与 migration 067 的 catalog→public 投影一致（oem_no_normalized = oem_key），避免双存储归一化漂移。
-        var legacyNormalized = oemKey;
+        // WHY: 与 migration 067 的 catalog→public 投影一致（oem_no_normalized = oem_key），且公共关系/检索
+        //   按 display 归一化（仅去空白）查 legacy 行，写紧凑键会让含符号锚点在 legacy 侧查不到。
+        var legacyNormalized = catalogKey;
         long legacyProductId;
         await using (var insertLegacy = new NpgsqlCommand("""
             INSERT INTO products
@@ -1472,7 +1475,7 @@ public static class AdminOemCatalogEndpoints
         await insertPending.ExecuteNonQueryAsync(ct);
 
         await tx.CommitAsync(ct);
-        return new ManualCatalogProductCreated(productId, display, oemKey, form.Oem2?.Trim(), names.FirstOrDefault(), category, mr1);
+        return new ManualCatalogProductCreated(productId, display, catalogKey, form.Oem2?.Trim(), names.FirstOrDefault(), category, mr1);
     }
 
     private static JsonElement ReadJson(NpgsqlDataReader reader, int ordinal) =>
@@ -1637,6 +1640,13 @@ public static class AdminOemCatalogEndpoints
     /// </summary>
     public static string CompactCatalogKey(string? value) =>
         string.IsNullOrWhiteSpace(value) ? "" : Regex.Replace(value.Trim().ToUpperInvariant(), @"[^A-Za-z0-9]", "");
+
+    /// <summary>
+    /// 目录存储键，必须与数据库函数 catalog.normalize_oem_no1 完全同口径：去除全部空白并转大写，
+    /// 保留连字符/斜杠/点等业务符号，确保按展示号查询的所有读路径（详情、覆盖、图片、分页）能命中。
+    /// </summary>
+    public static string CatalogKeyOf(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "" : Regex.Replace(value.Trim().ToUpperInvariant(), @"\s+", "");
 
     /// <summary>
     /// 批量检索键仅保留字母和数字并统一大写。

@@ -349,6 +349,35 @@ public class AdminOemCatalogEndpointsContractTests
         act.Should().Throw<ArgumentException>().WithMessage("请至少填写 OEM 2、MR.1 或一条交叉引用 OEM NO.3");
     }
 
+    [Theory]
+    [InlineData("PT 23276 MPG", "PT23276MPG")]
+    [InlineData("pt-23276/mpg", "PT-23276/MPG")]
+    [InlineData("CR60/03", "CR60/03")]
+    [InlineData("ZZ-RECOST-01", "ZZ-RECOST-01")]
+    [InlineData("  0h56617 ", "0H56617")]
+    // 覆盖: 落库键必须与数据库 catalog.normalize_oem_no1 同口径（仅去空白、保留符号），
+    //   否则含 - / . 的锚点建档后编辑抽屉保存覆盖、图片上传/删除、分页查询都会按 display 查不到行
+    public void CatalogKeyOf_MatchesDatabaseNormalizeOemNo1(string raw, string expected)
+    {
+        AdminOemCatalogEndpoints.CatalogKeyOf(raw).Should().Be(expected);
+    }
+
+    [Fact]
+    public void ManualCatalogCreate_StoresCatalogKeyAndDetectsConflictsWithCompactKey()
+    {
+        // 覆盖: 回归守卫——存储键用 CatalogKeyOf，查重/重叠检测用 CompactCatalogKey，不允许再次混用
+        var source = File.ReadAllText(FindRepoFile(
+            "backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));
+        source.Should().Contain("var catalogKey = CatalogKeyOf(display);");
+        source.Should().Contain("var compactKey = CompactCatalogKey(display);");
+        source.Should().Contain("insertProduct.Parameters.AddWithValue(\"norm\", catalogKey)");
+        source.Should().Contain("mr1Cmd.Parameters.AddWithValue(\"norm\", catalogKey)");
+        source.Should().Contain("var legacyNormalized = catalogKey;");
+        source.Should().Contain("existsCmd.Parameters.AddWithValue(\"compact\", compactKey)");
+        source.Should().Contain("legacyExistsCmd.Parameters.AddWithValue(\"compact\", compactKey)");
+        source.Should().Contain("xrefOwnerCmd.Parameters.AddWithValue(\"compact\", compactKey)");
+    }
+
     private static string FindRepoFile(params string[] parts)
     {
         var current = new DirectoryInfo(AppContext.BaseDirectory);

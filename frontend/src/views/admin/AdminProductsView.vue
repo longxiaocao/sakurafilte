@@ -847,7 +847,11 @@ async function openBatchRowEdit(row: BatchLookupRow) {
 
 async function onFullProductSaved() {
   quickAddVisible.value = false
-  await doBatchSearch()
+  // WHY: 仅当存在批量粘贴上下文时刷新批量结果；从右上角「新增产品」创建时 batchInput 为空，
+  //   无条件调用 doBatchSearch 会误弹「请先粘贴 OEM 号」，干扰成功提示。
+  if (batchInput.value.trim()) {
+    await doBatchSearch()
+  }
   await load()
 }
 
