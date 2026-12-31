@@ -55,6 +55,7 @@ jobs:
       BASE_URL: http://localhost:5176
       BACKEND_URL: http://localhost:5148
       SAKURA_API_PROXY_TARGET: http://localhost:5148
+      PYTHON_VERSION: '3.12'
     steps:
       # 必须在 checkout 前执行：runner 到 github.com:443 的链路是秒级闪烁的，
       # 代理由计划任务常驻，共享脚本内含带退避的预热（见下）。
@@ -92,6 +93,14 @@ jobs:
       #   toast. Runs on every push (zero-dependency Python + built-in self-test)
       #   so no @click handler can regress into pure ElMessage.info/warning and
       #   no locale can reintroduce future-tense placeholder wording.
+      # WHY setup-python: 自托管 runner 服务的 PATH 没有 python (本地开发机的
+      #   Python 只在用户 PATH 中), 直接 `python` 会命中 Microsoft Store 别名并失败。
+      #   ci.yml / e2e.yml 均用 setup-python@v5 提供 3.12, 这里保持一致。
+      - name: Setup Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
       - name: Verify no dead placeholder buttons or stale copy
         shell: powershell
         run: python scripts/verify-frontend-no-placeholder.py

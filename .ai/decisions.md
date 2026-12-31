@@ -1575,5 +1575,6 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 全仓排查确认该模式无第二处，但仅靠一次性人工排查无法防回归；把「死按钮 + 过时占位措辞」变成秒级、零依赖、带自检的门禁，可从机制上封死此类低级问题再次进入生产。
 验证:
   - 守卫自检通过（死按钮与占位措辞两类正例均触发、合法文案零误报），当前全仓 51 个 .vue / 225 处 @click 与双语字典 0 违规。
+  - 首次 CI 实测发现自托管 runner 服务 PATH 无 `python`（只命中 Microsoft Store 别名），已按 ci.yml/e2e.yml 惯例在守卫前补 `actions/setup-python@v5`（3.12）修复，复验通过。
   - `npm run type-check` 0 error、`npm run lint` 0 error（5 条既有 warning）、`npx vitest run` 44 files / 419 passed / 1 skipped；`verify-ps1-encoding.ps1` 31 files / 0 errors。
 关联文件: scripts/verify-frontend-no-placeholder.py, .github/workflows/frontend-audit-regression.yml, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/placeholder-guard-contract.test.ts, .ai/decisions.md
