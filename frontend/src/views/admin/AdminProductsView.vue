@@ -457,12 +457,7 @@ async function saveCatalogEdit() {
     ElMessage.success(t('admin.productsview.string.cat_override_saved'))
     await load()
     // 批量结果与主列表同源：编辑保存后同步刷新结果行，保留已移除集合与全屏状态
-    if (batchTotal.value > 0 && batchInput.value.trim()) {
-      const oems = batchInput.value.split(/[\t\n,;]+/).map((s) => s.trim()).filter(Boolean)
-      const removedSnapshot = batchRemovedKeys.value
-      await runBatchLookup(oems)
-      batchRemovedKeys.value = removedSnapshot
-    }
+    await refreshBatchResults()
   } catch (error: any) {
     if (error?.response?.status === 409 || error?.response?.data?.code === 'CATALOG_OVERRIDE_CONFLICT') {
       ElMessage.error(t('admin.productsview.string.cat_override_conflict'))
@@ -736,10 +731,24 @@ function exitBatchFullscreen() {
   batchFullscreen.value = false
 }
 
-// Esc 退出全屏；抽屉/弹窗打开时交给 Element Plus 处理，避免一次按键同时关闭两层
+// 刷新已展示的批量结果（保留当前全屏/内联状态与已移除集合并按原顺序回加）
+//   WHY: 不能在编辑保存或快捷添加保存后直接调用 doBatchSearch——它会用残留输入发起查询
+//   并强制进入全屏，从右上角「新增产品」保存时会把用户带到意外的批量全屏界面。
+async function refreshBatchResults() {
+  if (batchTotal.value <= 0 || !batchInput.value.trim()) return
+  const oems = batchInput.value.split(/[\t\n,;]+/).map((s) => s.trim()).filter(Boolean)
+  if (oems.length === 0) return
+  const removedSnapshot = batchRemovedKeys.value
+  await runBatchLookup(oems)
+  batchRemovedKeys.value = removedSnapshot
+}
+
+// Esc 退出全屏；抽屉/弹窗/进度条打开时交给 Element Plus 处理，避免一次按键同时关闭两层
 function onBatchFullscreenKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && batchFullscreen.value
-    && !catalogEditOpen.value && !batchDetailOpen.value && !quickAddVisible.value) {
+    && !catalogEditOpen.value && !batchDetailOpen.value && !quickAddVisible.value
+    && !batchDialogOpen.value && !batchProgressOpen.value
+    && !pairDialogOpen.value && !historyOpen.value) {
     batchFullscreen.value = false
   }
 }
@@ -847,11 +856,9 @@ async function openBatchRowEdit(row: BatchLookupRow) {
 
 async function onFullProductSaved() {
   quickAddVisible.value = false
-  // WHY: 仅当存在批量粘贴上下文时刷新批量结果；从右上角「新增产品」创建时 batchInput 为空，
-  //   无条件调用 doBatchSearch 会误弹「请先粘贴 OEM 号」，干扰成功提示。
-  if (batchInput.value.trim()) {
-    await doBatchSearch()
-  }
+  // WHY: 仅当已有批量结果时在原位刷新（不进入全屏、不发起新查询）；从右上角「新增产品」创建时
+  //   batchTotal 为 0 或仅有上次残留输入，无条件调用 doBatchSearch 会误弹警告或强行全屏。
+  await refreshBatchResults()
   await load()
 }
 

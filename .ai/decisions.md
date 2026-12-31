@@ -1682,3 +1682,19 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 本地全量门控：`dotnet build SakuraFilter.sln` 0 警告 0 错误；`Category!=Integration` 788 passed；`Category=Integration`（隔离库 `sakurafilter_int_tests`）117 passed（与 CI 同量）。
   - 合约测试：`ManualCatalogAnchorRaw_PreservesInputCasingForLegacyDisplay` 与 `ManualCatalogCreate_StoresCatalogKeyAndDetectsConflictsWithCompactKey`（含 `var legacyDisplay = rawAnchor!;` 守卫）通过。
 关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs
+
+#93 二次缺陷审计：手工建档输入边界加固 + 批量全屏 Esc 分层与刷新状态修正 (2026-12-31)
+决策:
+  - `CreateManualCatalogProductAsync` 在保留原始大小写写 legacy `oem_no_display` 的同时，对 `rawAnchor` 同样执行 50 字符上限校验（与 catalog display 校验并列），避免折叠空白后很短的超长原始输入在 legacy varchar(50) 触发 PostgreSQL 22001 → 500。
+  - 手工建档对 `CrossReferences` / `MachineApplications` 显式 null（直接 API 调用）做空安全处理，并跳过 null 元素，避免 NRE 500。
+  - 批量全屏 Esc 分层补齐未覆盖浮层：`batchDialogOpen`、`batchProgressOpen`、`pairDialogOpen`、`historyOpen` 任一打开时不同时退出全屏。
+  - 抽出 `refreshBatchResults()`：仅在 `batchTotal > 0` 且存在输入时按原输入原位刷新，保留当前全屏/内联状态与 `batchRemovedKeys`；`saveCatalogEdit` 与 `onFullProductSaved` 统一调用它，不再调用 `doBatchSearch()`，避免右上角「新增产品」保存时用残留输入误发查询或强制全屏。
+理由:
+  - 二次审计针对本轮新增改动面逐条核对：ADR #92 的 `legacyDisplay = rawAnchor` 未重新校验长度；`ResolveManualCatalogAnchorRaw` 与建档循环在 JSON `null` 数组下 NRE；全屏 Esc 守卫漏掉全屏页内可打开的粘贴弹窗/批量进度条；`onFullProductSaved` 仅凭 `batchInput.trim()` 判断，残留输入会触发意外查询且 `doBatchSearch` 总置全屏。
+排除方案:
+  - 将 legacy `oem_no_display` 改为折叠空白后保存: 会改变 ADR #92 锁定的「保留原始输入大小写与内容」契约，集成测试按原始输入回查会失配，不采用。
+  - 在 `onFullProductSaved` 保留 `doBatchSearch` 并加标志位抑制全屏: 逻辑分散易回归，直接复用 `refreshBatchResults` 更简单一致。
+验证:
+  - 后端：`dotnet build` 0 警告 0 错误；`Category!=Integration` 789 passed；新增集成测试 `CreateManualProduct_RejectsOverlongRawAnchorAndAcceptsNullLists`（超长原始锚点 400、显式 null 数组 201）与既有手动建档集成测试 2/2 passed（隔离库 `sakurafilter_int_tests`）。
+  - 前端：`type-check` 0 error；`vitest` 44 files 422 passed 1 skipped；`build` 成功；`lint` 0 警告 0 错误。
+关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/AdminOemCatalogProductManagementIntegrationTests.cs, frontend/src/views/admin/AdminProductsView.vue, frontend/tests/unit/aggregate-batch-view-contract.test.ts

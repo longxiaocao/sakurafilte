@@ -274,6 +274,69 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
     }
 
     [Fact]
+    public async Task CreateManualProduct_RejectsOverlongRawAnchorAndAcceptsNullLists()
+    {
+        if (_connectionString is null)
+        {
+            _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests");
+            return;
+        }
+
+        var oemNo1 = $"NULLARR-{Guid.NewGuid():N}"[..20];
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        try
+        {
+            using var host = await CreateHostAsync(dataSource);
+            var client = host.GetTestClient();
+
+            // 折叠后 display 仅 3 字符，但 legacy products.oem_no_display varchar(50) 保留原始输入 → 必须 400 而非 22001/500
+            var overlongRawAnchor = "A" + new string(' ', 60) + "B";
+            using var overlong = await client.PostAsJsonAsync("/api/admin/oem-catalog/products", new
+            {
+                oemNo1 = overlongRawAnchor,
+                productName1 = "Overlong Anchor"
+            });
+            overlong.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+            // 显式 null 数组（非前端却可能来自直接调用方）不应触发 NullReferenceException 500
+            using var created = await client.PostAsJsonAsync("/api/admin/oem-catalog/products", new
+            {
+                oemNo1,
+                productName1 = "Null Lists",
+                crossReferences = (object?)null,
+                machineApplications = (object?)null
+            });
+            created.StatusCode.Should().Be(HttpStatusCode.Created);
+        }
+        finally
+        {
+            await using var connection = new NpgsqlConnection(_connectionString);
+            await connection.OpenAsync();
+            await using (var cleanupPending = new NpgsqlCommand("""
+                DELETE FROM search_index_pending
+                 WHERE payload->>'trigger' = 'catalog_manual_create'
+                   AND payload->>'product_id' IN (SELECT id::text FROM products WHERE oem_no_display = @oem)
+                """, connection))
+            {
+                cleanupPending.Parameters.AddWithValue("oem", oemNo1);
+                await cleanupPending.ExecuteNonQueryAsync();
+            }
+            await using (var delete = new NpgsqlCommand(
+                "DELETE FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@oem)", connection))
+            {
+                delete.Parameters.AddWithValue("oem", oemNo1);
+                await delete.ExecuteNonQueryAsync();
+            }
+            await using (var deleteLegacy = new NpgsqlCommand(
+                "DELETE FROM products WHERE oem_no_display = @oem", connection))
+            {
+                deleteLegacy.Parameters.AddWithValue("oem", oemNo1);
+                await deleteLegacy.ExecuteNonQueryAsync();
+            }
+        }
+    }
+
+    [Fact]
     public async Task OverrideProduct_SyncsPublicProjectionAndPending()
     {
         if (_connectionString is null)

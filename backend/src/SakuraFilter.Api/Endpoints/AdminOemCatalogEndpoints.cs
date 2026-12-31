@@ -1082,6 +1082,9 @@ public static class AdminOemCatalogEndpoints
         var rawAnchor = ResolveManualCatalogAnchorRaw(form);
         var display = StagingKeyNormalizer.NormalizeOemNo1(rawAnchor)
             ?? throw new ArgumentException("请至少填写 OEM 2、MR.1 或一条交叉引用 OEM NO.3");
+        // WHY: display 会折叠连续空白，但 legacy products.oem_no_display 保留原始大小写与内部空白（varchar(50)）；
+        //   只校验 display 时，超长原始输入（如大量连续空格）会穿透校验并在写 legacy 时触发 22001 → 500。
+        CheckMaxLength("OEM NO 1", rawAnchor, 50);
         CheckMaxLength("OEM NO 1", display, 50);
         // WHY: 落库键必须与数据库 catalog.normalize_oem_no1 同口径（仅去空白、保留 - / . 等符号），
         //   否则新建含符号锚点后，编辑抽屉保存覆盖、图片上传/删除、交叉/机型分页都按 display 查不到行。
@@ -1114,8 +1117,9 @@ public static class AdminOemCatalogEndpoints
         // 交叉引用：仅保留品牌与号码都填写的有效行；按归一化键去重，避免撞 catalog 唯一约束。
         var xrefRows = new List<(string NameKey, string? Name, string BrandKey, string Brand, string No3Key, string No3)>();
         var seenXref = new HashSet<string>();
-        foreach (var x in form.CrossReferences)
+        foreach (var x in form.CrossReferences ?? new List<XrefInput>())
         {
+            if (x is null) continue;
             var brand = x.OemBrand?.Trim();
             var no3 = x.OemNo3?.Trim();
             if (string.IsNullOrEmpty(brand) || string.IsNullOrEmpty(no3)) continue;
@@ -1130,8 +1134,8 @@ public static class AdminOemCatalogEndpoints
             xrefRows.Add((nameKey, string.IsNullOrEmpty(name) ? null : name, brandKey, brand, no3Key, no3));
         }
 
-        var appRows = form.MachineApplications
-            .Where(a => !string.IsNullOrWhiteSpace(a.MachineBrand) || !string.IsNullOrWhiteSpace(a.MachineModel))
+        var appRows = (form.MachineApplications ?? new List<MachineAppInput>())
+            .Where(a => a is not null && (!string.IsNullOrWhiteSpace(a.MachineBrand) || !string.IsNullOrWhiteSpace(a.MachineModel)))
             .ToList();
 
         // 规格字段沿用 catalog 现有 spec_payload 键名，公开搜索/管理列表/编辑抽屉共用同一读取口径。
@@ -1636,8 +1640,8 @@ public static class AdminOemCatalogEndpoints
         if (!string.IsNullOrWhiteSpace(form.OemNo1)) return form.OemNo1.Trim();
         if (!string.IsNullOrWhiteSpace(form.Oem2)) return form.Oem2.Trim();
         if (!string.IsNullOrWhiteSpace(form.Mr1)) return form.Mr1.Trim();
-        return form.CrossReferences
-            .Select(x => !string.IsNullOrWhiteSpace(x.OemBrand) && !string.IsNullOrWhiteSpace(x.OemNo3)
+        return (form.CrossReferences ?? new List<XrefInput>())
+            .Select(x => x is not null && !string.IsNullOrWhiteSpace(x.OemBrand) && !string.IsNullOrWhiteSpace(x.OemNo3)
                 ? x.OemNo3.Trim()
                 : null)
             .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));

@@ -374,9 +374,24 @@ public class AdminOemCatalogEndpointsContractTests
         source.Should().Contain("mr1Cmd.Parameters.AddWithValue(\"norm\", catalogKey)");
         source.Should().Contain("var legacyNormalized = catalogKey;");
         source.Should().Contain("var legacyDisplay = rawAnchor!;");
+        // 长度校验必须同时覆盖原始锚点（legacy varchar(50)），不能只校验折叠后的 display
+        source.Should().Contain("CheckMaxLength(\"OEM NO 1\", rawAnchor, 50);");
+        // 显式 null 集合不得触发 NRE 500
+        source.Should().Contain("form.CrossReferences ?? new List<XrefInput>()");
         source.Should().Contain("existsCmd.Parameters.AddWithValue(\"compact\", compactKey)");
         source.Should().Contain("legacyExistsCmd.Parameters.AddWithValue(\"compact\", compactKey)");
         source.Should().Contain("xrefOwnerCmd.Parameters.AddWithValue(\"compact\", compactKey)");
+    }
+
+    [Fact]
+    public void ManualCatalogAnchorRaw_ToleratesNullCrossReferenceList()
+    {
+        // 覆盖: JSON 显式传 null 数组时锚点解析不得 NRE（返回 null 由调用方转 400）
+        var form = new ProductFormDto { OemNo1 = "  manual-abc123  ", CrossReferences = null! };
+        AdminOemCatalogEndpoints.ResolveManualCatalogAnchorRaw(form).Should().Be("manual-abc123");
+
+        var empty = new ProductFormDto { CrossReferences = null! };
+        AdminOemCatalogEndpoints.ResolveManualCatalogAnchorRaw(empty).Should().BeNull();
     }
 
     [Fact]

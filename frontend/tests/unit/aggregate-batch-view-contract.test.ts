@@ -248,7 +248,7 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
 
   it('批量查询完毕后原地全屏展示结果，复用现有布局并可退出', () => {
     // 覆盖: 本次迭代「查询完毕后直接全屏显示一个界面进行处理」，不另开页面增加认知负担
-    const searchBlock = admin.slice(admin.indexOf('async function doBatchSearch'), admin.indexOf('function clearBatch'))
+    const searchBlock = admin.slice(admin.indexOf('async function doBatchSearch'), admin.indexOf('function exitBatchFullscreen'))
     expect(searchBlock).toContain('batchFullscreen.value = true')
     expect(admin).toContain("'batch-fullscreen': batchFullscreen")
     expect(admin).toContain('data-testid="batch-exit-fullscreen-btn"')
@@ -258,11 +258,28 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).toContain('.batch-fullscreen {')
   })
 
-  it('新增产品保存回调仅在存在批量上下文时刷新批量结果', () => {
-    // 覆盖: 从右上角「新增产品」建档后不再误弹「请先粘贴 OEM 号」，同时保留批量快捷添加后的结果刷新
+  it('全屏 Esc 分层：弹窗/进度条/抽屉打开时不同时关闭全屏', () => {
+    const keyBlock = admin.slice(admin.indexOf('function onBatchFullscreenKeydown'), admin.indexOf('function clearBatch'))
+    expect(keyBlock).toContain('!catalogEditOpen.value')
+    expect(keyBlock).toContain('!batchDetailOpen.value')
+    expect(keyBlock).toContain('!quickAddVisible.value')
+    expect(keyBlock).toContain('!batchDialogOpen.value')
+    expect(keyBlock).toContain('!batchProgressOpen.value')
+    expect(keyBlock).toContain('!pairDialogOpen.value')
+    expect(keyBlock).toContain('!historyOpen.value')
+  })
+
+  it('新增产品/编辑保存后的批量刷新保留当前全屏与已移除集合，不误发查询', () => {
+    // 覆盖: 从右上角「新增产品」建档后不再误弹「请先粘贴 OEM 号」或强行全屏；批量快捷添加/抽屉保存仍在原位刷新
     const savedBlock = admin.slice(admin.indexOf('async function onFullProductSaved'), admin.indexOf('function parseChangedFields'))
-    expect(savedBlock).toContain('if (batchInput.value.trim())')
-    expect(savedBlock).toContain('await doBatchSearch()')
+    expect(savedBlock).toContain('await refreshBatchResults()')
+    expect(savedBlock).not.toContain('doBatchSearch()')
     expect(savedBlock).toContain('await load()')
+    const refreshBlock = admin.slice(admin.indexOf('async function refreshBatchResults'), admin.indexOf('function onBatchFullscreenKeydown'))
+    expect(refreshBlock).toContain('batchTotal.value <= 0')
+    expect(refreshBlock).toContain('await runBatchLookup(oems)')
+    expect(refreshBlock).toContain('batchRemovedKeys.value = removedSnapshot')
+    const saveCatchBlock = admin.slice(admin.indexOf('async function saveCatalogEdit'), admin.indexOf('function viewCatalogProduct'))
+    expect(saveCatchBlock).toContain('await refreshBatchResults()')
   })
 })
