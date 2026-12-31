@@ -42,7 +42,12 @@ describe('产品管理路由契约', () => {
     expect(view).toContain('oemCatalogApi.removeImage')
     expect(api).toContain("/admin/oem-catalog/products/images/${encodeURIComponent(oemNo1)}")
     expect(view).toContain('overrideRowVersion')
-    expect(view).toContain("t('admin.productsview.string.mr1_readonly')")
+    // MR.1 单独编辑入口：必须走 setMr1 映射端点，不混入覆盖值表单
+    expect(view).toContain('oemCatalogApi.setMr1')
+    expect(view).toContain('catalog-edit-mr1-input')
+    expect(view).toContain('catalog-edit-mr1-save')
+    expect(view).toContain("t('admin.productsview.string.mr1_edit_hint')")
+    expect(view).not.toContain('mr1_readonly')
     for (const field of ['d7Thread', 'd8Thread', 'media', 'mediaModel']) {
       expect(view, `${field} should be visible by default`).toContain(`prop="${field}"`)
       expect(view, `${field} must not depend on the all-columns toggle`).not.toContain(`v-if="showAllColumns" prop="${field}"`)

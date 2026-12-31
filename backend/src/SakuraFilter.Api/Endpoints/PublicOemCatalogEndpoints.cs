@@ -65,7 +65,11 @@ public static class PublicOemCatalogEndpoints
                            'imageUrl','/api/public/images/' || i.image_key,'isPrimary',i.slot=1,
                            'imageRole',CASE WHEN i.slot=1 THEN 'primary' ELSE 'secondary' END,'showDimension',false)
                         ORDER BY i.slot)
-                        FROM catalog.oem_product_images i WHERE i.oem_product_id=p.id)
+                        FROM catalog.oem_product_images i WHERE i.oem_product_id=p.id),
+                       (SELECT m.mr1 FROM catalog.oem_mr1_mappings m
+                        WHERE m.oem_product_id=p.id AND m.ended_at IS NULL
+                        ORDER BY m.id DESC LIMIT 1),
+                       NULLIF(btrim(o.override_values->>'oem2'), '')
                 FROM requested r
                 JOIN catalog.oem_products p ON p.oem_key=r.oem_key
                 LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id=p.id
@@ -78,10 +82,6 @@ public static class PublicOemCatalogEndpoints
             while (await reader.ReadAsync(ct))
             {
                 var specs = ReadJson(reader, 5);
-                decimal? Spec(string key) => specs.TryGetProperty(key, out var value)
-                    && decimal.TryParse(value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString(),
-                        System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var number)
-                    ? number : null;
                 var imageRows = reader.IsDBNull(8) ? "[]" : reader.GetString(8);
                 items.Add(new
                 {
@@ -90,10 +90,11 @@ public static class PublicOemCatalogEndpoints
                     oemNo1Display = reader.GetString(2),
                     productName1 = reader.IsDBNull(3) ? null : reader.GetString(3),
                     type = reader.IsDBNull(4) ? null : reader.GetString(4),
-                    mr1 = (string?)null,
-                    oem2 = (string?)null,
-                    d1Mm = Spec("d1"), d2Mm = Spec("d2"), d3Mm = Spec("d3"), d4Mm = Spec("d4"),
-                    h1Mm = Spec("h1"), h2Mm = Spec("h2"), h3Mm = Spec("h3"), h4Mm = Spec("h4"),
+                    // WHY: 公开对比页的 OEM 2 / MR.1 列此前写死 null，导致客户在对比页永远看到「—」。
+                    mr1 = reader.IsDBNull(9) ? null : reader.GetString(9),
+                    oem2 = reader.IsDBNull(10) ? null : reader.GetString(10),
+                    d1Mm = SpecNumberAny(specs, "d1"), d2Mm = SpecNumberAny(specs, "d2"), d3Mm = SpecNumberAny(specs, "d3"), d4Mm = SpecNumberAny(specs, "d4"),
+                    h1Mm = SpecNumberAny(specs, "h1"), h2Mm = SpecNumberAny(specs, "h2"), h3Mm = SpecNumberAny(specs, "h3"), h4Mm = SpecNumberAny(specs, "h4"),
                     d7Thread = ReadSpecText(specs, "d7"), d8Thread = ReadSpecText(specs, "d8"),
                     media = ReadSpecText(specs, "media"), mediaModel = ReadSpecText(specs, "media_model"),
                     sealingMaterial = ReadSpecText(specs, "seal_material"),
@@ -341,15 +342,24 @@ public static class PublicOemCatalogEndpoints
             const string sql = """
                 SELECT p.id, p.oem_no_1_display,
                        COALESCE(o.override_values->>'productName1', p.product_name_candidates->>0),
-                       (SELECT a.product_name_2 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND a.product_name_2 IS NOT NULL
-                         AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled)
-                         ORDER BY a.id LIMIT 1),
+                       COALESCE(
+                         o.override_values->>'productName2',
+                         (SELECT a.product_name_2 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND a.product_name_2 IS NOT NULL
+                           AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled)
+                           ORDER BY a.id LIMIT 1)),
                        COALESCE(p.product_category, ''),
                        p.spec_payload || jsonb_strip_nulls(jsonb_build_object(
                          'd1',o.override_values->'d1','d2',o.override_values->'d2','d3',o.override_values->'d3','d4',o.override_values->'d4',
                          'h1',o.override_values->'h1','h2',o.override_values->'h2','h3',o.override_values->'h3','h4',o.override_values->'h4',
                          'd7',o.override_values->'d7','d8',o.override_values->'d8','media',o.override_values->'media','media_model',o.override_values->'mediaModel',
-                         'seal_material',o.override_values->'sealingMaterial','efficiency_1',o.override_values->'efficiency1','efficiency_2',o.override_values->'efficiency2')),
+                         'seal_material',o.override_values->'sealingMaterial','efficiency_1',o.override_values->'efficiency1','efficiency_2',o.override_values->'efficiency2',
+                         'no_check_valves',o.override_values->'noCheckValves','no_bypass_valves',o.override_values->'noBypassValves',
+                         'bypass_valve_lr',o.override_values->'bypassValveLr','bypass_valve_hr',o.override_values->'bypassValveHr',
+                         'bypass_pressure',o.override_values->'bypassPressure','collapse_pressure_bar',o.override_values->'collapsePressureBar',
+                         'temp_range',o.override_values->'tempRange','qty_per_carton',o.override_values->'qtyPerCarton',
+                         'weight_kgs',o.override_values->'weightKgs','carton_length_mm',o.override_values->'cartonLengthMm',
+                         'carton_width_mm',o.override_values->'cartonWidthMm','carton_height_mm',o.override_values->'cartonHeightMm',
+                         'volume_per_carton_m3',o.override_values->'volumePerCartonM3','remark',o.override_values->'remark')),
                        COALESCE((SELECT jsonb_agg(jsonb_build_object('id',x.id,'productName1',x.product_name_1,'oemBrand',x.oem_brand,'oemNo3',x.oem_no_3) ORDER BY x.id)
                                  FROM catalog.oem_cross_references x WHERE x.oem_product_id=p.id
                                    AND NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b WHERE b.brand=x.oem_brand AND b.deleted_at IS NOT NULL)), '[]'::jsonb),
@@ -361,7 +371,9 @@ public static class PublicOemCatalogEndpoints
                                    AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled)
                                    ORDER BY a.id LIMIT 50) app), '[]'::jsonb),
                        (SELECT COUNT(*) FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id
-                         AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled))
+                         AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled)),
+                       o.override_values->>'oem2',
+                       COALESCE(o.override_values->>'remark', p.spec_payload->>'remark')
                 FROM catalog.oem_products p
                 LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id=p.id
                 WHERE regexp_replace(upper(p.oem_no_1_normalized), '[^[:alnum:]]', '', 'g')=@oem
@@ -389,44 +401,42 @@ public static class PublicOemCatalogEndpoints
             var crossReferences = ReadJson(reader, 6);
             var applications = ReadJson(reader, 7);
             var applicationCount = reader.GetInt64(8);
+            var oem2 = reader.IsDBNull(9) ? null : reader.GetString(9);
+            var remark = reader.IsDBNull(10) ? null : reader.GetString(10);
             if (await reader.ReadAsync(ct))
                 return Results.Conflict(new { code = "OEM_CATALOG_OEM_ALIAS_AMBIGUOUS", detail = "该编号忽略分隔符后对应多个目录记录，请使用完整 OEM NO 1" });
             await reader.DisposeAsync();
             var imageRows = await images.ListAsync(display, ct);
 
-            decimal? Spec(string key)
-            {
-                // Specs have already been loaded; parse only the scalar string in-process to avoid per-field queries.
-                if (!specs.TryGetProperty(key, out var jsonValue)) return null;
-                var raw = jsonValue.ValueKind == JsonValueKind.String ? jsonValue.GetString() : jsonValue.ToString();
-                var match = System.Text.RegularExpressions.Regex.Match(raw ?? string.Empty, @"[-+]?\d+(?:\.\d+)?");
-                return match.Success && decimal.TryParse(match.Value, System.Globalization.NumberStyles.Number,
-                    System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
-            }
-
-            var dimension1 = Spec("d1");
-            var dimension2 = Spec("d2");
-            var dimension3 = Spec("d3");
-            var dimension4 = Spec("d4");
-            var height1 = Spec("h1");
-            var height2 = Spec("h2");
-            var height3 = Spec("h3");
-            var height4 = Spec("h4");
             return Results.Ok(new
             {
-                id, oemNoDisplay = display, oem2 = (string?)null, productName1 = name1, productName2 = name2,
-                type = category, remark = (string?)null, d1Mm = dimension1, d2Mm = dimension2, d3Mm = dimension3, d4Mm = dimension4,
-                h1Mm = height1, h2Mm = height2, h3Mm = height3, h4Mm = height4,
+                id, oemNoDisplay = display, oem2, productName1 = name1, productName2 = name2,
+                type = category, remark,
+                d1Mm = SpecNumberAny(specs, "d1"), d2Mm = SpecNumberAny(specs, "d2"),
+                d3Mm = SpecNumberAny(specs, "d3"), d4Mm = SpecNumberAny(specs, "d4"),
+                h1Mm = SpecNumberAny(specs, "h1"), h2Mm = SpecNumberAny(specs, "h2"),
+                h3Mm = SpecNumberAny(specs, "h3"), h4Mm = SpecNumberAny(specs, "h4"),
                 d7Thread = ReadSpecText(specs, "d7"), d8Thread = ReadSpecText(specs, "d8"),
-                noCheckValves = (int?)null, noBypassValves = (int?)null, noCheckValvesRaw = (string?)null, noBypassValvesRaw = (string?)null,
+                // WHY: 历史 ETL 规格键与新手工建档键名不同（temperature_range/temp_range、δ_collapse_pressure/collapse_pressure_bar、
+                //   bypass_valve_setting_lr/bypass_valve_lr），这里按别名统一读取，避免公开详情页有值却显示「—」。
+                noCheckValves = SpecIntAny(specs, "no_check_valves"),
+                noBypassValves = SpecIntAny(specs, "no_bypass_valves"),
+                noCheckValvesRaw = (string?)null, noBypassValvesRaw = (string?)null,
                 media = ReadSpecText(specs, "media"), mediaModel = ReadSpecText(specs, "media_model"),
-                bypassValveLr = (decimal?)null, bypassValveHr = (decimal?)null,
+                bypassValveLr = SpecNumberAny(specs, "bypass_valve_lr", "bypass_valve_setting_lr"),
+                bypassValveHr = SpecNumberAny(specs, "bypass_valve_hr", "bypass_valve_setting_hr"),
                 efficiency1 = ReadSpecText(specs, "efficiency_1"), efficiency2 = ReadSpecText(specs, "efficiency_2"),
-                bypassPressure = (decimal?)null, collapsePressureBar = (decimal?)null,
+                bypassPressure = SpecNumberAny(specs, "bypass_pressure"),
+                collapsePressureBar = SpecNumberAny(specs, "collapse_pressure_bar", "δ_collapse_pressure"),
                 bypassValveLrRaw = (string?)null, bypassValveHrRaw = (string?)null, bypassPressureRaw = (string?)null, collapsePressureBarRaw = (string?)null,
-                sealingMaterial = ReadSpecText(specs, "seal_material"), tempRange = (string?)null,
-                qtyPerCarton = (int?)null, weightKgs = (decimal?)null, cartonLengthMm = (decimal?)null, cartonWidthMm = (decimal?)null,
-                cartonHeightMm = (decimal?)null, volumePerCartonM3 = (decimal?)null,
+                sealingMaterial = ReadSpecText(specs, "seal_material"),
+                tempRange = SpecTextAny(specs, "temp_range", "temperature_range"),
+                qtyPerCarton = SpecIntAny(specs, "qty_per_carton"),
+                weightKgs = SpecNumberAny(specs, "weight_kgs"),
+                cartonLengthMm = SpecNumberAny(specs, "carton_length_mm"),
+                cartonWidthMm = SpecNumberAny(specs, "carton_width_mm"),
+                cartonHeightMm = SpecNumberAny(specs, "carton_height_mm"),
+                volumePerCartonM3 = SpecNumberAny(specs, "volume_per_carton_m3"),
                 crossReferences, machineApplications = applications, machineApplicationCount = applicationCount,
                 images = imageRows.Select(image => new
                 {
@@ -650,6 +660,44 @@ public static class PublicOemCatalogEndpoints
     {
         if (!specs.TryGetProperty(key, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return null;
         return value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString();
+    }
+
+    // WHY: 目录规格是 jsonb 自由键值，历史 ETL 与手工建档键名/格式不一致（"99.0 mm" vs 99.0、
+    //   temperature_range vs temp_range、δ_collapse_pressure vs collapse_pressure_bar）。
+    //   公开端读取时按别名顺序取首个可解析值，并与 catalog.spec_number 同口径（取字符串中首个数字）。
+    private static readonly System.Text.RegularExpressions.Regex SpecFirstNumber = new(
+        @"[-+]?[0-9]+(?:\.[0-9]+)?", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static decimal? SpecNumberAny(JsonElement specs, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            var raw = ReadSpecText(specs, key);
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var match = SpecFirstNumber.Match(raw);
+            if (match.Success && decimal.TryParse(match.Value, System.Globalization.NumberStyles.Number,
+                    System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+                return parsed;
+        }
+        return null;
+    }
+
+    private static int? SpecIntAny(JsonElement specs, params string[] keys)
+    {
+        var number = SpecNumberAny(specs, keys);
+        if (number is null || number.Value != decimal.Truncate(number.Value)) return null;
+        if (number.Value > int.MaxValue || number.Value < int.MinValue) return null;
+        return (int)number.Value;
+    }
+
+    private static string? SpecTextAny(JsonElement specs, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            var text = ReadSpecText(specs, key);
+            if (!string.IsNullOrWhiteSpace(text)) return text.Trim();
+        }
+        return null;
     }
 
     private static string OemTypeaheadSql(string column) => $"""

@@ -52,16 +52,38 @@ public sealed class PublicOemCatalogEndpointsContractTests
         rateLimit!.PolicyName.Should().Be("search");
     }
 
+    // 🔧 fix(2026-12-31 前端门面走查): 公开对比页的 MR.1 / OEM 2 曾写死 null，客户在对比页永远看到「—」。
+    //   现在必须从 active MR.1 映射与人工覆盖读真实值，尺寸按 catalog.spec_number 同口径解析（"99.0 mm" → 99.0）。
     [Fact]
-    public void PublicCatalogCompareUsesOemNo1AndKeepsMr1ExplicitlyEmpty()
+    public void PublicCatalogCompareUsesOemNo1AndRealMr1Oem2()
     {
         var source = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "PublicOemCatalogEndpoints.cs"));
 
         source.Should().Contain("/api/public/oem-catalog");
         source.Should().Contain("catalog.oem_products");
         source.Should().Contain("oemNo1Display");
-        source.Should().Contain("mr1 = (string?)null");
-        source.Should().NotContain("activeMr1");
+        source.Should().Contain("(SELECT m.mr1 FROM catalog.oem_mr1_mappings m");
+        source.Should().Contain("NULLIF(btrim(o.override_values->>'oem2'), '')");
+        source.Should().NotContain("mr1 = (string?)null");
+        source.Should().NotContain("oem2 = (string?)null");
+        source.Should().Contain("SpecNumberAny(specs, \"d1\")");
+    }
+
+    // 🔧 fix(2026-12-31): 公开详情页字段曾写死 null + 历史规格键名不识别 → 有数据却显示「—」。
+    [Fact]
+    public void PublicCatalogDetailReadsOverrideSpecAliasesAndRealOem2()
+    {
+        var source = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "PublicOemCatalogEndpoints.cs"));
+
+        source.Should().Contain("o.override_values->>'oem2'");
+        source.Should().Contain("COALESCE(o.override_values->>'remark', p.spec_payload->>'remark')");
+        source.Should().Contain("SpecNumberAny(specs, \"collapse_pressure_bar\", \"δ_collapse_pressure\")");
+        source.Should().Contain("SpecTextAny(specs, \"temp_range\", \"temperature_range\")");
+        source.Should().Contain("SpecNumberAny(specs, \"bypass_valve_lr\", \"bypass_valve_setting_lr\")");
+        source.Should().Contain("SpecIntAny(specs, \"no_check_valves\")");
+        source.Should().NotContain("oem2 = (string?)null");
+        source.Should().NotContain("collapsePressureBar = (decimal?)null");
+        source.Should().NotContain("tempRange = (string?)null");
     }
 
     [Fact]

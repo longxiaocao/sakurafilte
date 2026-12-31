@@ -222,8 +222,8 @@ export interface OemCatalogCompareItem {
   oemNo3: string | null
   productName1: string | null
   type: string | null
-  mr1: null
-  oem2: null
+  mr1: string | null
+  oem2: string | null
   d1Mm: number | null; d2Mm: number | null; d3Mm: number | null; d4Mm: number | null
   h1Mm: number | null; h2Mm: number | null; h3Mm: number | null; h4Mm: number | null
   d7Thread: string | null
@@ -757,6 +757,8 @@ export interface BatchLookupRow {
   oemNo1?: string | null
   oemBrand?: string | null
   mr1?: string | null
+  /** OEM 2（目录覆盖值；与产品管理列表同口径） */
+  oem2?: string | null
   oemNo3?: string | null
   productName1?: string | null
   type?: string | null

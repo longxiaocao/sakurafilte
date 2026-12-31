@@ -227,6 +227,120 @@ public sealed class PublicOemCatalogSearchIntegrationTests
         }
     }
 
+    // 🔧 fix(2026-12-31 前端门面走查): 公开详情曾把 oem2/remark/旁通/耐压/温度/包装字段写死 null，
+    //   且不识别历史规格键别名（temperature_range / δ_collapse_pressure / bypass_valve_setting_lr/hr），
+    //   客户有数据却显示「—」。这里锁定「别名可读 + 覆盖优先 + 公开对比返回真实 MR.1/OEM 2」。
+    [RequiresIsolatedOemCatalogDatabaseFact]
+    public async Task PublicDetailReadsLegacySpecAliasesAndOverridesAndCompareReturnsMr1Oem2()
+    {
+        var connectionString = GetRequiredConnectionString();
+        var suffix = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+        var normalized = $"DETAIL{suffix}";
+        var display = $"DETAIL {suffix}";
+        var oem2 = $"ALT {suffix}";
+        var mr1 = $"M{suffix}";
+        long? batchId = null;
+        await using var dataSource = new NpgsqlDataSourceBuilder(connectionString).Build();
+        try
+        {
+            batchId = await CreateFixtureAsync(normalized, display);
+            await using (var connection = new NpgsqlConnection(connectionString))
+            {
+                await connection.OpenAsync();
+                await using var spec = new NpgsqlCommand("""
+                    UPDATE catalog.oem_products
+                    SET spec_payload = '{"d1":"99.0 mm","temperature_range":"-30 - +100°C","δ_collapse_pressure":"10 bar",
+                                          "bypass_valve_setting_lr":"1.5 bar","bypass_valve_setting_hr":"2.0 bar",
+                                          "no_check_valves":"2"}'::jsonb
+                    WHERE oem_no_1_normalized=@normalized
+                    """, connection);
+                spec.Parameters.AddWithValue("normalized", normalized);
+                (await spec.ExecuteNonQueryAsync()).Should().Be(1);
+            }
+
+            using var host = await CreateHostAsync(dataSource);
+            var client = host.GetTestClient();
+
+            // 1) 仅历史规格键 + 无覆盖：别名必须仍能读到数值
+            using (var legacyDetail = await client.GetAsync(
+                $"/api/public/oem-catalog/products/{Uri.EscapeDataString(display)}"))
+            {
+                legacyDetail.StatusCode.Should().Be(HttpStatusCode.OK);
+                using var body = JsonDocument.Parse(await legacyDetail.Content.ReadAsStringAsync());
+                body.RootElement.GetProperty("d1Mm").GetDecimal().Should().Be(99.0m);
+                body.RootElement.GetProperty("tempRange").GetString().Should().Be("-30 - +100°C");
+                body.RootElement.GetProperty("collapsePressureBar").GetDecimal().Should().Be(10m);
+                body.RootElement.GetProperty("bypassValveLr").GetDecimal().Should().Be(1.5m);
+                body.RootElement.GetProperty("bypassValveHr").GetDecimal().Should().Be(2.0m);
+                body.RootElement.GetProperty("noCheckValves").GetInt32().Should().Be(2);
+            }
+
+            // 2) 写入人工覆盖（oem2/remark/新键名规格）+ 生效 MR.1 映射
+            await using (var connection = new NpgsqlConnection(connectionString))
+            {
+                await connection.OpenAsync();
+                await using (var overrides = new NpgsqlCommand("""
+                    INSERT INTO catalog.oem_product_overrides (oem_product_id, override_values, updated_by, change_reason)
+                    SELECT p.id,
+                           jsonb_build_object(
+                               'oem2', @oem2, 'productName2','Name 2', 'remark','manual remark',
+                               'tempRange','-20 - +90°C', 'collapsePressureBar','12 bar',
+                               'bypassValveLr','2.5 bar', 'noCheckValves','3', 'qtyPerCarton','10', 'weightKgs','1.2'),
+                           'integration-test', 'public detail regression'
+                    FROM catalog.oem_products p WHERE p.oem_no_1_normalized = @normalized
+                    """, connection))
+                {
+                    overrides.Parameters.AddWithValue("oem2", oem2);
+                    overrides.Parameters.AddWithValue("normalized", normalized);
+                    await overrides.ExecuteNonQueryAsync();
+                }
+                await using (var mapping = new NpgsqlCommand("""
+                    INSERT INTO catalog.oem_mr1_mappings (oem_product_id, mr1, assigned_by, change_reason)
+                    SELECT id, @mr1, 'integration-test', 'public compare regression'
+                    FROM catalog.oem_products WHERE oem_no_1_normalized=@normalized
+                    """, connection))
+                {
+                    mapping.Parameters.AddWithValue("mr1", mr1);
+                    mapping.Parameters.AddWithValue("normalized", normalized);
+                    await mapping.ExecuteNonQueryAsync();
+                }
+            }
+
+            using (var detail = await client.GetAsync(
+                $"/api/public/oem-catalog/products/{Uri.EscapeDataString(display)}"))
+            {
+                detail.StatusCode.Should().Be(HttpStatusCode.OK);
+                using var body = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
+                var root = body.RootElement;
+                root.GetProperty("oem2").GetString().Should().Be(oem2);
+                root.GetProperty("productName2").GetString().Should().Be("Name 2");
+                root.GetProperty("remark").GetString().Should().Be("manual remark");
+                root.GetProperty("tempRange").GetString().Should().Be("-20 - +90°C");
+                root.GetProperty("collapsePressureBar").GetDecimal().Should().Be(12m);
+                root.GetProperty("bypassValveLr").GetDecimal().Should().Be(2.5m);
+                root.GetProperty("noCheckValves").GetInt32().Should().Be(3);
+                root.GetProperty("qtyPerCarton").GetInt32().Should().Be(10);
+                root.GetProperty("weightKgs").GetDecimal().Should().Be(1.2m);
+            }
+
+            using (var compare = await client.GetAsync(
+                $"/api/public/oem-catalog/compare?oemNo1={Uri.EscapeDataString(display)}"))
+            {
+                compare.StatusCode.Should().Be(HttpStatusCode.OK);
+                using var body = JsonDocument.Parse(await compare.Content.ReadAsStringAsync());
+                var item = body.RootElement.GetProperty("items").EnumerateArray().Single();
+                item.GetProperty("mr1").GetString().Should().Be(mr1);
+                item.GetProperty("oem2").GetString().Should().Be(oem2);
+                // 历史 spec 值 "99.0 mm" 不能被纯 decimal.TryParse 丢成 null
+                item.GetProperty("d1Mm").GetDecimal().Should().Be(99.0m);
+            }
+        }
+        finally
+        {
+            if (batchId is long id) await DeleteFixtureAsync(normalized, id);
+        }
+    }
+
     [Fact]
     public async Task PublicCatalogCompareRejectsInvalidNonEmptyItemsInsteadOfSilentlyDroppingThem()
     {

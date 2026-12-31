@@ -69,6 +69,10 @@ const catalogEditImages = ref<import('@/api/types').OemCatalogImage[]>([])
 const catalogEditImageLoading = ref(false)
 const catalogEditImageSaving = ref(false)
 const catalogEditTab = ref('basic')
+// MR.1 独立编辑：覆盖值接口禁止提交 mr1 字段，必须走 PUT /products/mr1 映射端点
+const catalogEditMr1 = ref('')
+const catalogEditMr1Original = ref('')
+const catalogEditMr1Saving = ref(false)
 
 // 从产品列表打开详情后返回时恢复筛选与分页；一次性消费，避免之后直接进入列表意外套用旧条件。
 const returnState = consumeAdminProductListState()
@@ -372,6 +376,39 @@ function resetCatalogEditForm() {
   catalogEditRowVersion.value = null
   catalogEditImages.value = []
   catalogEditTab.value = 'basic'
+  catalogEditMr1.value = ''
+  catalogEditMr1Original.value = ''
+  catalogEditMr1Saving.value = false
+}
+
+// MR.1 单独保存：留空 = 解除当前映射；失焦/回车不自动保存，由用户显式点击。
+async function saveCatalogEditMr1() {
+  if (!catalogEditOemNo1.value || catalogEditMr1Saving.value) return
+  const next = catalogEditMr1.value.trim().toUpperCase()
+  if (next && !/^[A-Za-z0-9_-]{1,10}$/.test(next)) {
+    ElMessage.error(t('admin.productsview.string.mr1_format_invalid'))
+    return
+  }
+  catalogEditMr1Saving.value = true
+  try {
+    await oemCatalogApi.setMr1(catalogEditOemNo1.value, { mr1: next || null, changeReason: catalogEditReason.value.trim() || null })
+    catalogEditMr1.value = next
+    catalogEditMr1Original.value = next
+    ElMessage.success(t('admin.productsview.string.mr1_saved'))
+    await load()
+    await refreshBatchResults()
+  } catch (error: any) {
+    const code = error?.response?.data?.code
+    if (code === 'MR1_ALREADY_MAPPED' || error?.response?.status === 409) {
+      ElMessage.error(t('admin.productsview.string.mr1_conflict'))
+    } else if (code === 'MR1_FORMAT_INVALID') {
+      ElMessage.error(t('admin.productsview.string.mr1_format_invalid'))
+    } else {
+      ElMessage.error(error?.response?.data?.detail || error?.message || t('admin.productsview.string.mr1_save_failed'))
+    }
+  } finally {
+    catalogEditMr1Saving.value = false
+  }
 }
 
 async function loadCatalogImages() {
@@ -416,6 +453,8 @@ async function editProduct(row: ProductListItem) {
     const detail = await oemCatalogApi.detail(row.oemNoDisplay)
     catalogEditOemNo1.value = detail.oemNo1Display
     catalogEditRowVersion.value = detail.overrideRowVersion
+    catalogEditMr1.value = detail.activeMr1 ?? ''
+    catalogEditMr1Original.value = detail.activeMr1 ?? ''
     const spec = detail.specPayload ?? {}
     const override = detail.overrideValues ?? {}
     const read = (key: string, specKey = key) => {
@@ -1022,6 +1061,10 @@ onBeforeUnmount(() => {
           <el-table-column prop="mr1" label="MR.1" min-width="52" show-overflow-tooltip>
             <template #default="{ row }">{{ row.mr1 || '—' }}</template>
           </el-table-column>
+          <!-- 批量结果与产品管理主列表同口径展示 OEM 2（目录覆盖值），避免客户逐行核对时缺列 -->
+          <el-table-column prop="oem2" label="OEM 2" min-width="80" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.oem2 || '—' }}</template>
+          </el-table-column>
           <el-table-column label="OEM NO.3" min-width="90" show-overflow-tooltip>
             <template #default="{ row }">
               <span>{{ row.oemNo3 || '—' }}</span>
@@ -1256,7 +1299,27 @@ onBeforeUnmount(() => {
         <el-alert type="info" :closable="false" class="mb-3" :title="t('admin.productsview.string.anchor_readonly_hint')" />
         <el-descriptions :column="1" border size="small" class="mb-4">
           <el-descriptions-item label="OEM NO 1"><span class="font-mono">{{ catalogEditOemNo1 }}</span></el-descriptions-item>
-          <el-descriptions-item label="MR.1">{{ t('admin.productsview.string.mr1_readonly') }}</el-descriptions-item>
+          <el-descriptions-item label="MR.1">
+            <div class="flex items-center gap-2">
+              <el-input
+                v-model="catalogEditMr1"
+                size="small"
+                maxlength="10"
+                clearable
+                style="width: 180px"
+                :placeholder="t('admin.productsview.string.mr1_edit_placeholder')"
+                data-testid="catalog-edit-mr1-input"
+              />
+              <el-button
+                size="small"
+                :loading="catalogEditMr1Saving"
+                :disabled="catalogEditMr1Saving || catalogEditMr1.trim().toUpperCase() === catalogEditMr1Original"
+                data-testid="catalog-edit-mr1-save"
+                @click="saveCatalogEditMr1"
+              >{{ t('admin.productsview.string.mr1_save') }}</el-button>
+            </div>
+            <div class="text-xs text-muted mt-1">{{ t('admin.productsview.string.mr1_edit_hint') }}</div>
+          </el-descriptions-item>
         </el-descriptions>
         <el-tabs v-model="catalogEditTab" class="catalog-edit-tabs" data-testid="catalog-edit-tabs">
         <el-tab-pane :label="t('admin.productsview.string.tab_basic')" name="basic">
@@ -1501,6 +1564,7 @@ onBeforeUnmount(() => {
       <el-descriptions :column="3" border size="small" class="mb-3">
         <el-descriptions-item label="OEM NO.1">{{ batchDetailRow.oemNo1 }}</el-descriptions-item>
         <el-descriptions-item label="MR.1">{{ batchDetailRow.mr1 || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="OEM 2">{{ batchDetailRow.oem2 || '—' }}</el-descriptions-item>
         <el-descriptions-item :label="t('common.action.type')">{{ batchDetailRow.type || '—' }}</el-descriptions-item>
         <el-descriptions-item label="Product Name 1">{{ batchDetailRow.productName1 || '—' }}</el-descriptions-item>
         <el-descriptions-item label="OEM Brand">{{ batchDetailRow.oemBrand || '—' }}</el-descriptions-item>

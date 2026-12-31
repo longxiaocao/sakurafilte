@@ -175,8 +175,30 @@ async function save() {
   }
   saving.value = true
   try {
+    // 🔧 fix(2026-12-31 前端门面走查): 6 个规格输入框 v-model 绑定的是 Raw 字符串
+    //   (noCheckValvesRaw / noBypassValvesRaw / bypassValveLrRaw / bypassValveHrRaw /
+    //    bypassPressureRaw / collapsePressureBarRaw)，此前从未解析到数值字段，
+    //   客户录入的数值静默丢失且不报错。保存前按与后端 NormalizeRawInt/NormalizeRawDecimal
+    //   同口径（^[+-]?数字(+单位)$，逗号小数转点）解析，Raw 一并保留提交。
+    const parseScalar = (raw: unknown): number | null => {
+      const text = String(raw ?? '').trim()
+      if (!text) return null
+      const match = text.match(/^[+-]?\d+(?:[.,]\d+)?(?:\s*[a-zA-Z°%]+)?$/)
+      if (!match) return null
+      const value = Number(text.replace(',', '.').replace(/[^\d.+-].*$/, ''))
+      return Number.isFinite(value) ? value : null
+    }
+    const parsedScalars = {
+      noCheckValves: parseScalar(form.noCheckValvesRaw) ?? form.noCheckValves,
+      noBypassValves: parseScalar(form.noBypassValvesRaw) ?? form.noBypassValves,
+      bypassValveLr: parseScalar(form.bypassValveLrRaw) ?? form.bypassValveLr,
+      bypassValveHr: parseScalar(form.bypassValveHrRaw) ?? form.bypassValveHr,
+      bypassPressure: parseScalar(form.bypassPressureRaw) ?? form.bypassPressure,
+      collapsePressureBar: parseScalar(form.collapsePressureBarRaw) ?? form.collapsePressureBar
+    }
     const payload = {
       ...form,
+      ...parsedScalars,
       oemNo1: anchorInput,
       crossReferences: validXrefs,
       machineApplications: validApps

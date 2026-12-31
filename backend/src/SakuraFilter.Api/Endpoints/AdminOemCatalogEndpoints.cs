@@ -1,11 +1,12 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 using NpgsqlTypes;
 using SakuraFilter.Etl.Staging;
 using SakuraFilter.Core.DTOs;
-using System.Text.RegularExpressions;
 using SakuraFilter.Api.Services;
 
 namespace SakuraFilter.Api.Endpoints;
@@ -432,6 +433,7 @@ public static class AdminOemCatalogEndpoints
                     SELECT p.id,
                            (SELECT m.mr1 FROM catalog.oem_mr1_mappings m
                             WHERE m.oem_product_id = p.id AND m.ended_at IS NULL LIMIT 1) AS mr1,
+                           NULLIF(btrim(o.override_values->>'oem2'), '') AS oem2,
                            e.effective_product_names, e.effective_spec_payload
                     FROM (SELECT DISTINCT product_id AS id FROM top_cand) tp
                     JOIN catalog.oem_products p ON p.id = tp.id
@@ -464,7 +466,7 @@ public static class AdminOemCatalogEndpoints
                        pr.effective_spec_payload->>'d8' AS d8,
                        pr.effective_spec_payload->>'media' AS media,
                        pr.effective_spec_payload->>'media_model' AS media_model,
-                       c.total_pairs
+                       c.total_pairs, pr.oem2
                 FROM top_cand c
                 JOIN prod pr ON pr.id = c.product_id
                 ORDER BY ord, fuzzy, rn;
@@ -507,7 +509,8 @@ public static class AdminOemCatalogEndpoints
                     Media: reader.IsDBNull(20) ? null : reader.GetString(20),
                     MediaModel: reader.IsDBNull(21) ? null : reader.GetString(21),
                     IsCatalog: true,
-                    TotalPairs: reader.GetInt32(22)));
+                    TotalPairs: reader.GetInt32(22),
+                    Oem2: reader.IsDBNull(23) ? null : reader.GetString(23)));
             }
 
             var rows = new List<BatchLookupRow>();
@@ -914,6 +917,10 @@ public static class AdminOemCatalogEndpoints
                 return Results.BadRequest(new { code = "OEM_NO_1_REQUIRED", detail = "OEM NO 1 不能为空" });
 
             var normalizedMr1 = string.IsNullOrWhiteSpace(request.Mr1) ? null : request.Mr1.Trim().ToUpperInvariant();
+            // WHY: 映射列 mr1 为 varchar(50) 且无格式约束；不校验时超长/非法输入会穿透到数据库触发 22001 → 500。
+            //   与手工建档保持同一口径（1-10 位字母/数字/下划线/连字符），并给前端可识别的业务错误码。
+            if (normalizedMr1 is not null && !Regex.IsMatch(normalizedMr1, "^[A-Za-z0-9_-]{1,10}$"))
+                return Results.BadRequest(new { code = "MR1_FORMAT_INVALID", detail = "MR.1 格式必须为 1-10 位字母/数字/下划线/连字符" });
             var assignedBy = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value
                 ?? context.User.FindFirst("sub")?.Value
                 ?? "admin";
@@ -1065,6 +1072,35 @@ public static class AdminOemCatalogEndpoints
             throw new ArgumentException($"{label} 不能超过 {max} 字符 (当前 {value.Length})");
     }
 
+    // 原始输入值用于展示，只有单一数值（可附单位，如 "1.2 bar" / "10"）才派生检索数值；
+    // WHY: 手工建档表单的单向阀数 / 旁通压力等 6 个字段绑定原始文本输入（XxxRaw），
+    //   若不按此口径解析，form 上的数值字段恒为 null，客户录入内容会静默丢失（与旧产品表单口径一致）。
+    private static readonly Regex ScalarWithOptionalUnit = new(
+        @"^\s*([+-]?\d+(?:[\.,]\d+)?)\s*(?:[a-zA-Z°%]+)?\s*$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static (string? Raw, decimal? Value) NormalizeRawDecimal(string? rawInput, decimal? numericInput)
+    {
+        var raw = string.IsNullOrWhiteSpace(rawInput) ? null : rawInput.Trim();
+        if (numericInput.HasValue || raw is null) return (raw, numericInput);
+
+        var match = ScalarWithOptionalUnit.Match(raw);
+        if (!match.Success) return (raw, null);
+        var candidate = match.Groups[1].Value.Replace(',', '.');
+        return decimal.TryParse(candidate, NumberStyles.Number, CultureInfo.InvariantCulture, out var value)
+            ? (raw, value)
+            : (raw, null);
+    }
+
+    private static (string? Raw, int? Value) NormalizeRawInt(string? rawInput, int? numericInput)
+    {
+        var (raw, parsed) = NormalizeRawDecimal(rawInput, numericInput);
+        if (numericInput.HasValue || parsed is null || parsed != decimal.Truncate(parsed.Value) ||
+            parsed < int.MinValue || parsed > int.MaxValue)
+            return (raw, numericInput);
+        return (raw, decimal.ToInt32(parsed.Value));
+    }
+
     private static string XrefKey(string? value) =>
         string.IsNullOrWhiteSpace(value) ? "" : Regex.Replace(value.Trim().ToUpperInvariant(), @"\s+", " ");
 
@@ -1143,6 +1179,15 @@ public static class AdminOemCatalogEndpoints
             .Where(a => a is not null && (!string.IsNullOrWhiteSpace(a.MachineBrand) || !string.IsNullOrWhiteSpace(a.MachineModel)))
             .ToList();
 
+        // WHY: 表单这 6 个字段提交原始文本（XxxRaw），后端规格/legacy 列为数值；
+        //   先按旧表单同一口径解析，再写入 spec_payload 与 legacy 投影，避免客户录入静默丢失。
+        var noCheckValves = NormalizeRawInt(form.NoCheckValvesRaw, form.NoCheckValves);
+        var noBypassValves = NormalizeRawInt(form.NoBypassValvesRaw, form.NoBypassValves);
+        var bypassValveLr = NormalizeRawDecimal(form.BypassValveLrRaw, form.BypassValveLr);
+        var bypassValveHr = NormalizeRawDecimal(form.BypassValveHrRaw, form.BypassValveHr);
+        var bypassPressure = NormalizeRawDecimal(form.BypassPressureRaw, form.BypassPressure);
+        var collapsePressureBar = NormalizeRawDecimal(form.CollapsePressureBarRaw, form.CollapsePressureBar);
+
         // 规格字段沿用 catalog 现有 spec_payload 键名，公开搜索/管理列表/编辑抽屉共用同一读取口径。
         var spec = new Dictionary<string, object?>();
         PutDecimal(spec, "d1", form.D1Mm); PutDecimal(spec, "d2", form.D2Mm);
@@ -1154,12 +1199,12 @@ public static class AdminOemCatalogEndpoints
         PutText(spec, "seal_material", form.SealingMaterial);
         PutText(spec, "efficiency_1", form.Efficiency1); PutText(spec, "efficiency_2", form.Efficiency2);
         // 其余表单字段原样保存在 spec_payload，避免快捷添加录入的信息丢失。
-        PutDecimal(spec, "no_check_valves", form.NoCheckValves);
-        PutDecimal(spec, "no_bypass_valves", form.NoBypassValves);
-        PutDecimal(spec, "bypass_valve_lr", form.BypassValveLr);
-        PutDecimal(spec, "bypass_valve_hr", form.BypassValveHr);
-        PutDecimal(spec, "bypass_pressure", form.BypassPressure);
-        PutDecimal(spec, "collapse_pressure_bar", form.CollapsePressureBar);
+        PutDecimal(spec, "no_check_valves", noCheckValves.Value);
+        PutDecimal(spec, "no_bypass_valves", noBypassValves.Value);
+        PutDecimal(spec, "bypass_valve_lr", bypassValveLr.Value);
+        PutDecimal(spec, "bypass_valve_hr", bypassValveHr.Value);
+        PutDecimal(spec, "bypass_pressure", bypassPressure.Value);
+        PutDecimal(spec, "collapse_pressure_bar", collapsePressureBar.Value);
         PutText(spec, "temp_range", form.TempRange);
         PutDecimal(spec, "qty_per_carton", form.QtyPerCarton);
         PutDecimal(spec, "weight_kgs", form.WeightKgs);
@@ -1381,7 +1426,9 @@ public static class AdminOemCatalogEndpoints
                  bypass_valve_lr, bypass_valve_hr, bypass_pressure, collapse_pressure_bar, temp_range,
                  qty_per_carton, weight_kgs, carton_length_mm, carton_width_mm, carton_height_mm,
                  master_box_qty, master_box_weight_kgs, master_box_length_mm, master_box_width_mm, master_box_height_mm,
-                 volume_per_carton_m3, catalog_product_id, created_at, updated_at)
+                 volume_per_carton_m3, catalog_product_id, created_at, updated_at,
+                 no_check_valves_raw, no_bypass_valves_raw, bypass_valve_lr_raw, bypass_valve_hr_raw,
+                 bypass_pressure_raw, collapse_pressure_bar_raw)
             VALUES
                 (@norm, @display, @remark, @pn1, @pn2, @type, @mr1, @oem2, @published,
                  @d1, @d2, @d3, @d4, @h1, @h2, @h3, @h4, @d7, @d8,
@@ -1389,7 +1436,8 @@ public static class AdminOemCatalogEndpoints
                  @bvlr, @bvhr, @bp, @cp, @temp,
                  @qpc, @weight, @cl, @cw, @ch,
                  @mbq, @mbw, @mbl, @mbw2, @mbh,
-                 @vol, @catalogPid, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC'))
+                 @vol, @catalogPid, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC'),
+                 @ncvr, @nbvr, @bvlrr, @bvhrr, @bpr, @cpr)
             RETURNING id;
             """, conn, tx))
         {
@@ -1416,17 +1464,23 @@ public static class AdminOemCatalogEndpoints
             AddNullable(insertLegacy, "d7", NpgsqlDbType.Text, form.D7Thread?.Trim());
             AddNullable(insertLegacy, "d8", NpgsqlDbType.Text, form.D8Thread?.Trim());
             AddNullable(insertLegacy, "media", NpgsqlDbType.Text, form.Media?.Trim());
-            AddNullable(insertLegacy, "ncv", NpgsqlDbType.Integer, form.NoCheckValves);
-            AddNullable(insertLegacy, "nbv", NpgsqlDbType.Integer, form.NoBypassValves);
+            AddNullable(insertLegacy, "ncv", NpgsqlDbType.Integer, noCheckValves.Value);
+            AddNullable(insertLegacy, "nbv", NpgsqlDbType.Integer, noBypassValves.Value);
             AddNullable(insertLegacy, "mm", NpgsqlDbType.Text, form.MediaModel?.Trim());
             AddNullable(insertLegacy, "seal", NpgsqlDbType.Text, form.SealingMaterial?.Trim());
             AddNullable(insertLegacy, "eff1", NpgsqlDbType.Text, form.Efficiency1?.Trim());
             AddNullable(insertLegacy, "eff2", NpgsqlDbType.Text, form.Efficiency2?.Trim());
-            AddNullable(insertLegacy, "bvlr", NpgsqlDbType.Numeric, form.BypassValveLr);
-            AddNullable(insertLegacy, "bvhr", NpgsqlDbType.Numeric, form.BypassValveHr);
-            AddNullable(insertLegacy, "bp", NpgsqlDbType.Numeric, form.BypassPressure);
-            AddNullable(insertLegacy, "cp", NpgsqlDbType.Numeric, form.CollapsePressureBar);
+            AddNullable(insertLegacy, "bvlr", NpgsqlDbType.Numeric, bypassValveLr.Value);
+            AddNullable(insertLegacy, "bvhr", NpgsqlDbType.Numeric, bypassValveHr.Value);
+            AddNullable(insertLegacy, "bp", NpgsqlDbType.Numeric, bypassPressure.Value);
+            AddNullable(insertLegacy, "cp", NpgsqlDbType.Numeric, collapsePressureBar.Value);
             AddNullable(insertLegacy, "temp", NpgsqlDbType.Text, form.TempRange?.Trim());
+            AddNullable(insertLegacy, "ncvr", NpgsqlDbType.Text, noCheckValves.Raw);
+            AddNullable(insertLegacy, "nbvr", NpgsqlDbType.Text, noBypassValves.Raw);
+            AddNullable(insertLegacy, "bvlrr", NpgsqlDbType.Text, bypassValveLr.Raw);
+            AddNullable(insertLegacy, "bvhrr", NpgsqlDbType.Text, bypassValveHr.Raw);
+            AddNullable(insertLegacy, "bpr", NpgsqlDbType.Text, bypassPressure.Raw);
+            AddNullable(insertLegacy, "cpr", NpgsqlDbType.Text, collapsePressureBar.Raw);
             AddNullable(insertLegacy, "qpc", NpgsqlDbType.Integer, form.QtyPerCarton);
             AddNullable(insertLegacy, "weight", NpgsqlDbType.Numeric, form.WeightKgs);
             AddNullable(insertLegacy, "cl", NpgsqlDbType.Numeric, form.CartonLengthMm);
@@ -1773,4 +1827,6 @@ public sealed record BatchLookupRow(
     bool IsCatalog = false,
     bool Duplicate = false,
     // 该 OEM 命中配对总数；表格仅展示前 30 行时用于提示被截断的数量。
-    int TotalPairs = 0);
+    int TotalPairs = 0,
+    // OEM 2 读目录覆盖值（目录层无独立列）；与产品管理列表/对比列保持一致。
+    string? Oem2 = null);

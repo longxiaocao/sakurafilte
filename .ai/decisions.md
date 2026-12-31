@@ -1722,3 +1722,27 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 审计更正：此前结论「OEM 2 覆盖值不同步」已过时——`oem2` 现由 override JSON 读写并在列表/对比展示；`oemBrand` / `oemNo3` 不同步 legacy 仍为 ADR #65 既定设计边界，本次不改。
   - 未穷尽/未覆及项（如实登记）：存量数据质量深层抽样、极端并发写路径、搜索降级/故障切换、非 Chrome 浏览器实测、真实客户 Excel 导入边界、`oemBrand`/`oemNo3` 覆盖与公开搜索一致性。
 关联文件: backend/migrations/068_fix_catalog_mr1_and_override_sync.sql, backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, backend/tests/SakuraFilter.Api.Tests/OemMr1MappingContractTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/AdminOemCatalogProductManagementIntegrationTests.cs
+
+#95 前端门面专项审计：录入规格静默丢失、公开详情/对比字段恒空、MR.1 无编辑入口、批量缺 OEM 2 (2026-12-31)
+决策:
+  - 快捷添加表单 6 个规格输入框（单向阀数/旁通阀数/旁通 LR/旁通 HR/旁通压力/破裂压力）前端 `v-model` 绑定 `XxxRaw` 字符串，保存前按 `^[+-]?\d+(?:[.,]\d+)?(?:\s*[a-zA-Z°%]+)?$`（逗号小数转点）解析写入数值字段；后端 `CreateManualCatalogProductAsync` 同步新增 `NormalizeRawDecimal/NormalizeRawInt` 同口径兜底解析，数值写 `spec_payload` 与 legacy 数值列，原文写 legacy 6 个 `*_raw` 列。两端都做，直接 API 调用与 UI 录入行为一致。
+  - 公开详情 `GET /api/public/oem-catalog/products/{**oemNo1}` 不再写死 `oem2`/`remark`/`noCheckValves`/`noBypassValves`/`bypassValveLr`/`bypassValveHr`/`bypassPressure`/`collapsePressureBar`/`tempRange`/`qtyPerCarton`/`weightKgs`/`carton*`/`volumePerCartonM3` 为 null：SQL 补齐 `o.override_values->>'oem2'` 与 `COALESCE(o.override_values->>'remark', p.spec_payload->>'remark')`，override 合并扩展这些规格键；C# 新增 `SpecNumberAny/SpecIntAny/SpecTextAny` 按别名顺序读取（`temperature_range/temp_range`、`δ_collapse_pressure/collapse_pressure_bar`、`bypass_valve_setting_lr/hr`），数值提取与 `catalog.spec_number` 同口径（`"99.0 mm"` → 99.0）。
+  - 公开对比 `GET /api/public/oem-catalog/compare` 的 `mr1`/`oem2` 改为真实来源（active `oem_mr1_mappings` 与 `override_values->>'oem2'`），尺寸改用 `SpecNumberAny`；同步放宽 `types.ts` 中 `OemCatalogCompareItem.mr1/oem2` 为 `string | null`。
+  - 产品管理编辑抽屉新增独立 MR.1 编辑入口（`catalog-edit-mr1-input` / `catalog-edit-mr1-save` → `oemCatalogApi.setMr1`，留空解除映射，409/格式错误有业务提示），覆盖值表单仍禁止 `mr1`；后端 `PUT /products/mr1/{**oemNo1}` 新增 `^[A-Za-z0-9_-]{1,10}$` 校验，非法格式返回 `MR1_FORMAT_INVALID` 400（原会穿透数据库 22001→500）。同步替换 3 个 E2E 断言与单测契约，删除过时文案 `mr1_readonly`。
+  - 批量查询 `POST /api/admin/oem-catalog/batch-lookup` 返回行新增 `oem2`（目录覆盖值），前端批量结果表与详情弹窗增加 `OEM 2` 列；`BatchLookupRow` TS 类型同步。
+理由:
+  - 真实浏览器走查新建表单时，6 个规格框填写后落库为 null 且无报错——前端只提交 Raw、后端只读数值，客户录入的耐压/旁通/单向阀/旁通压力会永久丢失。
+  - 生产实测 `SH 93055`（spec_payload 含 `temperature_range=-30 - +100°C`、`δ_collapse_pressure=10 bar`）与 `SN 964630`（`no_check_valves=1`）在公开详情页显示「—」：接口字段写死 null 且不识别历史规格键别名；公开对比页 `mr1/oem2` 同理恒空。
+  - 管理员建完产品后无法再设置/修改 MR.1（`setMr1` API 全前端无调用方，抽屉只显示「不可编辑」），MR.1 映射能力形同虚设。
+  - 批量逐行结果与主列表口径不一致：主列表已有 MR.1/OEM 2 列，批量结果缺 OEM 2 列，客户逐行核对时缺失信息。
+排除方案:
+  - 仅后端兜底解析 Raw 而前端不解析: 直接 API 调用可用，但前端提交的数值字段仍为 null，类型/契约自相矛盾且后续其他前端复用仍会踩坑，两端口径统一更稳。
+  - 公开详情改读 legacy `public.products` 取规格: 公开目录以 catalog 为唯一真相源，legacy 投影缺字段/可能滞后，且会绕过 override 优先级，不采用。
+  - 将 `mr1` 塞进 `/products/override` 的 values: 该接口明确拒绝 `oem1/mr1` 字段（映射有独立并发与唯一约束语义），不采用。
+  - 为兼容 perf 门禁库 `products.mr_1 varchar(10)` 把 `legacyMr1` 截断为 10 字符: 生产该列为 varchar(50) 且 021 迁移已加长，截断会改变生产 legacy 现有键语义，不采用；仅在本地浏览器验证脚本使用 ≤10 字符锚点。
+验证:
+  - 后端：build 0 警告 0 错误；`Category!=Integration` 791 passed；隔离库新增集成测试 `ManualProduct_RawSpecInputsArePersistedAndVisibleOnPublicDetail`（Raw 解析写入 spec/legacy 且公开详情返回）与 `PublicDetailReadsLegacySpecAliasesAndOverridesAndCompareReturnsMr1Oem2`（别名+覆盖优先+对比真实 MR.1/OEM 2）通过；全量 `Category=Integration` 首轮 120/121、修正测试用例数据后该用例重跑通过（CI 将跑全量）。
+  - 前端：type-check 0 error；vitest 44 files 422 passed 1 skipped；build 成功；lint 0 警告 0 错误。
+  - 真实浏览器（Playwright + 门禁后端 5148 新 Release + 真实 PG）：`_real_browser_door.mjs` 18 项 PASS——新建表单 6 规格框填入（含 `1,5 bar`/`2.5 bar`/`3 bar`/`10 bar`/`-30 - +100°C`）落库 spec 与 legacy 数值/Raw 列；公开详情 `/seo/{锚点}` 显示单向阀 1、旁通阀 2、Bypass LR 1.5、HR 2.5、压力 3、Δ Collapse 10、温度 -30 - +100°C、OEM 2、备注；`SH 93055` 公开页显示 10 / -30 - +100°C / 99mm / 423mm；`SN 964630` 显示单向阀 1；列表搜索命中行显示真实 OEM 2；编辑抽屉设置 MR.1 保存成功并写生效映射、列表刷新显示 MR.1；管理端对比页显示真实 MR.1/OEM 2；测试数据精确清理后基线 `catalog=48733 legacy=10021 pending=0 dead=0 meili=10038` 前后一致。
+  - 未穷尽项（如实登记）：公开对比面板 UI 仅接口+管理端对比页验证，未单独浏览器点击公开对比浮层；非 Chrome 浏览器未实测；perf 门禁库 `products.mr_1` 列宽仍为 varchar(10)（与生产/迁移 021 不一致的历史 schema 漂移，未修改该库）。
+关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/src/SakuraFilter.Api/Endpoints/PublicOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/PublicOemCatalogEndpointsContractTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/PublicOemCatalogSearchIntegrationTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/AdminOemCatalogProductManagementIntegrationTests.cs, frontend/src/views/admin/AdminProductFormView.vue, frontend/src/views/admin/AdminProductsView.vue, frontend/src/api/types.ts, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/admin-products-route-contract.test.ts, frontend/tests/e2e/admin-oem-catalog-edit-images.spec.ts, frontend/tests/e2e/admin-products-flow.spec.ts, frontend/tests/e2e/oem-catalog-images.spec.ts

@@ -9,12 +9,16 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Moq;
 using Npgsql;
 using SakuraFilter.Api.Endpoints;
+using SakuraFilter.Api.Services;
+using SakuraFilter.Core.Interfaces;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -498,6 +502,130 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
         }
     }
 
+    // 🔧 fix(2026-12-31 前端门面走查): 快捷添加表单 6 个规格输入框提交的是 Raw 文本
+    //   (noCheckValvesRaw 等)，后端曾只读数值字段导致客户录入静默丢失。
+    //   锁定：建档解析 Raw → spec_payload 数值 + legacy 数值列与 Raw 列，且公开详情真实返回。
+    [Fact]
+    public async Task ManualProduct_RawSpecInputsArePersistedAndVisibleOnPublicDetail()
+    {
+        if (_connectionString is null)
+        {
+            _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests");
+            return;
+        }
+
+        var suffix = Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
+        var anchor = $"QA RAW {suffix}";
+        var oem2 = $"ALTRAW {suffix}";
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        try
+        {
+            using var host = await CreateHostAsync(dataSource);
+            using var create = await host.GetTestClient().PostAsJsonAsync("/api/admin/oem-catalog/products", new
+            {
+                oemNo1 = anchor,
+                oem2,
+                productName1 = "Raw Spec Product",
+                noCheckValvesRaw = "1",
+                noBypassValvesRaw = "2",
+                bypassValveLrRaw = "1,5 bar",
+                bypassValveHrRaw = "2.5 bar",
+                bypassPressureRaw = "3 bar",
+                collapsePressureBarRaw = "10 bar",
+                tempRange = "-30 - +100°C",
+                qtyPerCarton = 10,
+                weightKgs = 1.2m,
+                remark = "raw spec remark",
+                crossReferences = Array.Empty<object>(),
+                machineApplications = Array.Empty<object>()
+            });
+            create.StatusCode.Should().Be(HttpStatusCode.Created);
+
+            await using (var verify = new NpgsqlConnection(_connectionString))
+            {
+                await verify.OpenAsync();
+                await using var cmd = new NpgsqlCommand("""
+                    SELECT c.spec_payload,
+                           p.no_check_valves, p.no_bypass_valves, p.bypass_valve_lr, p.bypass_valve_hr,
+                           p.bypass_pressure, p.collapse_pressure_bar, p.temp_range,
+                           p.qty_per_carton, p.weight_kgs,
+                           p.no_check_valves_raw, p.no_bypass_valves_raw, p.bypass_valve_lr_raw,
+                           p.bypass_valve_hr_raw, p.bypass_pressure_raw, p.collapse_pressure_bar_raw
+                    FROM catalog.oem_products c
+                    JOIN public.products p ON p.catalog_product_id = c.id
+                    WHERE c.oem_key = catalog.normalize_oem_no1(@anchor)
+                    """, verify);
+                cmd.Parameters.AddWithValue("anchor", anchor);
+                await using var reader = await cmd.ExecuteReaderAsync();
+                (await reader.ReadAsync()).Should().BeTrue();
+                using var spec = JsonDocument.Parse(reader.GetString(0));
+                spec.RootElement.GetProperty("no_check_valves").GetDecimal().Should().Be(1m);
+                spec.RootElement.GetProperty("no_bypass_valves").GetDecimal().Should().Be(2m);
+                spec.RootElement.GetProperty("bypass_valve_lr").GetDecimal().Should().Be(1.5m);
+                spec.RootElement.GetProperty("bypass_valve_hr").GetDecimal().Should().Be(2.5m);
+                spec.RootElement.GetProperty("bypass_pressure").GetDecimal().Should().Be(3m);
+                spec.RootElement.GetProperty("collapse_pressure_bar").GetDecimal().Should().Be(10m);
+                spec.RootElement.GetProperty("temp_range").GetString().Should().Be("-30 - +100°C");
+                spec.RootElement.GetProperty("qty_per_carton").GetDecimal().Should().Be(10m);
+                spec.RootElement.GetProperty("weight_kgs").GetDecimal().Should().Be(1.2m);
+                reader.GetInt32(1).Should().Be(1);
+                reader.GetInt32(2).Should().Be(2);
+                reader.GetDecimal(3).Should().Be(1.5m);
+                reader.GetDecimal(4).Should().Be(2.5m);
+                reader.GetDecimal(5).Should().Be(3m);
+                reader.GetDecimal(6).Should().Be(10m);
+                reader.GetString(7).Should().Be("-30 - +100°C");
+                reader.GetInt32(8).Should().Be(10);
+                reader.GetDecimal(9).Should().Be(1.2m);
+                reader.GetString(10).Should().Be("1");
+                reader.GetString(11).Should().Be("2");
+                reader.GetString(12).Should().Be("1,5 bar");
+                reader.GetString(13).Should().Be("2.5 bar");
+                reader.GetString(14).Should().Be("3 bar");
+                reader.GetString(15).Should().Be("10 bar");
+            }
+
+            // 公开详情（客户门面）必须真实返回刚录入的规格值与 OEM 2，而不是「—」
+            using var publicHost = await CreatePublicHostAsync(dataSource);
+            using var detail = await publicHost.GetTestClient().GetAsync(
+                $"/api/public/oem-catalog/products/{Uri.EscapeDataString(anchor)}");
+            detail.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var body = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
+            var root = body.RootElement;
+            root.GetProperty("oem2").GetString().Should().Be(oem2);
+            root.GetProperty("noCheckValves").GetInt32().Should().Be(1);
+            root.GetProperty("noBypassValves").GetInt32().Should().Be(2);
+            root.GetProperty("bypassValveLr").GetDecimal().Should().Be(1.5m);
+            root.GetProperty("bypassValveHr").GetDecimal().Should().Be(2.5m);
+            root.GetProperty("bypassPressure").GetDecimal().Should().Be(3m);
+            root.GetProperty("collapsePressureBar").GetDecimal().Should().Be(10m);
+            root.GetProperty("tempRange").GetString().Should().Be("-30 - +100°C");
+            root.GetProperty("qtyPerCarton").GetInt32().Should().Be(10);
+            root.GetProperty("weightKgs").GetDecimal().Should().Be(1.2m);
+            root.GetProperty("remark").GetString().Should().Be("raw spec remark");
+        }
+        finally
+        {
+            await using var connection = new NpgsqlConnection(_connectionString);
+            await connection.OpenAsync();
+            await using (var deleteLegacy = new NpgsqlCommand("""
+                DELETE FROM public.products
+                 WHERE catalog_product_id IN (
+                     SELECT id FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@anchor))
+                """, connection))
+            {
+                deleteLegacy.Parameters.AddWithValue("anchor", anchor);
+                await deleteLegacy.ExecuteNonQueryAsync();
+            }
+            await using (var deleteCatalog = new NpgsqlCommand(
+                "DELETE FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@anchor)", connection))
+            {
+                deleteCatalog.Parameters.AddWithValue("anchor", anchor);
+                await deleteCatalog.ExecuteNonQueryAsync();
+            }
+        }
+    }
+
     [Fact]
     public async Task OverrideProduct_SyncsPublicProjectionAndPending()
     {
@@ -566,6 +694,23 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
             await DeleteFixtureAsync(oemNo1, batchId);
         }
     }
+
+    private static async Task<IHost> CreatePublicHostAsync(NpgsqlDataSource dataSource) =>
+        await new HostBuilder().ConfigureWebHost(webBuilder =>
+        {
+            webBuilder.UseTestServer();
+            webBuilder.ConfigureServices(services =>
+            {
+                services.AddRouting();
+                services.AddSingleton(dataSource);
+                services.AddSingleton(new OemCatalogImageService(dataSource, Mock.Of<IObjectStorage>(), new ConfigurationBuilder().Build()));
+            });
+            webBuilder.Configure(app =>
+            {
+                app.UseRouting();
+                app.UseEndpoints(endpoints => endpoints.MapPublicOemCatalogEndpoints());
+            });
+        }).StartAsync();
 
     private static async Task<IHost> CreateHostAsync(NpgsqlDataSource dataSource) =>
         await new HostBuilder()
