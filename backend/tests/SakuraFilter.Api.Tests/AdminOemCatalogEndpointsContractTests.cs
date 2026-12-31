@@ -365,7 +365,7 @@ public class AdminOemCatalogEndpointsContractTests
     [Fact]
     public void ManualCatalogCreate_StoresCatalogKeyAndDetectsConflictsWithCompactKey()
     {
-        // 覆盖: 回归守卫——存储键用 CatalogKeyOf，查重/重叠检测用 CompactCatalogKey，不允许再次混用
+        // 覆盖: 回归守卫——存储键用 CatalogKeyOf，查重/重叠检测用 CompactCatalogKey，legacy display 保留原始大小写
         var source = File.ReadAllText(FindRepoFile(
             "backend", "src", "SakuraFilter.Api", "Endpoints", "AdminOemCatalogEndpoints.cs"));
         source.Should().Contain("var catalogKey = CatalogKeyOf(display);");
@@ -373,9 +373,23 @@ public class AdminOemCatalogEndpointsContractTests
         source.Should().Contain("insertProduct.Parameters.AddWithValue(\"norm\", catalogKey)");
         source.Should().Contain("mr1Cmd.Parameters.AddWithValue(\"norm\", catalogKey)");
         source.Should().Contain("var legacyNormalized = catalogKey;");
+        source.Should().Contain("var legacyDisplay = rawAnchor!;");
         source.Should().Contain("existsCmd.Parameters.AddWithValue(\"compact\", compactKey)");
         source.Should().Contain("legacyExistsCmd.Parameters.AddWithValue(\"compact\", compactKey)");
         source.Should().Contain("xrefOwnerCmd.Parameters.AddWithValue(\"compact\", compactKey)");
+    }
+
+    [Fact]
+    public void ManualCatalogAnchorRaw_PreservesInputCasingForLegacyDisplay()
+    {
+        // 覆盖: 集成契约——legacy products.oem_no_display 保留管理员输入的原始大小写（仅 trim），
+        //   catalog.oem_no_1_display 才统一大写；否则按原始大小写查询 legacy 行会落空
+        var form = new ProductFormDto { OemNo1 = "manual-abc123" };
+
+        AdminOemCatalogEndpoints.ResolveManualCatalogAnchorRaw(form).Should().Be("manual-abc123");
+        AdminOemCatalogEndpoints.ResolveManualCatalogAnchor(form).Should().Be("MANUAL-ABC123");
+        AdminOemCatalogEndpoints.ResolveManualCatalogAnchorRaw(new ProductFormDto { Oem2 = "  oem-2  " })
+            .Should().Be("oem-2");
     }
 
     private static string FindRepoFile(params string[] parts)

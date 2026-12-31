@@ -1079,7 +1079,9 @@ public static class AdminOemCatalogEndpoints
     private static async Task<ManualCatalogProductCreated> CreateManualCatalogProductAsync(
         ProductFormDto form, HttpContext context, NpgsqlDataSource dataSource, CancellationToken ct)
     {
-        var display = ResolveManualCatalogAnchor(form);
+        var rawAnchor = ResolveManualCatalogAnchorRaw(form);
+        var display = StagingKeyNormalizer.NormalizeOemNo1(rawAnchor)
+            ?? throw new ArgumentException("请至少填写 OEM 2、MR.1 或一条交叉引用 OEM NO.3");
         CheckMaxLength("OEM NO 1", display, 50);
         // WHY: 落库键必须与数据库 catalog.normalize_oem_no1 同口径（仅去空白、保留 - / . 等符号），
         //   否则新建含符号锚点后，编辑抽屉保存覆盖、图片上传/删除、交叉/机型分页都按 display 查不到行。
@@ -1350,7 +1352,7 @@ public static class AdminOemCatalogEndpoints
 
         // 同步写入 legacy products/xrefs/apps：公开旧搜索、SEO SSR 详情页与 sitemap 仍读取 legacy 表，
         // 只写 catalog 会导致新加产品在直接打开详情 URL 时 404。同一事务保证两套存储一致。
-        var legacyDisplay = display;
+        var legacyDisplay = rawAnchor!;
         // WHY: 与 migration 067 的 catalog→public 投影一致（oem_no_normalized = oem_key），且公共关系/检索
         //   按 display 归一化（仅去空白）查 legacy 行，写紧凑键会让含符号锚点在 legacy 侧查不到。
         var legacyNormalized = catalogKey;
@@ -1620,17 +1622,25 @@ public static class AdminOemCatalogEndpoints
     /// </summary>
     public static string ResolveManualCatalogAnchor(ProductFormDto form)
     {
-        var xrefAnchor = form.CrossReferences
+        return StagingKeyNormalizer.NormalizeOemNo1(ResolveManualCatalogAnchorRaw(form))
+            ?? throw new ArgumentException("请至少填写 OEM 2、MR.1 或一条交叉引用 OEM NO.3");
+    }
+
+    /// <summary>
+    /// 解析手工新建产品的原始锚点（仅 trim，保留管理员输入大小写）。
+    /// WHY: 集成契约要求 legacy products.oem_no_display 保留原始输入大小写，而 catalog 展示号统一大写；
+    ///   二者分离可避免旧详情 URL/历史查询按原始大小写匹配失败。
+    /// </summary>
+    public static string? ResolveManualCatalogAnchorRaw(ProductFormDto form)
+    {
+        if (!string.IsNullOrWhiteSpace(form.OemNo1)) return form.OemNo1.Trim();
+        if (!string.IsNullOrWhiteSpace(form.Oem2)) return form.Oem2.Trim();
+        if (!string.IsNullOrWhiteSpace(form.Mr1)) return form.Mr1.Trim();
+        return form.CrossReferences
             .Select(x => !string.IsNullOrWhiteSpace(x.OemBrand) && !string.IsNullOrWhiteSpace(x.OemNo3)
-                ? x.OemNo3?.Trim()
+                ? x.OemNo3.Trim()
                 : null)
             .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
-        var rawAnchor = !string.IsNullOrWhiteSpace(form.OemNo1) ? form.OemNo1
-            : !string.IsNullOrWhiteSpace(form.Oem2) ? form.Oem2
-            : !string.IsNullOrWhiteSpace(form.Mr1) ? form.Mr1
-            : xrefAnchor;
-        return StagingKeyNormalizer.NormalizeOemNo1(rawAnchor)
-            ?? throw new ArgumentException("请至少填写 OEM 2、MR.1 或一条交叉引用 OEM NO.3");
     }
 
     /// <summary>

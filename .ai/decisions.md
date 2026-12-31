@@ -1667,3 +1667,18 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 边界探针 10/10 PASS：紧凑键命中交叉引用/锚点 409、品牌空 400、并发同交叉号 1×201+1×409、标点锚点落库保留符号、无标点变体 409、批量查询 1 命中、清理后基线 `48733/10021/0 pending` 一致。
   - 门控：后端 build 0 警告 0 错误 / 787 passed；前端 type-check 0 error / vitest 44 files 421 passed 1 skipped / build 成功 / lint 0 警告 0 错误；相关 Playwright 24 passed。
 关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, frontend/src/views/admin/AdminProductsView.vue, frontend/tests/unit/aggregate-batch-view-contract.test.ts, frontend/tests/e2e/admin-record-cost-flow.spec.ts, frontend/tests/e2e/helpers/auth.ts
+
+#92 缺陷修复：legacy OEM 展示号保留原始大小写，修复手动建档集成测试回归 (2026-12-31)
+决策:
+  - 拆分 `ResolveManualCatalogAnchorRaw`（按 `OemNo1 → Oem2 → Mr1 → 首条品牌与号码均非空的交叉引用 OemNo3` 取 `Trim()`，保留输入原始大小写）与 `ResolveManualCatalogAnchor`（经 `StagingKeyNormalizer.NormalizeOemNo1` 归一化）。
+  - 手工建档写 legacy `products.oem_no_display = rawAnchor`（恢复 ADR #87 前的基线契约）；`catalog.oem_no_1_display` 继续写大写规范化的 `display`；catalog/legacy 的 normalized/key 列与 MR.1 映射键仍统一使用 `catalogKey = CatalogKeyOf(display)`（与数据库 `catalog.normalize_oem_no1` 一致）。
+理由:
+  - ADR #87 起将 legacy `oem_no_display` 写为大写规范化值，小写输入建档后按原始输入回查 legacy 展示号失配，GitHub CI `Run PG integration tests` 失败 1/117（`CreateManualProduct_PersistsToCatalogAndIsVisibleEverywhere` 期望 1 行待索引记录，实得 0）。
+  - catalog 读路径一律按 `catalog.normalize_oem_no1(display)` 查 `oem_key`，与展示列大小写无关，因此保留 legacy 原始大小写不引入 ADR #91 那类读路径回归。
+排除方案:
+  - 放宽集成测试断言改为按大写匹配: 改变既有 legacy 展示号契约，其他按管理员输入回查 legacy 的调用方仍会失配，不采用。
+  - catalog 与 legacy 展示号都保留原始大小写: 目录展示列已有大写规范化契约（列表/批量展示一致），不采用。
+验证:
+  - 本地全量门控：`dotnet build SakuraFilter.sln` 0 警告 0 错误；`Category!=Integration` 788 passed；`Category=Integration`（隔离库 `sakurafilter_int_tests`）117 passed（与 CI 同量）。
+  - 合约测试：`ManualCatalogAnchorRaw_PreservesInputCasingForLegacyDisplay` 与 `ManualCatalogCreate_StoresCatalogKeyAndDetectsConflictsWithCompactKey`（含 `var legacyDisplay = rawAnchor!;` 守卫）通过。
+关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs
