@@ -18,6 +18,8 @@ describe('死按钮 / 占位措辞静态守卫契约（ADR #86）', () => {
   it('审计工作流在无 paths 过滤的每次 push 上执行该守卫', () => {
     expect(workflow).toContain('python scripts/verify-frontend-no-placeholder.py')
     expect(workflow).toContain('Verify no dead placeholder buttons or stale copy')
+    // 自托管 runner 服务 PATH 无 python，须显式配置 setup-python (见 ADR #86 首次 CI 实测)
+    expect(workflow).toContain('uses: actions/setup-python@v5')
     // 守卫位于 Detect frontend changes 之前，不随前端变更检测被跳过
     expect(workflow.indexOf('- name: Verify no dead placeholder buttons or stale copy')).toBeLessThan(
       workflow.indexOf('- name: Detect frontend changes')
