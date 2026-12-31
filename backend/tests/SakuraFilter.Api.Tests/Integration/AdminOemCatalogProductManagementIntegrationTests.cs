@@ -337,6 +337,168 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
     }
 
     [Fact]
+    public async Task ManualProduct_SpacedAnchorMr1AndOem2_MapAndOverrideSyncEvenWhenLegacyKeyDiffers()
+    {
+        if (_connectionString is null)
+        {
+            _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests");
+            return;
+        }
+
+        var suffix = Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
+        var anchor = $"QA MR {suffix}";
+        var catalogKey = $"QAMR{suffix}";
+        var oem2 = $"ALT {suffix}";
+        var mr1 = $"MR{suffix}";
+        var mr1New = $"RN{suffix}";
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        try
+        {
+            using var host = await CreateHostAsync(dataSource);
+            var client = host.GetTestClient();
+
+            using var create = await client.PostAsJsonAsync("/api/admin/oem-catalog/products", new
+            {
+                oemNo1 = anchor,
+                oem2,
+                mr1,
+                productName1 = "Manual Spaced",
+                type = "oil",
+                crossReferences = Array.Empty<object>(),
+                machineApplications = Array.Empty<object>()
+            });
+            create.StatusCode.Should().Be(HttpStatusCode.Created);
+            using var createdBody = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
+            createdBody.RootElement.GetProperty("oemNoDisplay").GetString().Should().Be(anchor.ToUpperInvariant());
+            createdBody.RootElement.GetProperty("mr1").GetString().Should().Be(mr1);
+
+            long catalogId;
+            await using (var verify = new NpgsqlConnection(_connectionString))
+            {
+                await verify.OpenAsync();
+                await using var cmd = new NpgsqlCommand("""
+                    SELECT c.id, p.oem_no_normalized, p.mr_1, p.oem_2,
+                           (SELECT o.override_values->>'oem2' FROM catalog.oem_product_overrides o WHERE o.oem_product_id = c.id)
+                    FROM catalog.oem_products c
+                    JOIN public.products p ON p.catalog_product_id = c.id
+                    WHERE c.oem_key = catalog.normalize_oem_no1(@anchor)
+                    """, verify);
+                cmd.Parameters.AddWithValue("anchor", anchor);
+                await using var reader = await cmd.ExecuteReaderAsync();
+                (await reader.ReadAsync()).Should().BeTrue();
+                catalogId = reader.GetInt64(0);
+                reader.GetString(1).Should().Be(catalogKey);
+                // legacy mr_1 遵循 067 投影约定存 catalog 键而非实际 MR.1
+                reader.GetString(2).Should().Be(catalogKey);
+                reader.GetString(3).Should().Be(oem2);
+                reader.GetString(4).Should().Be(oem2);
+            }
+
+            // 产品管理列表真实展示 MR.1 与 OEM 2（原实现两列恒为 null → 界面永远 “—”）
+            using (var management = await client.GetAsync(
+                $"/api/admin/oem-catalog/product-management?q={Uri.EscapeDataString(anchor)}&page=1&pageSize=50"))
+            {
+                management.StatusCode.Should().Be(HttpStatusCode.OK);
+                using var body = JsonDocument.Parse(await management.Content.ReadAsStringAsync());
+                var item = body.RootElement.GetProperty("items").EnumerateArray().Single();
+                item.GetProperty("mr1").GetString().Should().Be(mr1);
+                item.GetProperty("oem2").GetString().Should().Be(oem2);
+            }
+
+            // 含空格手工锚点设置 MR.1：端点传规范化 display("QA MR xxx")，函数须按 oem_key 定位（原 404）
+            using (var putMr1 = await client.PutAsJsonAsync(
+                $"/api/admin/oem-catalog/products/mr1/{Uri.EscapeDataString(anchor)}", new { mr1 = mr1New }))
+            {
+                putMr1.StatusCode.Should().Be(HttpStatusCode.NoContent);
+            }
+
+            string rowVersion;
+            using (var detail = await client.GetAsync($"/api/admin/oem-catalog/products/{Uri.EscapeDataString(anchor)}"))
+            {
+                detail.StatusCode.Should().Be(HttpStatusCode.OK);
+                using var body = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
+                body.RootElement.GetProperty("activeMr1").GetString().Should().Be(mr1New);
+                body.RootElement.GetProperty("overrideValues").GetProperty("oem2").GetString().Should().Be(oem2);
+                rowVersion = body.RootElement.GetProperty("overrideRowVersion").GetString()!;
+            }
+
+            // 模拟历史含 / . 产品：legacy mr_1 经安全净化与 oem_key 不等且非空；
+            //   覆盖保存必须仍通过 catalog_product_id 回指同步 public 投影并入队重建信号。
+            await using (var diverge = new NpgsqlConnection(_connectionString))
+            {
+                await diverge.OpenAsync();
+                await using var cmd = new NpgsqlCommand(
+                    "UPDATE public.products SET mr_1 = 'LEGACY-SANITIZED-KEY' WHERE catalog_product_id = @id", diverge);
+                cmd.Parameters.AddWithValue("id", catalogId);
+                (await cmd.ExecuteNonQueryAsync()).Should().Be(1);
+            }
+
+            using (var putOverride = await client.PutAsJsonAsync(
+                $"/api/admin/oem-catalog/products/override/{Uri.EscapeDataString(anchor)}", new
+                {
+                    values = new { productName1 = "Synced After Legacy Mismatch" },
+                    rowVersion,
+                    changeReason = "it"
+                }))
+            {
+                putOverride.StatusCode.Should().Be(HttpStatusCode.OK);
+            }
+
+            await using (var verify = new NpgsqlConnection(_connectionString))
+            {
+                await verify.OpenAsync();
+                await using (var checkName = new NpgsqlCommand(
+                    "SELECT product_name_1 FROM public.products WHERE catalog_product_id = @id", verify))
+                {
+                    checkName.Parameters.AddWithValue("id", catalogId);
+                    (await checkName.ExecuteScalarAsync() as string).Should().Be("Synced After Legacy Mismatch");
+                }
+                await using (var checkPending = new NpgsqlCommand("""
+                    SELECT count(*) FROM search_index_pending
+                     WHERE payload->>'trigger' = 'catalog_override'
+                       AND payload->>'mr1' = @key
+                    """, verify))
+                {
+                    checkPending.Parameters.AddWithValue("key", catalogKey);
+                    ((long)(await checkPending.ExecuteScalarAsync())!).Should().Be(1);
+                }
+            }
+        }
+        finally
+        {
+            await using var connection = new NpgsqlConnection(_connectionString);
+            await connection.OpenAsync();
+            await using (var cleanupPending = new NpgsqlCommand("""
+                DELETE FROM search_index_pending
+                 WHERE payload->>'trigger' IN ('catalog_manual_create', 'catalog_override')
+                   AND payload->>'product_id' IN (
+                       SELECT p.id::text FROM public.products p
+                       JOIN catalog.oem_products c ON c.id = p.catalog_product_id
+                       WHERE c.oem_key = catalog.normalize_oem_no1(@anchor))
+                """, connection))
+            {
+                cleanupPending.Parameters.AddWithValue("anchor", anchor);
+                await cleanupPending.ExecuteNonQueryAsync();
+            }
+            await using (var deleteLegacy = new NpgsqlCommand("""
+                DELETE FROM public.products
+                 WHERE catalog_product_id IN (
+                     SELECT id FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@anchor))
+                """, connection))
+            {
+                deleteLegacy.Parameters.AddWithValue("anchor", anchor);
+                await deleteLegacy.ExecuteNonQueryAsync();
+            }
+            await using (var deleteCatalog = new NpgsqlCommand(
+                "DELETE FROM catalog.oem_products WHERE oem_key = catalog.normalize_oem_no1(@anchor)", connection))
+            {
+                deleteCatalog.Parameters.AddWithValue("anchor", anchor);
+                await deleteCatalog.ExecuteNonQueryAsync();
+            }
+        }
+    }
+
+    [Fact]
     public async Task OverrideProduct_SyncsPublicProjectionAndPending()
     {
         if (_connectionString is null)

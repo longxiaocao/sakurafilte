@@ -339,8 +339,9 @@ public static class AdminOemCatalogEndpoints
                     oemNo3 = reader.IsDBNull(3) ? null : reader.GetString(3),
                     productName1 = reader.IsDBNull(4) ? null : reader.GetString(4),
                     type = reader.IsDBNull(5) ? null : reader.GetString(5),
-                    // 本批 staging 三张原始表均无 OEM 2 字段，不从旧 products 测试数据反填。
-                    mr1 = (string?)null, oem2 = (string?)null,
+                    // OEM 2 读目录覆盖值（目录层无独立列）；MR.1 读当前生效映射，供列表两列真实展示
+                    mr1 = reader.IsDBNull(20) ? null : reader.GetString(20),
+                    oem2 = reader.IsDBNull(21) ? null : reader.GetString(21),
                     d1Mm = ReadDecimal(reader, 6), d2Mm = ReadDecimal(reader, 7), d3Mm = ReadDecimal(reader, 8), d4Mm = ReadDecimal(reader, 9),
                     h1Mm = ReadDecimal(reader, 10), h2Mm = ReadDecimal(reader, 11), h3Mm = ReadDecimal(reader, 12), h4Mm = ReadDecimal(reader, 13),
                     d7Thread = reader.IsDBNull(14) ? null : reader.GetString(14),
@@ -588,7 +589,10 @@ public static class AdminOemCatalogEndpoints
                            'machineBrand', a.machine_brand, 'machineModel', a.machine_model, 'modelName', a.model_name,
                            'engineBrand', a.engine_brand, 'engineModel', a.engine_model, 'productionDate', a.production_date,
                            'power', a.power, 'sourceRowNo', a.source_row_no) ORDER BY a.source_row_no)
-                        FROM catalog.oem_machine_applications a WHERE a.oem_product_id = p.id), '[]'::jsonb)
+                        FROM catalog.oem_machine_applications a WHERE a.oem_product_id = p.id), '[]'::jsonb),
+                       (SELECT m.mr1 FROM catalog.oem_mr1_mappings m
+                         WHERE m.oem_product_id = p.id AND m.ended_at IS NULL LIMIT 1),
+                       o.override_values->>'oem2'
                 FROM requested r
                 -- 批量检索容错仅用于匹配，不改变 oem_key 的存储与唯一性。
                 -- WHY 客户常从不同来源复制，SL5678 / SL 5678 / SL-5678 应定位到同一展示记录。
@@ -619,7 +623,8 @@ public static class AdminOemCatalogEndpoints
                     oemNo3 = reader.IsDBNull(3) ? null : reader.GetString(3),
                     productName1 = reader.IsDBNull(4) ? null : reader.GetString(4),
                     type = reader.IsDBNull(5) ? null : reader.GetString(5),
-                    mr1 = (string?)null, oem2 = (string?)null,
+                    mr1 = reader.IsDBNull(20) ? null : reader.GetString(20),
+                    oem2 = reader.IsDBNull(21) ? null : reader.GetString(21),
                     d1Mm = ReadDecimal(reader, 6), d2Mm = ReadDecimal(reader, 7), d3Mm = ReadDecimal(reader, 8), d4Mm = ReadDecimal(reader, 9),
                     h1Mm = ReadDecimal(reader, 10), h2Mm = ReadDecimal(reader, 11), h3Mm = ReadDecimal(reader, 12), h4Mm = ReadDecimal(reader, 13),
                     d7Thread = reader.IsDBNull(14) ? null : reader.GetString(14), d8Thread = reader.IsDBNull(15) ? null : reader.GetString(15),
@@ -1177,6 +1182,9 @@ public static class AdminOemCatalogEndpoints
         if (!string.IsNullOrWhiteSpace(form.ProductName2)) overrideValues["productName2"] = form.ProductName2.Trim();
         if (!string.IsNullOrWhiteSpace(form.Type)) overrideValues["type"] = form.Type.Trim();
         if (!string.IsNullOrWhiteSpace(form.Remark)) overrideValues["remark"] = form.Remark.Trim();
+        // WHY: 目录层没有独立 oem_2 列，编辑抽屉与详情回填均读 override_values.oem2；
+        //   建档时漏写会让新建表单填写的 OEM 2 在保存后从详情/编辑中消失。
+        if (!string.IsNullOrWhiteSpace(form.Oem2)) overrideValues["oem2"] = form.Oem2.Trim();
 
         var changedBy = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value
             ?? context.User.FindFirst("sub")?.Value
@@ -1360,6 +1368,10 @@ public static class AdminOemCatalogEndpoints
         // WHY: 与 migration 067 的 catalog→public 投影一致（oem_no_normalized = oem_key），且公共关系/检索
         //   按 display 归一化（仅去空白）查 legacy 行，写紧凑键会让含符号锚点在 legacy 侧查不到。
         var legacyNormalized = catalogKey;
+        // WHY: legacy products.mr_1 历史约定存 catalog 键（067 投影按正则写入 oem_key，不匹配则 NULL），
+        //   覆盖保存 apply_oem_product_override 依赖 catalog_product_id/mr_1 定位 legacy 行；
+        //   写客户 MR.1 会让非空 mr_1 与 oem_key 不等且绕过兜底分支，导致覆盖同步与索引重建信号静默丢失。
+        var legacyMr1 = Regex.IsMatch(catalogKey, "^[A-Za-z0-9_-]{1,50}$") ? catalogKey : null;
         long legacyProductId;
         await using (var insertLegacy = new NpgsqlCommand("""
             INSERT INTO products
@@ -1388,7 +1400,7 @@ public static class AdminOemCatalogEndpoints
             AddNullable(insertLegacy, "pn1", NpgsqlDbType.Text, form.ProductName1?.Trim());
             AddNullable(insertLegacy, "pn2", NpgsqlDbType.Text, form.ProductName2?.Trim());
             AddNullable(insertLegacy, "type", NpgsqlDbType.Varchar, category);
-            AddNullable(insertLegacy, "mr1", NpgsqlDbType.Varchar, mr1);
+            AddNullable(insertLegacy, "mr1", NpgsqlDbType.Varchar, legacyMr1);
             // WHY: OEM 2 留空时必须落 NULL 而非空串，避免 legacy 视图/检索把空串当成有效编号
             AddNullable(insertLegacy, "oem2", NpgsqlDbType.Text,
                 string.IsNullOrWhiteSpace(form.Oem2) ? DBNull.Value : form.Oem2.Trim());
@@ -1477,7 +1489,7 @@ public static class AdminOemCatalogEndpoints
             VALUES ('index', @payload::jsonb, 0, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC'));
             """, conn, tx);
         insertPending.Parameters.AddWithValue("payload",
-            JsonSerializer.Serialize(new { product_id = legacyProductId, mr1, trigger = "catalog_manual_create" }));
+            JsonSerializer.Serialize(new { product_id = legacyProductId, mr1 = legacyMr1, trigger = "catalog_manual_create" }));
         await insertPending.ExecuteNonQueryAsync(ct);
 
         await tx.CommitAsync(ct);
@@ -1520,7 +1532,11 @@ public static class AdminOemCatalogEndpoints
                        OR NOT EXISTS (
                            SELECT 1 FROM catalog.oem_cross_references qm
                            WHERE qm.oem_product_id = page.id
-                             AND regexp_replace(lower(qm.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%')))
+                             AND regexp_replace(lower(qm.oem_no_3), '[^[:alnum:]]', '', 'g') LIKE '%' || @query || '%'))),
+               (SELECT m.mr1 FROM catalog.oem_mr1_mappings m
+                 WHERE m.oem_product_id = page.id AND m.ended_at IS NULL LIMIT 1),
+               (SELECT o.override_values->>'oem2' FROM catalog.oem_product_overrides o
+                 WHERE o.oem_product_id = page.id)
         FROM page
         ORDER BY page.oem_no_1_normalized;
         """;
@@ -1569,7 +1585,11 @@ public static class AdminOemCatalogEndpoints
                (SELECT COALESCE(jsonb_agg(jsonb_build_object('oemBrand', x.oem_brand, 'oemNo3', x.oem_no_3)
                                           ORDER BY x.oem_brand, x.oem_no_3), '[]'::jsonb)::text
                 FROM catalog.oem_cross_references x
-                WHERE x.oem_product_id = page.id)
+                WHERE x.oem_product_id = page.id),
+               (SELECT m.mr1 FROM catalog.oem_mr1_mappings m
+                 WHERE m.oem_product_id = page.id AND m.ended_at IS NULL LIMIT 1),
+               (SELECT o.override_values->>'oem2' FROM catalog.oem_product_overrides o
+                 WHERE o.oem_product_id = page.id)
         FROM page
         ORDER BY page.oem_no_1_normalized;
         """;

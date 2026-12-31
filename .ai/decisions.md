@@ -1698,3 +1698,27 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 后端：`dotnet build` 0 警告 0 错误；`Category!=Integration` 789 passed；新增集成测试 `CreateManualProduct_RejectsOverlongRawAnchorAndAcceptsNullLists`（超长原始锚点 400、显式 null 数组 201）与既有手动建档集成测试 2/2 passed（隔离库 `sakurafilter_int_tests`）。
   - 前端：`type-check` 0 error；`vitest` 44 files 422 passed 1 skipped；`build` 成功；`lint` 0 警告 0 错误。
 关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/AdminOemCatalogProductManagementIntegrationTests.cs, frontend/src/views/admin/AdminProductsView.vue, frontend/tests/unit/aggregate-batch-view-contract.test.ts
+
+#94 三次缺陷审计：MR.1 按 oem_key 映射、覆盖按 catalog_product_id 同步 legacy、列表/对比真实 MR.1 与 OEM2 展示 (2026-12-31)
+决策:
+  - 迁移 `068_fix_catalog_mr1_and_override_sync.sql`（幂等 `-- idempotent 可重跑`）同时重定义两个函数：①`catalog.set_oem_mr1_mapping` 定位目录行改为 `WHERE oem_key = catalog.normalize_oem_no1(p_oem_no_1_normalized)`（原按 `oem_no_1_normalized` 等值，含空格手工锚点归一化保留单空格而落库键已去空白）；②`catalog.apply_oem_product_override` 定位 legacy 行改为按 `p2.catalog_product_id = v_product_id` 优先、`p2.mr_1 = v_oem_key` 与 `mr_1 IS NULL` 兜底（`ORDER BY CASE ... LIMIT 1`），替代原「`mr_1` 非空且 ≠ `oem_key` 即静默跳过」逻辑。
+  - 手工建档 legacy `mr_1` 按列宽与 `chk_mr_1_format` 约定写 `catalogKey` 仅在满足 `^[A-Za-z0-9_-]{1,50}$` 时写入，否则写 NULL；`search_index_pending` 载荷的 `mr1` 同步使用该 legacy 值（catalog 侧 MR.1 映射仍写管理员实际输入）。
+  - 手工建档表单 `oem2` 在无独立目录列的前提下，除作为锚点/覆盖值读取外，一并写入 `override_values.oem2`，避免保存后编辑抽屉与详情 OEM 2 消失。
+  - 产品管理列表（慢路径与快路径 SQL）与批量对比（`POST /api/admin/oem-catalog/products/compare`）第 20/21 列补齐真实数据：`(SELECT m.mr1 FROM catalog.oem_mr1_mappings m WHERE m.oem_product_id = <行id> AND m.ended_at IS NULL LIMIT 1)` 与 `(SELECT o.override_values->>'oem2' FROM catalog.oem_product_overrides o WHERE o.oem_product_id = <行id>)`；C# 映射由恒 `null` 改为读取第 20/21 列。
+  - 清理生产宿主机上旧 compose 项目 `sakurafilter-real` 的 6 个已退出孤儿容器（frontend/backend/postgres/minio/meilisearch/grafana），保留全部命名卷（`sakurafilter-real_pg_data` 等）不动数据。
+理由:
+  - 手工建档锚点含空格（如 `HI - 039`）时 catalog 落库去空白 `oem_key=HI-039`，但 `PUT /products/mr1/{**oemNo1}` 传入 `NormalizeOemNo1(display)` 保留单空格，旧 `set_oem_mr1_mapping` 等值匹配不到 → `P0002` → 404；生产已存在此类遗留行（`id=49401 / legacy 48749`）与 327 行历史 `mr_1 <> oem_key` 行。
+  - `apply_oem_product_override` 旧定位对 `mr_1 IS NULL`（`HI - 039`）或 `mr_1 <> oem_key` 的 legacy 行全部跳过，覆盖保存后 legacy 投影不更新、`search_index_pending` 不写入，Meili 索引与公开页停留在旧值且无任何报错；手工建档写 legacy `mr_1 = 客户 MR.1`（如 `QMR...`）同样触发该静默丢失。
+  - 产品管理列表与 OEM 对比页 `mr1`/`oem2` 恒为 `null`，前端永远显示「—」，管理员无法核对刚录入的 MR.1 / OEM 2。
+排除方案:
+  - 仅在生产数据上手工修 `mr_1` 对齐 `oem_key`: 不修复后续新建档与历史行，根因仍在，不采用。
+  - 修改 `catalog.normalize_oem_no1` 去掉全部空白: 影响 48,733 行唯一键与 `oem_key` 生成列，且与 ADR #91 锁定的保留 `- / .` 口径冲突，不采用。
+  - 在 C# 端把 `set_oem_mr1_mapping` 入参改为 `CatalogKeyOf(display)`: 其他调用方可能仍传展示号，数据库函数侧按 `normalize_oem_no1` 收敛更稳，不采用。
+  - 把 `mr_1` 改为无条件按 `oem_key` 重写: 会破坏历史 `mr_1` 作为业务/外部编码的语义（约 48,406 行恰好等于 `oem_key`，其余 327 行是客户编码），改为优先按 `catalog_product_id` 回指。
+验证:
+  - 新增契约测试 `Migration068_MatchesByOemKeyAndSyncsOverrideByCatalogProductId`、`OemMr1MappingContractTests` 与 `AdminOemCatalogEndpointsContractTests` 守卫（真实列来源、`legacyMr1`、`overrideValues["oem2"]`、两段子查询）；新增集成测试 `ManualProduct_SpacedAnchorMr1AndOem2_MapAndOverrideSyncEvenWhenLegacyKeyDiffers`。
+  - 真实门禁后端（5148，Release 重建后）探针 `_mr1_sync_probe.py` 10/10 PASS：含空格锚点建档 201、产品管理列表返回真实 `mr1`/`oem2`、`override_values.oem2` 落库、`PUT /products/mr1/{anchor}` 204、详情 `activeMr1` 更新且回填 OEM 2、模拟 legacy `mr_1` 与 `oem_key` 不等后覆盖保存仍同步 legacy `product_name_1` 并写 pending、批量对比返回真实 `mr1`/`oem2`、清理后基线一致。
+  - 本地门控：后端 build 0 警告 0 错误、`Category!=Integration` 790 passed；前端 type-check 0 error / vitest 44 files 422 passed 1 skipped / build 成功 / lint 0 警告；隔离库全量 `Category=Integration` 119 passed；ETL 投影集成测试 1 passed。
+  - 审计更正：此前结论「OEM 2 覆盖值不同步」已过时——`oem2` 现由 override JSON 读写并在列表/对比展示；`oemBrand` / `oemNo3` 不同步 legacy 仍为 ADR #65 既定设计边界，本次不改。
+  - 未穷尽/未覆及项（如实登记）：存量数据质量深层抽样、极端并发写路径、搜索降级/故障切换、非 Chrome 浏览器实测、真实客户 Excel 导入边界、`oemBrand`/`oemNo3` 覆盖与公开搜索一致性。
+关联文件: backend/migrations/068_fix_catalog_mr1_and_override_sync.sql, backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, backend/tests/SakuraFilter.Api.Tests/OemMr1MappingContractTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/AdminOemCatalogProductManagementIntegrationTests.cs

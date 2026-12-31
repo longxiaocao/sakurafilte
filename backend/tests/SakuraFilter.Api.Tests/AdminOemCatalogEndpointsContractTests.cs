@@ -23,10 +23,10 @@ public class AdminOemCatalogEndpointsContractTests
         endpoint.Should().Contain("FROM catalog.oem_cross_references");
         endpoint.Should().Contain("catalog.oem_cross_references");
         endpoint.Should().Contain("catalog.spec_number(e.effective_spec_payload");
-        endpoint.Should().Contain("mr1 = (string?)null");
+        endpoint.Should().Contain("mr1 = reader.IsDBNull(20) ? null : reader.GetString(20)");
         var managementRoute = endpoint.Substring(endpoint.IndexOf("MapGet(\"/product-management\"", StringComparison.Ordinal));
         managementRoute = managementRoute[..managementRoute.IndexOf("MapPost(\"/batch-lookup\"", StringComparison.Ordinal)];
-        managementRoute.Should().NotContain("catalog.oem_mr1_mappings");
+        managementRoute.Should().Contain("BuildProductManagementItemsSql");
         managementRoute.Should().NotContain("FROM products");
         managementRoute.Should().Contain("string? productName1");
         managementRoute.Should().Contain("@product_name IS NULL OR regexp_replace(lower(e.effective_product_names::text)");
@@ -86,6 +86,9 @@ public class AdminOemCatalogEndpointsContractTests
         endpoint.Should().Contain("catalog.oem_products");
         endpoint.Should().Contain("catalog.oem_cross_references");
         endpoint.Should().Contain("catalog.oem_machine_applications");
+        // 对比页 MR.1 / OEM 2 列必须来自目录真实来源（映射表 / 覆盖值），不返回恒 null
+        endpoint.Should().Contain("(SELECT m.mr1 FROM catalog.oem_mr1_mappings m");
+        endpoint.Should().Contain("o.override_values->>'oem2'");
         endpoint.Should().Contain("NormalizeCatalogOemKey(value)");
         var keyNormalizer = endpoint.Substring(endpoint.IndexOf("private static string? NormalizeCatalogOemKey", StringComparison.Ordinal));
         keyNormalizer = keyNormalizer[..keyNormalizer.IndexOf("private static void AddManagementFilters", StringComparison.Ordinal)];
@@ -106,9 +109,12 @@ public class AdminOemCatalogEndpointsContractTests
         // OEM NO 3 来自交叉号聚合，二者不能互相回填（历史缺陷：NO 3 冒填 NO 1）。
         itemsSqlBuilder.Should().Contain("SELECT page.id, page.oem_no_1_display,");
         itemsSqlBuilder.Should().NotContain("oem_no_1_display = (SELECT");
-        // MR.1 当前批次无有效映射，必须保持空值，不能从旧 products 表回填。
-        route.Should().Contain("mr1 = (string?)null");
-        route.Should().NotContain("catalog.oem_mr1_mappings");
+        // MR.1 与 OEM 2 必须读目录层真实来源：MR.1 取生效映射、OEM 2 取覆盖值，不从旧 products 表回填。
+        route.Should().Contain("mr1 = reader.IsDBNull(20) ? null : reader.GetString(20)");
+        route.Should().Contain("oem2 = reader.IsDBNull(21) ? null : reader.GetString(21)");
+        route.Should().NotContain("mr1 = (string?)null");
+        itemsSqlBuilder.Should().Contain("(SELECT m.mr1 FROM catalog.oem_mr1_mappings m");
+        itemsSqlBuilder.Should().Contain("(SELECT o.override_values->>'oem2' FROM catalog.oem_product_overrides o");
         itemsSqlBuilder.Should().Contain("page.effective_spec_payload->>'media_model'");
         route.Should().Contain("isCatalog = true");
 
@@ -120,7 +126,8 @@ public class AdminOemCatalogEndpointsContractTests
             "oemNo3 = reader.IsDBNull(3)",
             "productName1 = reader.IsDBNull(4)",
             "type = reader.IsDBNull(5)",
-            "mr1 = (string?)null, oem2 = (string?)null",
+            "mr1 = reader.IsDBNull(20) ? null : reader.GetString(20)",
+            "oem2 = reader.IsDBNull(21) ? null : reader.GetString(21)",
             "d1Mm = ReadDecimal(reader, 6)",
             "d2Mm = ReadDecimal(reader, 7)",
             "d3Mm = ReadDecimal(reader, 8)",
@@ -374,6 +381,14 @@ public class AdminOemCatalogEndpointsContractTests
         source.Should().Contain("mr1Cmd.Parameters.AddWithValue(\"norm\", catalogKey)");
         source.Should().Contain("var legacyNormalized = catalogKey;");
         source.Should().Contain("var legacyDisplay = rawAnchor!;");
+        // legacy mr_1 历史约定存 catalog 键（不匹配安全正则时 NULL），避免写入实际 MR.1 导致覆盖同步静默失效
+        source.Should().Contain("var legacyMr1 = Regex.IsMatch(catalogKey, \"^[A-Za-z0-9_-]{1,50}$\") ? catalogKey : null;");
+        source.Should().Contain("AddNullable(insertLegacy, \"mr1\", NpgsqlDbType.Varchar, legacyMr1);");
+        // 建档时 OEM 2 同步写入 override，编辑抽屉/详情按 override_values.oem2 回填
+        source.Should().Contain("overrideValues[\"oem2\"] = form.Oem2.Trim();");
+        // 产品管理列表两列读真实来源：MR.1 取生效映射，OEM 2 取目录覆盖值
+        source.Should().Contain("(SELECT m.mr1 FROM catalog.oem_mr1_mappings m");
+        source.Should().Contain("(SELECT o.override_values->>'oem2' FROM catalog.oem_product_overrides o");
         // 长度校验必须同时覆盖原始锚点（legacy varchar(50)），不能只校验折叠后的 display
         source.Should().Contain("CheckMaxLength(\"OEM NO 1\", rawAnchor, 50);");
         // 显式 null 集合不得触发 NRE 500
