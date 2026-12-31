@@ -72,6 +72,14 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
     // 产品列表页：旧版非目录行只提示只读说明，不再跳旧编辑路由
     expect(adminView).not.toContain("router.push(`/admin/products/${row.id}/edit`)")
     expect(adminView).toContain("t('admin.productsview.string.legacy_product_readonly')")
+
+    // 右上角「新增产品」直接打开以 OEM NO 1 为锚点的快捷添加弹窗，不再弹「尚未开放」占位提示
+    expect(adminView).toContain('data-testid="admin-new-product-btn"')
+    expect(adminView).toMatch(/function newProduct\(\)\s*\{[\s\S]*?quickAddSourceOem\.value = ''[\s\S]*?quickAddVisible\.value = true/)
+    expect(adminView).not.toContain('oem_dir_notice')
+    for (const locale of ['zh-CN.ts', 'en-US.ts']) {
+      expect(read(`src/i18n/locales/${locale}`)).not.toContain('oem_dir_notice')
+    }
   })
 
   it('catalog 侧所有写入口同事务同步 public 与 Meili 派生层', () => {

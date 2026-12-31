@@ -1556,3 +1556,14 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 远端：提交 `0eca14f`（含 `frontend/tests/unit/admin-toast-i18n.test.ts` 改动）/ run 52748857363 的 `Detect frontend changes` → `Setup Node` → `Install frontend deps` → `Ensure Playwright chromium` → `Read-only audits` 全部 `success`，审计日志 **61 passed (3.3m)**；11/11 required checks 全 success（含 `audit`）
 
 关联文件: .github/workflows/frontend-audit-regression.yml, frontend/tests/unit/admin-toast-i18n.test.ts, .ai/decisions.md
+
+
+#85 产品管理「新增产品」入口收口：从过时占位提示改为直接打开 OEM NO 1 锚点快捷添加 (2026-12-31)
+决策: 将 `AdminProductsView.vue` 右上角「新增产品」主按钮 `newProduct()` 由 `ElMessage.info(oem_dir_notice)` 改为直接打开既有快捷添加弹窗（`quickAddSourceOem.value = ''; quickAddVisible.value = true`），复用 `AdminProductFormView`（以界面可见 OEM 2 为 OEM NO 1 锚点、MR.1 固定空且禁用、保存走 `POST /api/admin/oem-catalog/products`）；同步删除 zh-CN / en-US 中过时的 `oem_dir_notice` 占位文案，并给按钮加 `data-testid="admin-new-product-btn"`；`catalog-write-boundary.test.ts` 增 ADR #85 守卫，锁死按钮打开弹窗且双语字典无该过时键。
+理由:
+  - ADR #69 阶段 D-2 已把产品创建统一收敛至 catalog，以 OEM NO 1 为锚点的快捷添加流程早已接入并开放（批量粘贴 → 未匹配行 → `+ 快捷添加`），但右上角的「新增产品」按钮及文案仍停留在「需以 OEM NO 1 为锚点接入后开放」的占位状态，客户点击后既打不开表单、也得不到正确入口指引，表现为功能缺失。
+  - 直接复用同一嵌入弹窗不新增第二条写路径，仍只写 catalog，与 ADR #64/#66/#67/#68/#69 的单一真相源契约一致；改动仅前端视图层与双语字典，后端与生产数据零影响。
+验证:
+  - `npm run type-check` 0 error、`npm run lint` 0 error（5 条既有 warning）；`npx vitest run` 43 files / 416 passed / 1 skipped（含 `catalog-write-boundary` ADR #85 守卫）。
+  - 5176 门禁真实浏览器实测：登录 `/admin/products` 点击 `[data-testid="admin-new-product-btn"]` → 弹出「新建产品」表单（含「OEM 2 (必填)」），页面不含旧占位文案，0 页面错误。
+关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/catalog-write-boundary.test.ts

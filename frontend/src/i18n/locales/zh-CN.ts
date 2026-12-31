@@ -1090,7 +1090,6 @@ export default {
         columns: '核心列',
         load_failed: '产品列表加载失败',
         typeahead_failed: '联想加载失败，可继续手动输入并筛选',
-        oem_dir_notice: '当前产品管理读取正式 OEM 目录；新建产品流程需以 OEM NO 1 为锚点接入后开放。',
         legacy_product_readonly: '该产品为旧版兼容数据，未纳入正式 OEM 目录，暂不支持在此编辑；请通过正式导入或目录维护。',
         cat_img_load_failed: '加载目录图片失败',
         cat_img_saved: '目录图片已保存',

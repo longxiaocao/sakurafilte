@@ -359,8 +359,11 @@ function clearFilters() {
   load()
 }
 
+// ADR #69 阶段 D-2 收口后，产品创建统一以 OEM NO 1（界面 OEM 2）为锚点写 catalog；
+// 右上角「新增产品」直接打开同一套快捷添加弹窗，不再只弹「尚未开放」的过时占位提示。
 function newProduct() {
-  ElMessage.info(t('admin.productsview.string.oem_dir_notice'))
+  quickAddSourceOem.value = ''
+  quickAddVisible.value = true
 }
 
 function resetCatalogEditForm() {
@@ -901,7 +904,7 @@ onBeforeUnmount(() => {
         </span>
       </el-tooltip>
       <el-button size="small" data-testid="admin-batch-paste-btn" @click="openBatchPaste">{{ t('pub.batchPaste') }}</el-button>
-      <el-button type="primary" size="small" @click="newProduct">{{ t('dict.pageTitles.products.new_product') }}</el-button>
+      <el-button type="primary" size="small" data-testid="admin-new-product-btn" @click="newProduct">{{ t('dict.pageTitles.products.new_product') }}</el-button>
     </div>
 
     <!-- 批量粘贴 / 搜索逐行明细（客户确认范例样式）：按粘贴顺序逐行平铺完整产品明细 + 每行独立操作 -->

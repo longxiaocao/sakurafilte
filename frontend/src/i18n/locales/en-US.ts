@@ -1086,7 +1086,6 @@ export default {
         columns: 'Core Columns',
         load_failed: 'Failed to load product list',
         typeahead_failed: 'Failed to load suggestions; you can still type and filter manually',
-        oem_dir_notice: 'Product management reads the official OEM catalog; the new-product flow opens once OEM NO 1 anchoring is integrated.',
         legacy_product_readonly: 'This legacy compatibility record is not in the official OEM catalog and cannot be edited here; maintain it via the formal import or catalog.',
         cat_img_load_failed: 'Failed to load catalog images',
         cat_img_saved: 'Catalog image saved',
