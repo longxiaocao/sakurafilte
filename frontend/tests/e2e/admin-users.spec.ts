@@ -2,13 +2,13 @@
 //   覆盖: 用户列表加载 / 角色 tag / 新增对话框 / 角色选项 / viewer 无管理按钮
 //   依赖: ADMIN_TOKEN 注入 (admin 角色)
 import { test, expect, request } from '@playwright/test'
+import { ADMIN_PWD } from './helpers/auth'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
 // 用户管理页是 JWT 专属 (仅 admin 角色可管理) — 旧 dev-admin-token (sakura_admin_token
 // 兼容 key) 的 user 为 null → canManage=false → 无"新增用户"按钮。必须真实 JWT 登录。
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:5148'  // CI e2e.yml 同端口; 本地用生产容器跑时显式 BACKEND_URL=https://localhost 覆盖
 const ADMIN_USER = 'admin'
-const ADMIN_PWD = process.env.ADMIN_PWD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
 
 interface AuthShape { token: string; refreshToken: string; user: { username: string; role: string } | null; expiresAt: number }
 

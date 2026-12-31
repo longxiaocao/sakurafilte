@@ -4,11 +4,10 @@
 //   注意: 只读操作, 不创建/修改/删除产品 (避免污染数据)
 import { test, expect } from '@playwright/test'
 // 🔧 fix(2026-09-13): 注入改用真实 JWT (旧 dev token 与后端 DevStaticToken 不匹配 → 401 跳登录)
-import { loginAsAdmin, injectAdminAuth, type AdminAuth } from './helpers/auth'
+import { ADMIN_PWD, loginAsAdmin, injectAdminAuth, type AdminAuth } from './helpers/auth'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
 const ADMIN_USER = 'admin'
-const ADMIN_PWD = process.env.ADMIN_PWD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
 
 // 模块级共享 JWT (beforeAll 登录一次)
 let adminAuth: AdminAuth | null = null

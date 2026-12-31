@@ -29,6 +29,7 @@
 // ============================================================================
 
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
+import { ADMIN_PWD } from './helpers/auth'
 import { requireIsolatedMutationEnv } from './helpers/isolated-env'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
@@ -71,7 +72,7 @@ async function pickDistinctProductId(request: APIRequestContext, excludeId: stri
   const login = await request.post(`${BACKEND}/api/auth/login`, {
     data: {
       username: process.env.ADMIN_USER || 'admin',
-      password: process.env.ADMIN_PWD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
+      password: ADMIN_PWD
     },
     headers: { 'Content-Type': 'application/json' },
     timeout: 15000

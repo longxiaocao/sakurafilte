@@ -14,12 +14,11 @@
 //     - 超时放宽到 20s (后端首次请求可能慢)
 import { test, expect, type Page } from '@playwright/test'
 // 🔧 fix(2026-09-13): 页面注入改用真实 JWT (旧 dev token 与后端 DevStaticToken 不匹配 → 401 跳登录)
-import { loginAsAdmin, injectAdminAuth, type AdminAuth } from './helpers/auth'
+import { ADMIN_PWD, loginAsAdmin, injectAdminAuth, type AdminAuth } from './helpers/auth'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:5148'
 const ADMIN_USER = 'admin'
-const ADMIN_PWD = process.env.ADMIN_PWD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
 
 // 模块级共享 JWT (beforeAll 登录一次, 供所有 describe 页面注入复用)
 let adminAuth: AdminAuth | null = null

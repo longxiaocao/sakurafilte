@@ -1,10 +1,10 @@
 // 管理员模块串行回归：一次登录，复用同一 JWT，避免生产限流造成误报。
 // 仅执行页面加载和只读交互，不创建、修改或删除生产数据。
 import { test, expect, type Page } from '@playwright/test'
+import { ADMIN_PWD } from './helpers/auth'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:5148'
-const ADMIN_PWD = process.env.ADMIN_PWD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
 
 type Auth = { accessToken: string; refreshToken: string; user: unknown; expiresIn?: number }
 

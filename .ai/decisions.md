@@ -1631,3 +1631,22 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 注入 1 条指向不存在 `product_id=999999999` 的孤儿 pending 行，10s 轮询后该行被正常消费，`search_index_dead_letter` 仍为 0，无并发异常刷屏。
   - 后端 `dotnet build` 0 error（1 既有 CS1587 warning）、`dotnet test --filter "Category!=Integration"` 774 passed；数据库基线 `48733 catalog / 10021 legacy / 0 pending / 0 deadletter / 0 sentinel`。
 关联文件: backend/src/SakuraFilter.Api/Services/IndexReplayWorker.cs
+
+#90 遗留缺陷清零：紧凑归一化统一、E2E 凭据零配置与补偿队列失败解耦 (2026-12-31)
+决策:
+  - 手工建档统一使用 `AdminOemCatalogEndpoints.CompactCatalogKey`（仅保留 ASCII 字母数字并大写）作为 `oem_no_1_normalized` / 生成列 `oem_key` / legacy `oem_no_normalized`，与 batch-lookup 与目录详情别名回退的紧凑归一化完全一致；写库前按紧凑键预检 catalog 唯一键、legacy 唯一键与其他产品 OEM NO.3 占用。
+  - 保留事务级 `pg_advisory_xact_lock(7740003)` 与 PostgreSQL 23505 → 409 兜底；品牌为空的交叉引用行在前后端均被过滤，不得作为目录锚点。
+  - E2E 鉴权统一由 `tests/e2e/helpers/auth.ts` 按 `ADMIN_PWD → INITIAL_ADMIN_PASSWORD → 仓库 .env.prod/.env → 内置兜底` 解析并导出，10 个 spec 改用该导出；口令不入源码与日志。
+  - `IndexReplayWorker` 将「产品已删除」的孤儿 pending 行按主键直接删除并从 `toIndex` 摘除，与 Meili 成功/失败及 EF 变更跟踪解耦，避免双重删除并发异常且不让孤儿行污染重试计数。
+  - 清零全部既有编译/lint 警告：修正位置错误的 XML 注释（CS1587）、移除未使用导入/计算属性与多余闭合括号空格。
+理由:
+  - 此前手工建档仅折叠空格、保留连字符/斜杠，而 batch-lookup 按紧凑键匹配；输入 `PT23276MPG` 与既有交叉引用 `PT 23276 MPG`、`CR6003` 与 `CR60/03` 仅分隔符不同时仍能建出同号双产品（实测复现），属数据完整性缺陷。
+  - 用户要求系统可直接完美使用，不再把已知边界与警告留作待办；零配置凭据让本机与 CI 一致跑通真实登录 E2E，且不引入硬编码密钥。
+排除方案:
+  - 修改数据库生成列 `catalog.normalize_oem_no1` 定义: 需全量重建 48,733 行唯一键并处理既有 1 组碰撞，风险与影响面过大。
+  - 降低 `requireIsolatedMutationEnv` 安全闸门以让写入型 E2E 在本机非隔离库通过: 会失去对生产库的写入防护，拒绝。
+验证:
+  - 真实后端 10 项边界探针全 PASS（紧凑键交叉引用 409、紧凑键锚点 409、品牌空 400、并发同交叉号 1×201+1×409 且仅 1 条目录记录、标点锚点 201 且 catalog/legacy 均写紧凑键、无标点变体 409、批量查询 1 命中），另复跑既有 8 项真实后端探针全 PASS；所有测试数据按精确 ID 清理，基线 `48733 catalog / 10021 legacy / 0 pending / 0 deadletter` 前后一致。
+  - `IndexReplayWorker` 真机回归：注入孤儿 pending 被正常消费；注入畸形载荷行 `retry_count=1`、`last_error` 可读、worker 存活、死信 0。
+  - 门控：后端 `dotnet build` 0 警告 0 错误、`dotnet test --filter "Category!=Integration"` 781 passed；前端 `type-check` 0 error、`vitest` 44 files 420 passed 1 skipped、`build` 成功、`lint` 0 警告 0 error；Playwright 默认环境 244 passed（其余 9 项为隔离写入/空库安全闸门按设计拦截，27 项串行跳过），本次相关 5 例全 passed。
+关联文件: backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/src/SakuraFilter.Api/Services/IndexReplayWorker.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, frontend/src/api/index.ts, frontend/src/views/admin/AdminProductsView.vue, frontend/tests/e2e/helpers/auth.ts, frontend/tests/e2e/*.spec.ts

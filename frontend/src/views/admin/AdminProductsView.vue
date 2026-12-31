@@ -622,8 +622,6 @@ const batchTruncatedOrderCount = computed(() => {
   }
   return orders.size
 })
-const batchHitRows = computed(() => visibleBatchRows.value.filter((r) => r.hit))
-const batchMissRows = computed(() => visibleBatchRows.value.filter((r) => !r.hit))
 // WHY: 「移除」只从本次结果列表移出，客户移错时必须能按原顺序加回；仅操作本地 Set，不重新查询、不写库
 const removedBatchRows = computed(() => batchRows.value.filter((r) => batchRemovedKeys.value.has(batchRowKey(r))))
 // 大量移除时只渲染前 20 个逐行加回按钮，其余用「全部加回」，避免一次性创建上万个 DOM 节点
@@ -1160,7 +1158,7 @@ onBeforeUnmount(() => {
         </el-table-column>
         <el-table-column prop="oem2" label="OEM 2" width="120" show-overflow-tooltip>
           <template #default="{ row }">
-            <span :title="row.oem2 ? '' : t('admin.productsview.string.no_oem2_hint')" >{{ row.oem2 || '—' }}</span>
+            <span :title="row.oem2 ? '' : t('admin.productsview.string.no_oem2_hint')">{{ row.oem2 || '—' }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="type" :label="t('common.action.type')" width="100" show-overflow-tooltip />
@@ -1199,7 +1197,7 @@ onBeforeUnmount(() => {
         </el-table-column>
         <el-table-column prop="mediaModel" label="MediaModel" width="110" show-overflow-tooltip>
           <template #default="{ row }">
-            <span :title="row.mediaModel ? '' : t('admin.productsview.string.no_media_model_hint')" >{{ row.mediaModel || '—' }}</span>
+            <span :title="row.mediaModel ? '' : t('admin.productsview.string.no_media_model_hint')">{{ row.mediaModel || '—' }}</span>
           </template>
         </el-table-column>
         <el-table-column v-if="showAllColumns" prop="qtyPerCarton" :label="t('common.action.carton_per_pcs')" width="60" align="right" />

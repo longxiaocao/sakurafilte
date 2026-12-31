@@ -14,12 +14,12 @@
 //   cd frontend
 //   npx playwright test tests/e2e/real-optimistic-lock.spec.ts
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
+import { ADMIN_PWD } from './helpers/auth'
 import { requireIsolatedMutationEnv } from './helpers/isolated-env'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5175'
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:5148'
 const ADMIN_USER = process.env.ADMIN_USER || 'admin'
-const ADMIN_PWD = process.env.ADMIN_PWD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@2026'
 
 // 1x1 透明 PNG（目录图片上传校验需真实图片签名）
 const PIXEL_PNG = Buffer.from(

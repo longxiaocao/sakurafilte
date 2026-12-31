@@ -323,6 +323,32 @@ public class AdminOemCatalogEndpointsContractTests
         act.Should().Throw<ArgumentException>().WithMessage("请至少填写 OEM 2、MR.1 或一条交叉引用 OEM NO.3");
     }
 
+    [Theory]
+    [InlineData("PT 23276 MPG", "PT23276MPG")]
+    [InlineData("PT23276MPG", "PT23276MPG")]
+    [InlineData("pt-23276/mpg", "PT23276MPG")]
+    [InlineData("CR60/03", "CR6003")]
+    [InlineData("CR6003", "CR6003")]
+    [InlineData("  0h56617 ", "0H56617")]
+    // 覆盖: 手工建档紧凑键与 batch-lookup 归一化口径一致，分隔符变体不会建出同号双产品
+    public void CompactCatalogKey_MatchesBatchLookupNormalization(string raw, string expected)
+    {
+        AdminOemCatalogEndpoints.CompactCatalogKey(raw).Should().Be(expected);
+    }
+
+    [Fact]
+    public void ManualCatalogAnchor_RejectsXrefNo3WhenBrandBlank()
+    {
+        // 覆盖: 交叉引用品牌为空时该行不是有效数据，不得被当作目录锚点
+        var form = new ProductFormDto
+        {
+            CrossReferences = [new XrefInput(null, "", "PT 23276 MPG", null, 0, null, true)]
+        };
+
+        Action act = () => AdminOemCatalogEndpoints.ResolveManualCatalogAnchor(form);
+        act.Should().Throw<ArgumentException>().WithMessage("请至少填写 OEM 2、MR.1 或一条交叉引用 OEM NO.3");
+    }
+
     private static string FindRepoFile(params string[] parts)
     {
         var current = new DirectoryInfo(AppContext.BaseDirectory);

@@ -124,6 +124,7 @@ public class IndexReplayWorker : BackgroundService
         var toDelete = pending.Where(p => p.Operation == "delete").ToList();
 
         // 索引
+        var orphanPendingIds = new List<long>();
         if (toIndex.Count > 0)
         {
             try
@@ -181,18 +182,27 @@ public class IndexReplayWorker : BackgroundService
                         var product = products.FirstOrDefault(p => p.Id == pid);
                         if (product == null)
                         {
-                            // 产品已删除: 跳过 (不应重建, 但也不报错)
-                            db.SearchIndexPending.Remove(pendingRec);
+                            // 产品已删除: 记为孤儿条目，统一在下方按主键清理，不参与 Meili 重建
+                            orphanPendingIds.Add(pendingRec.Id);
                             continue;
                         }
                         var doc = await meili.BuildMr1DocumentAsync(product, ct);
                         fullDocs.Add(doc);
                     }
-                    // WHY: 此处不 SaveChanges —— 已标记删除的孤儿条目仍留在 toIndex 中,
-                    //   下方 RemoveRange(toIndex) 会再次将其标记为 Deleted; 若提前保存,
-                    //   第二次 SaveChanges 会因影响 0 行抛 DbUpdateConcurrencyException,
-                    //   进而使 UpdateRetryAsync 反复失败并阻塞整个补偿队列。
-                    //   统一在下方成功/失败分支后单次 SaveChanges 提交, 保持同一事务语义。
+                }
+
+                // WHY: 孤儿 pending（产品已删除）无论 Meili 是否可用都是无效待办；
+                //   按主键直接清理并从 toIndex 摘除，避免与下方 RemoveRange / UpdateRetryAsync
+                //   再次删除同一行而抛 DbUpdateConcurrencyException，保证 Meili 失败时重试批次纯净。
+                if (orphanPendingIds.Count > 0)
+                {
+                    await db.Database.ExecuteSqlInterpolatedAsync(
+                        $"DELETE FROM search_index_pending WHERE id = ANY({orphanPendingIds.ToArray()})", ct);
+                    foreach (var orphan in toIndex.Where(p => orphanPendingIds.Contains(p.Id)).ToList())
+                    {
+                        db.Entry(orphan).State = EntityState.Detached;
+                        toIndex.Remove(orphan);
+                    }
                 }
 
                 if (fullDocs.Count > 0)

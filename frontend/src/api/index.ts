@@ -10,7 +10,6 @@ import type {
   AdminSearchRequest,
   PageResp,
   ProductListItem,
-  ReindexResult,
   ReindexStatus,
   LoginResponse,
   AuthUser,
