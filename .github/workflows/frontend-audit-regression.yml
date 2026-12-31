@@ -86,6 +86,16 @@ jobs:
         shell: powershell
         run: '& "${{ github.workspace }}/scripts/verify-ps1-encoding.ps1"'
 
+      # Dead placeholder button / stale copy regression gate (ADR #86):
+      #   ADR #69 retired legacy product write endpoints but left a "新增产品"
+      #   button showing a stale "opens once OEM NO 1 anchoring is integrated"
+      #   toast. Runs on every push (zero-dependency Python + built-in self-test)
+      #   so no @click handler can regress into pure ElMessage.info/warning and
+      #   no locale can reintroduce future-tense placeholder wording.
+      - name: Verify no dead placeholder buttons or stale copy
+        shell: powershell
+        run: python scripts/verify-frontend-no-placeholder.py
+
       # 判定本次提交是否触及前端运行时: 决定要不要跑完整的 61 项只读审计。
       # WHY 走 GitHub API 而非本地 git:
       #   - runner 的 checkout 是浅克隆 (depth=1), 本地只有 1 个提交,

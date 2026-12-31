@@ -1567,3 +1567,13 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - `npm run type-check` 0 error、`npm run lint` 0 error（5 条既有 warning）；`npx vitest run` 43 files / 416 passed / 1 skipped（含 `catalog-write-boundary` ADR #85 守卫）。
   - 5176 门禁真实浏览器实测：登录 `/admin/products` 点击 `[data-testid="admin-new-product-btn"]` → 弹出「新建产品」表单（含「OEM 2 (必填)」），页面不含旧占位文案，0 页面错误。
 关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/catalog-write-boundary.test.ts
+
+#86 通用死按钮 / 过时占位措辞静态守卫接入 CI (2026-12-31)
+决策: 新增零依赖 Python 守卫 `scripts/verify-frontend-no-placeholder.py` 并接入 `frontend-audit-regression.yml`（位于 `Detect frontend changes` 之前，每次 push 必跑）：(1) 扫描 `frontend/src/**/*.vue` 所有 `@click` 绑定，内联表达式或具名函数体剥离注释/字符串后若只含 `ElMessage.info/warning`（+ `return`/`console.*`）即判死按钮；(2) 扫描 zh-CN / en-US 字符串字面量中的未来式占位措辞（接入后开放 / 待接入 / 尚未开放 / coming soon / pending integration 等），刻意不误报「暂不支持在此编辑」「暂不可用」等当前状态文案；(3) 内置 `--self-test` 正负样例，每次运行前先证明两类探测器仍有效，自检失败 exit 2 fail-closed（防 ADR #84 式守卫静默失效）。同步删除无引用的孤儿键 `p2_tag`（zh-CN「P2 待接入」/ en-US「P2 Pending」），新增 `frontend/tests/unit/placeholder-guard-contract.test.ts` 锁死守卫脚本与 CI 接入不被摘除。
+理由:
+  - ADR #85 修复的 `newProduct()` 占位提示暴露了一类系统性缺口：ADR #69 的契约守卫只检查旧端点下线、旧路由重定向与表单写入口，未检查「按钮点击是否真的有业务动作」，导致功能已上线而主按钮仍弹「尚未开放」并漏到客户面前。
+  - 全仓排查确认该模式无第二处，但仅靠一次性人工排查无法防回归；把「死按钮 + 过时占位措辞」变成秒级、零依赖、带自检的门禁，可从机制上封死此类低级问题再次进入生产。
+验证:
+  - 守卫自检通过（死按钮与占位措辞两类正例均触发、合法文案零误报），当前全仓 51 个 .vue / 225 处 @click 与双语字典 0 违规。
+  - `npm run type-check` 0 error、`npm run lint` 0 error（5 条既有 warning）、`npx vitest run` 44 files / 419 passed / 1 skipped；`verify-ps1-encoding.ps1` 31 files / 0 errors。
+关联文件: scripts/verify-frontend-no-placeholder.py, .github/workflows/frontend-audit-regression.yml, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/placeholder-guard-contract.test.ts, .ai/decisions.md

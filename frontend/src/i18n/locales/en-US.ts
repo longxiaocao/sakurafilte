@@ -275,7 +275,6 @@ export default {
         completed_only: 'Completed tasks only'
       },
       alert: {
-        p2_tag: 'P2 Pending',
         title: 'Alert System',
         description: 'Alert system (DingTalk / WeChat / Generic Webhook / WeChat MP) is now active.',
         planned_types: 'Alert types',

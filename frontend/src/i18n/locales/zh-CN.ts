@@ -279,7 +279,6 @@ export default {
         completed_only: '仅统计已完成任务'
       },
       alert: {
-        p2_tag: 'P2 待接入',
         title: '告警系统',
         description: '告警系统 (钉钉 / 微信 / 通用 Webhook / 微信公众号) 已接入。',
         planned_types: '告警类型',
