@@ -34,10 +34,14 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).toContain('batchRemoveHint')
   })
 
-  it('每行操作栏含添加对比、快捷添加与移除；移除仅从结果列表移出，绝不删产品', () => {
+  it('每行操作栏含添加对比、命中行编辑、未命中行快捷添加与移除；移除仅从结果列表移出，绝不删产品', () => {
     expect(admin).toContain('data-testid="batch-add-compare-btn"')
     expect(admin).toContain('addBatchRowToCompare')
     expect(admin).toContain('isBatchRowInCompare')
+    // 命中行「添加」改为复用下方产品列表的「编辑」功能
+    expect(admin).toContain('data-testid="batch-edit-btn"')
+    expect(admin).toContain('async function openBatchRowEdit')
+    expect(admin).toContain("t('common.edit')")
     expect(admin).toContain('data-testid="quick-add-btn"')
     expect(admin).toContain('data-testid="batch-remove-row-btn"')
     expect(admin).toContain('function removeBatchRow')
@@ -124,14 +128,17 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).toContain('data-testid="batch-clear-btn"')
   })
 
-  it('快捷新建复用完整产品表单并保持 MR.1 为空且不可编辑', () => {
+  it('快捷新建复用完整产品表单，MR.1 可编辑且与 OEM 2 二选一', () => {
     // 覆盖: AC-9 完整字段与图片在同一流程内；ADR #69 收口为仅嵌入模式且只写 catalog
+    // 覆盖: 本次迭代取消 OEM 2 必填、放开 MR.1，两者至少填一项
     const dialog = admin.slice(admin.indexOf('v-model="quickAddVisible"'))
     expect(dialog).toContain('<AdminProductFormView')
     expect(dialog).toContain(':initial-oem="quickAddSourceOem"')
     expect(dialog).not.toContain('embedded')
-    expect(form).toContain(':disabled="true"')
-    expect(form).toContain("t('admin.productformview.mr1_pending')")
+    expect(form).not.toContain(':disabled="true"')
+    expect(form).toContain("t('admin.productformview.mr1_optional')")
+    expect(form).toContain("t('admin.productformview.error.mr1_or_oem2_required')")
+    expect(form).toContain("!form.oem2?.trim() && !form.mr1?.trim()")
     // 图片槽位随完整表单一起提供（本地暂存 + 创建成功后上传 catalog），不另开页面
     expect(form).toContain('pendingPrimaryPreview')
     expect(form).toContain('pendingDetailPreviews')
@@ -142,8 +149,8 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     // 快捷添加必须写入正式目录 catalog（主列表/批量查询/公开搜索同源），不能只写 legacy products
     expect(form).toContain('oemCatalogApi.create(payload')
     expect(form).toContain('oemCatalogApi.uploadImage(anchor')
-    // 快捷添加界面只暴露 OEM 2，主锚点必须取界面可见值
-    expect(form).toContain('oemNo1: form.oem2')
+    // 快捷添加界面以 OEM 2 为优先锚点，OEM 2 留空时以 MR.1 为锚点
+    expect(form).toContain("oemNo1: form.oem2?.trim() || form.mr1?.trim() || ''")
     expect(form).not.toContain('::placeholder')
   })
 
@@ -232,5 +239,17 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     // 主列表操作列按钮不再换行截断
     expect(admin).toContain('class-name="admin-action-col"')
     expect(admin).toContain(':deep(.admin-action-col .cell)')
+  })
+
+  it('批量查询完毕后原地全屏展示结果，复用现有布局并可退出', () => {
+    // 覆盖: 本次迭代「查询完毕后直接全屏显示一个界面进行处理」，不另开页面增加认知负担
+    const searchBlock = admin.slice(admin.indexOf('async function doBatchSearch'), admin.indexOf('function clearBatch'))
+    expect(searchBlock).toContain('batchFullscreen.value = true')
+    expect(admin).toContain("'batch-fullscreen': batchFullscreen")
+    expect(admin).toContain('data-testid="batch-exit-fullscreen-btn"')
+    expect(admin).toContain("t('pub.batchExitFullscreen')")
+    expect(admin).toContain("window.addEventListener('keydown', onBatchFullscreenKeydown)")
+    expect(admin).toContain("window.removeEventListener('keydown', onBatchFullscreenKeydown)")
+    expect(admin).toContain('.batch-fullscreen {')
   })
 })

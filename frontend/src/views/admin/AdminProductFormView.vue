@@ -2,7 +2,8 @@
 // 后台产品管理「未匹配 OEM 快捷添加」专用表单（ADR #69 收口为仅嵌入模式）
 //   - 只写正式 OEM 目录 catalog（POST /api/admin/oem-catalog/products + 目录图片上传），
 //     不再调用旧 /api/admin/products 写端点，也不再承担 /admin/products/new、/admin/products/:id/edit 独立页面。
-//   - MR.1 尚未由客户定义：固定为空且禁用；主锚点取界面可见的 OEM 2（提交时覆盖 oemNo1）。
+//   - MR.1 与 OEM 2 二选一即可保存（客户三张源数据表均无这两列，不再强制 OEM 2）：
+//     优先取界面可见的 OEM 2 作目录锚点，OEM 2 为空时以 MR.1 作锚点（提交时写入 oemNo1）。
 //   - 图片先暂存本地预览，产品创建成功后按 OEM NO 1 上传到目录图片槽位（slot 1 主图，2-6 详情图）。
 //   - 保留既有 7 分区字段布局、7 字段 typeahead、体积自动计算与图片槽位能力。
 import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
@@ -89,11 +90,11 @@ const newXrefRow = () => ({ _uid: ++rowUidSeq, oemBrand: '', oemNo3: '' }) as an
 const newAppRow = () => ({ _uid: ++rowUidSeq, machineBrand: '', machineModel: '' }) as any
 const withUid = <T,>(item: T) => ({ _uid: ++rowUidSeq, ...item }) as any
 
-// V2 Task 1.1: MR.1 前端校验规则 (与后端 AdminProductService.ValidateForm 对齐)
-//   - pattern: 后端正则 ^[A-Za-z0-9]{1,10}$, 前端同口径
+// MR.1 前端校验规则 (与后端 AdminOemCatalogEndpoints.CreateManualCatalogProductAsync 对齐)
+//   - pattern: 后端正则 ^[A-Za-z0-9_-]{1,10}$, 前端同口径
 //   - max 10: maxlength 属性已限制, rules 兜底防止粘贴超长
 const mr1Rules = [
-  { pattern: /^[A-Za-z0-9]{1,10}$/, message: t('admin.productformview.error.mr1_format'), trigger: 'blur' }
+  { pattern: /^[A-Za-z0-9_-]{1,10}$/, message: t('admin.productformview.error.mr1_format'), trigger: 'blur' }
 ]
 
 // V2 Task 1.1: el-form ref, save 前调 validate() 触发 rules 校验
@@ -144,7 +145,7 @@ watch(cartonVolume, (v) => {
 })
 
 async function save() {
-  // 提交前触发 el-form validate；MR.1 固定禁用且为空，填写时校验格式
+  // 提交前触发 el-form validate；MR.1 与 OEM 2 二选一，填写 MR.1 时校验格式
   //   WHY: rules trigger='blur' 在用户未离开输入框直接点保存时不触发, 需显式 validate
   if (formRef.value) {
     try {
@@ -153,6 +154,11 @@ async function save() {
       ElMessage.error(t('admin.productformview.error.validation_failed'))
       return
     }
+  }
+  // WHY: 客户三张源数据表均无 MR.1 与 OEM 2，取消 OEM 2 强制后改为两者至少填一项
+  if (!form.oem2?.trim() && !form.mr1?.trim()) {
+    ElMessage.error(t('admin.productformview.error.mr1_or_oem2_required'))
+    return
   }
   saving.value = true
   try {
@@ -169,9 +175,9 @@ async function save() {
     )
     const payload = {
       ...form,
-      // 快捷添加界面只显示「OEM 2 (必填)」，主锚点 OEM NO 1 以界面可见值为准，
+      // MR.1 与 OEM 2 二选一：优先以 OEM 2 为目录锚点，OEM 2 留空时以 MR.1 为锚点，
       // 否则客户在弹窗里改正编号后仍按原始粘贴值落库。
-      oemNo1: form.oem2,
+      oemNo1: form.oem2?.trim() || form.mr1?.trim() || '',
       crossReferences: validXrefs,
       machineApplications: validApps
     }
@@ -386,17 +392,16 @@ onBeforeUnmount(() => {
               <el-autocomplete v-model="form.type" :fetch-suggestions="queryType"
                 placeholder="hydraulic/air/fuel/oil/cabin/separator/breather/process/accessory/others" clearable size="small" :trigger-on-focus="true" :debounce="200" />
             </el-form-item>
-            <!-- V2 Task 1.1: MR.1 输入校验 (与后端 AdminProductService.ValidateForm 对齐)
+            <!-- MR.1 输入校验 (与后端 AdminOemCatalogEndpoints.CreateManualCatalogProductAsync 对齐)
                  - maxlength=10: 防止超长 (后端 PG 22001 + ArgumentException 双兜底)
-                 - pattern=[A-Za-z0-9]{1,10}: 前端拦截非法字符, 与后端正则 ^[A-Za-z0-9]{1,10}$ 一致
-                 - ADR #69: 快捷添加流程 MR.1 固定为空且禁用（待客户定义） -->
+                 - pattern=[A-Za-z0-9_-]{1,10}: 前端拦截非法字符, 与后端正则一致
+                 - MR.1 与 OEM 2 二选一：放开 MR.1 输入，不再强制 OEM 2 -->
             <el-form-item label="MR.1" prop="mr1" :rules="mr1Rules">
               <el-input
                 v-model="form.mr1"
                 maxlength="10"
-                pattern="[A-Za-z0-9]{1,10}"
-                :disabled="true"
-                :placeholder="t('admin.productformview.mr1_pending')"
+                pattern="[A-Za-z0-9_-]{1,10}"
+                :placeholder="t('admin.productformview.mr1_optional')"
                 show-word-limit
               />
             </el-form-item>

@@ -456,6 +456,13 @@ async function saveCatalogEdit() {
     catalogEditOpen.value = false
     ElMessage.success(t('admin.productsview.string.cat_override_saved'))
     await load()
+    // 批量结果与主列表同源：编辑保存后同步刷新结果行，保留已移除集合与全屏状态
+    if (batchTotal.value > 0 && batchInput.value.trim()) {
+      const oems = batchInput.value.split(/[\t\n,;]+/).map((s) => s.trim()).filter(Boolean)
+      const removedSnapshot = batchRemovedKeys.value
+      await runBatchLookup(oems)
+      batchRemovedKeys.value = removedSnapshot
+    }
   } catch (error: any) {
     if (error?.response?.status === 409 || error?.response?.data?.code === 'CATALOG_OVERRIDE_CONFLICT') {
       ElMessage.error(t('admin.productsview.string.cat_override_conflict'))
@@ -548,6 +555,8 @@ function batchCompare() {
 // ===== 批量粘贴 OEM 查询（从公开 Product 页迁移到后台产品管理页）=====
 //   WHY: 客户在后台管理产品时批量核对 OEM 是否存在，命中可直接定位到列表，未命中可快捷补录。
 const batchDialogOpen = ref(false)
+// WHY: 客户要求查询完毕后在当前界面原地全屏处理结果，避免另开页面增加认知负担
+const batchFullscreen = ref(false)
 const batchInput = ref('')
 const batchLoading = ref(false)
 const batchError = ref('')
@@ -709,7 +718,22 @@ async function doBatchSearch() {
   const oems = batchInput.value.split(/[\t\n,;]+/).map((s) => s.trim()).filter(Boolean)
   if (oems.length === 0) { ElMessage.warning(t('pub.batchPasteRequired')); return }
   await runBatchLookup(oems)
-  if (!batchError.value && !batchCancelled.value) batchDialogOpen.value = false
+  if (!batchError.value && !batchCancelled.value) {
+    batchDialogOpen.value = false
+    batchFullscreen.value = true
+  }
+}
+
+function exitBatchFullscreen() {
+  batchFullscreen.value = false
+}
+
+// Esc 退出全屏；抽屉/弹窗打开时交给 Element Plus 处理，避免一次按键同时关闭两层
+function onBatchFullscreenKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && batchFullscreen.value
+    && !catalogEditOpen.value && !batchDetailOpen.value && !quickAddVisible.value) {
+    batchFullscreen.value = false
+  }
 }
 
 function clearBatch() {
@@ -718,6 +742,7 @@ function clearBatch() {
   batchRemovedKeys.value = new Set()
   batchError.value = ''
   batchTotal.value = 0; batchHits.value = 0; batchMiss.value = 0; batchElapsedMs.value = 0
+  batchFullscreen.value = false
 }
 
 // 仅从本次结果列表移出该行，方便客户筛选/对比；不调用任何删除产品接口
@@ -805,6 +830,13 @@ function openQuickAdd(row: BatchLookupRow) {
   quickAddVisible.value = true
 }
 
+// WHY: 客户确认「添加改成下面的编辑」——批量结果操作列改为复用产品管理列表的编辑入口，
+//   直接以 OEM NO 1 锚点打开目录编辑抽屉，不再走新建/快捷添加流程。
+async function openBatchRowEdit(row: BatchLookupRow) {
+  if (!row.hit || !row.oemNo1) return
+  await editProduct({ isCatalog: true, oemNoDisplay: row.oemNo1 } as ProductListItem)
+}
+
 async function onFullProductSaved() {
   quickAddVisible.value = false
   await doBatchSearch()
@@ -854,6 +886,7 @@ function onSizeChange(s: number) {
 }
 
 onMounted(() => {
+  window.addEventListener('keydown', onBatchFullscreenKeydown)
   if (restoredReturnState) {
     // 同步恢复输入框与请求条件后，先恢复原列表；接着重建前进历史，使详情页的“返回”仍可用。
     void router.replace('/admin/products').then(load)
@@ -864,6 +897,7 @@ onMounted(() => {
 
 // P2-8.1: 组件卸载时取消未完成的列表请求, 防止内存泄漏与卸载后状态写入
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onBatchFullscreenKeydown)
   loadAbort?.abort()
 })
 </script>
@@ -908,13 +942,14 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 批量粘贴 / 搜索逐行明细（客户确认范例样式）：按粘贴顺序逐行平铺完整产品明细 + 每行独立操作 -->
-    <section v-if="batchTotal > 0 || batchLoading || batchError" class="hairline p-3 mb-3" data-testid="batch-results-section">
+    <section v-if="batchTotal > 0 || batchLoading || batchError" :class="['hairline p-3 mb-3', { 'batch-fullscreen': batchFullscreen }]" data-testid="batch-results-section">
       <div class="flex items-center justify-between mb-2">
         <div>
           <h2 class="text-sm font-medium leading-tight">{{ t('pub.batchTitle') }}</h2>
           <span v-if="batchTotal > 0" class="text-xs leading-tight text-muted">{{ t('pub.batchSummary', { total: batchTotal, hit: batchHits, miss: batchMiss, ms: batchElapsedMs }) }}</span>
         </div>
         <div class="flex items-center gap-2">
+          <el-button v-if="batchFullscreen" size="small" data-testid="batch-exit-fullscreen-btn" @click="exitBatchFullscreen">{{ t('pub.batchExitFullscreen') }}</el-button>
           <el-button size="small" data-testid="batch-clear-btn" @click="clearBatch">{{ t('pub.clearBatch') }}</el-button>
           <el-button size="small" @click="openBatchPaste">{{ t('pub.batchRetry') }}</el-button>
         </div>
@@ -950,7 +985,8 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="batchTotal > 0" class="overflow-x-auto" data-testid="batch-hit-section">
-        <el-table :data="renderedBatchRows" size="small" border data-testid="batch-rows-table" max-height="480"
+        <el-table :data="renderedBatchRows" size="small" border data-testid="batch-rows-table"
+          :max-height="batchFullscreen ? 'calc(100vh - 240px)' : 480"
           :row-class-name="batchRowClassName">
           <!-- 列宽按客户确认范例收紧，使 MEDIA / MEDIA MODEL / 状态 / 操作在 1440px+ 宽屏完整可见 -->
           <el-table-column :label="t('pub.batchOrder')" width="44" align="center">
@@ -1002,7 +1038,7 @@ onBeforeUnmount(() => {
                   <el-button size="small" link :type="isBatchRowInCompare(row) ? 'success' : 'primary'" data-testid="batch-add-compare-btn" @click.stop="addBatchRowToCompare(row)">
                     {{ isBatchRowInCompare(row) ? t('pub.batchAddedCompare') : t('pub.batchAddCompare') }}
                   </el-button>
-                  <el-button size="small" link type="primary" @click.stop="openQuickAdd(row)">{{ t('pub.batchAdd') }}</el-button>
+                  <el-button size="small" link type="primary" data-testid="batch-edit-btn" @click.stop="openBatchRowEdit(row)">{{ t('common.edit') }}</el-button>
                 </template>
                 <el-button v-else class="quick-add-btn" type="primary" size="small" data-testid="quick-add-btn" @click.stop="openQuickAdd(row)">{{ t('pub.quickAdd') }}</el-button>
                 <el-button size="small" link type="danger" data-testid="batch-remove-row-btn" @click.stop="removeBatchRow(row)">{{ t('pub.batchRemove') }}</el-button>
@@ -1498,6 +1534,17 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 查询完毕后原地全屏展示结果：复用当前结果区布局，不另开页面增加认知负担 */
+.batch-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  overflow-y: auto;
+  background: var(--color-bg);
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+}
 /* 主列表操作列：首行含「查看全部配对 / 查看 / 编辑」多个按钮，禁止换行避免文本被列宽裁剪 */
 :deep(.admin-action-col .cell) {
   white-space: nowrap;

@@ -875,9 +875,10 @@ export default {
       error: {
         data_has_been_modified_by: '数据已被其他管理员修改, 请刷新后重试',
         product_already_exists_please: '产品已存在, 请检查 OEM 号',
-        mr1_format: 'MR.1 必须为 1-10 位字母+数字',
+        mr1_or_oem2_required: 'MR.1 与 OEM 2 至少填写一项',
+        mr1_format: 'MR.1 必须为 1-10 位字母/数字/下划线/连字符',
         load_failed: '产品加载失败',
-        validation_failed: '表单校验未通过，请检查 OEM NO 1 和 MR.1 格式',
+        validation_failed: '表单校验未通过，请检查 MR.1 格式或必填项',
         oem_no1_missing: 'OEM NO 1 缺失，无法上传图片',
         slot_out_of_range: '详情图 slot 必须在 2-6 之间 (当前 {slot})',
         image_upload_failed: '产品已创建，但图片上传失败，请在目录编辑抽屉中重试',
@@ -889,7 +890,7 @@ export default {
 
 
 
-        oem_required: 'OEM 2 (必填)',
+        oem_required: 'OEM 2',
 
         remark: '备注',
 
@@ -974,7 +975,7 @@ export default {
         select_oem3_first: '请先选择主图关联的 OEM 3',
       },
       mr1_pending: '待客户定义，当前流程不填写',
-      mr1_optional: '可选，1-10 位字母+数字',
+      mr1_optional: '可选，1-10 位字母/数字/下划线/连字符',
       raw_hint_ratio: '原始值，如 1/2',
       raw_hint_na: '原始值，如 N/A',
       raw_hint_bar: '原始值，如 1.2 bar',
@@ -2172,6 +2173,7 @@ export default {
     batchAddCompare: '＋ 添加对比',
     batchAddedCompare: '✓ 已加入对比',
     batchAdd: '添加',
+    batchExitFullscreen: '退出全屏',
     batchRemove: '移除',
     batchRemoveHint: '⚠️ 关于「移除」：「移除」不是删除产品，只是把这一行从本次结果列表中移出，方便筛选、对比产品；数据库中的产品数据不受任何影响。',
     batchRowRemoved: '已从本次结果列表移出该行（产品未删除）',

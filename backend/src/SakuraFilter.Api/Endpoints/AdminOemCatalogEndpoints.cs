@@ -1074,8 +1074,7 @@ public static class AdminOemCatalogEndpoints
     private static async Task<ManualCatalogProductCreated> CreateManualCatalogProductAsync(
         ProductFormDto form, HttpContext context, NpgsqlDataSource dataSource, CancellationToken ct)
     {
-        var rawAnchor = string.IsNullOrWhiteSpace(form.OemNo1) ? form.Oem2 : form.OemNo1;
-        var display = StagingKeyNormalizer.NormalizeOemNo1(rawAnchor) ?? throw new ArgumentException("OEM NO 1 必填");
+        var display = ResolveManualCatalogAnchor(form);
         CheckMaxLength("OEM NO 1", display, 50);
         var oemKey = Regex.Replace(display, @"\s+", "");
 
@@ -1295,7 +1294,7 @@ public static class AdminOemCatalogEndpoints
 
         // 同步写入 legacy products/xrefs/apps：公开旧搜索、SEO SSR 详情页与 sitemap 仍读取 legacy 表，
         // 只写 catalog 会导致新加产品在直接打开详情 URL 时 404。同一事务保证两套存储一致。
-        var legacyDisplay = rawAnchor!.Trim();
+        var legacyDisplay = display;
         var legacyNormalized = Regex.Replace(legacyDisplay.ToUpperInvariant(), @"\s+", " ");
         long legacyProductId;
         await using (var insertLegacy = new NpgsqlCommand("""
@@ -1550,6 +1549,20 @@ public static class AdminOemCatalogEndpoints
         if (string.IsNullOrWhiteSpace(value)) return null;
         var normalized = new string(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
         return normalized.Length == 0 ? null : normalized;
+    }
+
+    /// <summary>
+    /// 解析手工新建产品的 catalog 锚点。
+    /// WHY: 客户三张源数据表均无 MR.1 与 OEM 2；按需求两者至少填一项、不互斥，
+    ///   OEM 2 优先作为锚点，OEM 2 留空时以 MR.1 兜底，两者皆空时明确提示二选一。
+    /// </summary>
+    public static string ResolveManualCatalogAnchor(ProductFormDto form)
+    {
+        var rawAnchor = !string.IsNullOrWhiteSpace(form.OemNo1) ? form.OemNo1
+            : !string.IsNullOrWhiteSpace(form.Oem2) ? form.Oem2
+            : form.Mr1;
+        return StagingKeyNormalizer.NormalizeOemNo1(rawAnchor)
+            ?? throw new ArgumentException("MR.1 与 OEM 2 至少填写一项");
     }
 
     /// <summary>

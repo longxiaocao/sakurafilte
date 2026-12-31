@@ -90,11 +90,12 @@ test.describe('批量粘贴结果', () => {
     await page.getByTestId('quick-add-btn').click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
-    const oemInput = dialog.getByRole('textbox', { name: 'OEM 2 (必填)' })
+    const oemInput = dialog.getByRole('textbox', { name: 'OEM 2' })
     await expect(oemInput).toHaveValue('ZZZ99999')
     const mr1Input = dialog.getByRole('textbox', { name: 'MR.1' })
     await expect(mr1Input).toHaveValue('')
-    await expect(mr1Input).toBeDisabled()
+    // 放开 MR.1 输入，与 OEM 2 二选一即可保存
+    await expect(mr1Input).toBeEnabled()
     // 完整表单自带图片槽位，无需跳转页面
     await expect(dialog.getByText(/图片/).first()).toBeVisible()
 

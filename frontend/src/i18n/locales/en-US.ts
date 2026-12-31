@@ -870,9 +870,10 @@ export default {
       error: {
         data_has_been_modified_by: 'Data has been modified by another admin, Please refresh and retry',
         product_already_exists_please: 'Product already exists, Please check the OEM number',
-        mr1_format: 'MR.1 must be 1-10 alphanumeric characters',
+        mr1_or_oem2_required: 'Fill in either MR.1 or OEM 2',
+        mr1_format: 'MR.1 must be 1-10 letters/digits/underscores/hyphens',
         load_failed: 'Failed to load product',
-        validation_failed: 'Form validation failed. Check OEM NO 1 and MR.1 format',
+        validation_failed: 'Form validation failed. Check MR.1 format or required fields',
         oem_no1_missing: 'OEM NO 1 is missing; cannot upload image',
         slot_out_of_range: 'Detail image slot must be between 2 and 6 (current {slot})',
         image_upload_failed: 'Product created, but image upload failed; retry in the catalog edit drawer',
@@ -884,7 +885,7 @@ export default {
 
 
 
-        oem_required: 'OEM 2 (Required)',
+        oem_required: 'OEM 2',
 
         remark: 'Remark',
 
@@ -969,7 +970,7 @@ export default {
         select_oem3_first: 'Select the OEM 3 linked to the main image first',
       },
       mr1_pending: 'To be defined by the customer; not filled in this flow',
-      mr1_optional: 'Optional, 1-10 alphanumeric characters',
+      mr1_optional: 'Optional, 1-10 letters/digits/underscores/hyphens',
       raw_hint_ratio: 'Raw value, e.g. 1/2',
       raw_hint_na: 'Raw value, e.g. N/A',
       raw_hint_bar: 'Raw value, e.g. 1.2 bar',
@@ -2161,6 +2162,7 @@ export default {
     batchAddCompare: '+ Add to compare',
     batchAddedCompare: 'In compare',
     batchAdd: 'Add',
+    batchExitFullscreen: 'Exit fullscreen',
     batchRemove: 'Remove',
     batchRemoveHint: 'Note: "Remove" does NOT delete the product. It only hides this row from the current result list to help you filter and compare products; product data in the database is untouched.',
     batchRowRemoved: 'Row removed from the result list (product not deleted)',

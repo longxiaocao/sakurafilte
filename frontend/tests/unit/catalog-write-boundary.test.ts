@@ -32,8 +32,8 @@ describe('catalog 单一真相源写边界（收口守卫）', () => {
     // 表单组件：只调目录创建/上传，不再引用旧写 API、旧图片 API 或编辑态
     expect(formView).toContain('await oemCatalogApi.create(payload, \'admin\')')
     expect(formView).toContain('await oemCatalogApi.uploadImage(anchor')
-    // 以界面可见的 OEM 2 作为主锚点，避免改号后仍按原粘贴值落库
-    expect(formView).toContain('oemNo1: form.oem2')
+    // 以界面可见的 OEM 2 为优先锚点，留空时以 MR.1 为锚点，避免改号后仍按原粘贴值落库
+    expect(formView).toContain("oemNo1: form.oem2?.trim() || form.mr1?.trim() || ''")
     expect(formView).toContain('validXrefs')
     expect(formView).not.toContain('adminProductApi')
     expect(formView).not.toContain('imageApi')

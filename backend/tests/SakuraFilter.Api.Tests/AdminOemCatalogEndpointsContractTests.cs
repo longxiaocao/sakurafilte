@@ -1,5 +1,6 @@
 using FluentAssertions;
 using SakuraFilter.Api.Endpoints;
+using SakuraFilter.Core.DTOs;
 using Xunit;
 
 namespace SakuraFilter.Api.Tests;
@@ -270,6 +271,33 @@ public class AdminOemCatalogEndpointsContractTests
         var publicCtrl = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Controllers", "PublicSearchController.cs"));
         publicCtrl.Should().Contain("[HttpPost(\"batch-oem\")]");
         publicCtrl.Should().Contain("xref+display+oem2 三段");
+    }
+
+    [Theory]
+    [InlineData("0H56617", "OEM-2", "MR00001", "0H56617")]
+    [InlineData(null, "OEM-2", "MR00001", "OEM-2")]
+    [InlineData(null, "", "MR00001", "MR00001")]
+    [InlineData(null, "  ", " mr00001 ", "MR00001")]
+    [InlineData(null, "OEM-2", null, "OEM-2")]
+    [InlineData("  0H56617  ", null, null, "0H56617")]
+    // 覆盖: 本次迭代「取消 OEM 2 必填，MR.1 与 OEM 2 至少填一项、不互斥」
+    public void ManualCatalogAnchor_PrefersOem2ThenFallsBackToMr1(string? oemNo1, string? oem2, string? mr1, string expected)
+    {
+        var form = new ProductFormDto { OemNo1 = oemNo1, Oem2 = oem2 ?? "", Mr1 = mr1 };
+
+        AdminOemCatalogEndpoints.ResolveManualCatalogAnchor(form).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData("", "   ", "\t")]
+    // 覆盖: MR.1 与 OEM 2 皆空时返回明确二选一提示，而非旧的「OEM NO 1 必填」
+    public void ManualCatalogAnchor_RejectsWhenAllAnchorsBlank(string? oemNo1, string? oem2, string? mr1)
+    {
+        var form = new ProductFormDto { OemNo1 = oemNo1, Oem2 = oem2 ?? "", Mr1 = mr1 };
+
+        Action act = () => AdminOemCatalogEndpoints.ResolveManualCatalogAnchor(form);
+        act.Should().Throw<ArgumentException>().WithMessage("MR.1 与 OEM 2 至少填写一项");
     }
 
     private static string FindRepoFile(params string[] parts)

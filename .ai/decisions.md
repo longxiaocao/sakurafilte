@@ -1578,3 +1578,25 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 首次 CI 实测发现自托管 runner 服务 PATH 无 `python`（只命中 Microsoft Store 别名），已按 ci.yml/e2e.yml 惯例在守卫前补 `actions/setup-python@v5`（3.12）修复，复验通过。
   - `npm run type-check` 0 error、`npm run lint` 0 error（5 条既有 warning）、`npx vitest run` 44 files / 419 passed / 1 skipped；`verify-ps1-encoding.ps1` 31 files / 0 errors。
 关联文件: scripts/verify-frontend-no-placeholder.py, .github/workflows/frontend-audit-regression.yml, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/placeholder-guard-contract.test.ts, .ai/decisions.md
+
+#87 降低后台录入成本：MR.1/OEM 2 二选一、批量行复用目录编辑抽屉、结果原地全屏 (2026-12-31)
+决策:
+  - 新建产品表单（`/admin/products` → 新建产品 / 批量结果未命中行快捷添加）取消「OEM 2 (必填)」标识，放开 MR.1 输入；MR.1 与 OEM 2 至少填一项、不互斥、可都填，格式沿用 `^[A-Za-z0-9_-]{1,10}$`。
+  - 锚点优先级统一为 `OemNo1 → Oem2 → Mr1`，两端共用一个解析函数 `AdminOemCatalogEndpoints.ResolveManualCatalogAnchor`；皆空时返回「MR.1 与 OEM 2 至少填写一项」，不再抛「OEM NO 1 必填」。
+  - 批量粘贴结果命中行操作由「添加」改为「编辑」（`data-testid="batch-edit-btn"`），直接复用产品管理列表的 `editProduct()` 打开 `catalog-edit-drawer`；未命中行保留「＋快捷添加」（新建语义），「移除」仍只从本次结果列表移出。
+  - 批量查询成功后不新开路由，在当前 `/admin/products` 界面将结果区切换为 `batch-fullscreen` 固定覆盖层，提供「退出全屏」与 Esc；抽屉打开时 Esc 优先由 Element Plus 处理。编辑保存后同步刷新批量结果并保留 `batchRemovedKeys` 与全屏状态。
+理由:
+  - 客户三张 8/27 源 Excel 均无 MR.1 与 OEM 2 列（`OEM NUMBER0827.xlsx` / `data0827.xlsx` / `dataa0827.xlsx`）；同时必填是开发期按内部主键模型引入的约束，不是客户需求，直接构成录入障碍。`新思路.xlsx` 以 `OEM NO.2` 作主号列，`更新思路.xlsx` / `项目规划V2.xlsx` 说明 MR.1 前期由 OEM 2 汇编，二者不应强制同时出现。
+  - 批量粘贴结果与主列表同源 catalog；命中行改为行级编辑可消除「先添加再进列表找编辑」的重复操作，也避免新增第二条写路径。
+  - 用户明确偏好当前界面全屏（另开页面增加认知负担），复用既有结果布局可保持视觉与操作习惯一致。
+排除方案:
+  - 保留 OEM 2 必填、仅放宽 MR.1: 客户源数据无该列，仍会阻断录入。
+  - MR.1 与 OEM 2 严格互斥（2 选 1 且不能都填）: 与历史汇编关系及已存在的双填数据冲突，且无需求依据。
+  - 新建独立全屏路由承载批量结果: 用户明确反对另开界面增加认知负担，且会复制粘贴结果表布局。
+  - 未命中行也改为「编辑」: 语义错误，未命中意味着目录中不存在该产品，应为新建补录。
+验证:
+  - 前端 `npm run type-check` 0 error、`npx vitest run` 44 files / 420 passed / 1 skipped、`npm run build` 成功、`npm run lint` 0 error（5 条既有 warning）。
+  - 后端 `dotnet build SakuraFilter.sln` 0 error（1 条既有 CS1587 warning）、`dotnet test --filter "Category!=Integration"` 773 passed / 0 failed（含本次新增 8 条锚点 Theory 用例）。
+  - Playwright `admin-record-cost-flow.spec.ts` + `public-batch-results.spec.ts` + `oem-catalog-images.spec.ts` 共 4 passed；诊断中出现的 Element Plus `unregisterPane` 报错已定位为 E2E mock 将图片列表契约误写为 `{ items: [] }`（正确为数组），修正 mock 后消失，非业务缺陷。
+  - `/health/live` 返回 200 `{"status":"alive"}`；未对客户目录执行真实写操作，真实 POST 建单路径未做端到端写库实测。
+关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/views/admin/AdminProductFormView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs, frontend/tests/unit/aggregate-batch-view-contract.test.ts, frontend/tests/unit/catalog-write-boundary.test.ts, frontend/tests/e2e/admin-record-cost-flow.spec.ts, frontend/tests/e2e/public-batch-results.spec.ts
