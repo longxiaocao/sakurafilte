@@ -224,6 +224,22 @@ export interface OemCatalogCompareItem {
   type: string | null
   mr1: string | null
   oem2: string | null
+  /** 公开对比与详情同口径的补充字段（旧端点/管理端可能不返回，保持可选） */
+  productName2?: string | null
+  remark?: string | null
+  noCheckValves?: number | null
+  noBypassValves?: number | null
+  bypassValveLr?: number | null
+  bypassValveHr?: number | null
+  bypassPressure?: number | null
+  collapsePressureBar?: number | null
+  tempRange?: string | null
+  qtyPerCarton?: number | null
+  weightKgs?: number | null
+  cartonLengthMm?: number | null
+  cartonWidthMm?: number | null
+  cartonHeightMm?: number | null
+  volumePerCartonM3?: number | null
   d1Mm: number | null; d2Mm: number | null; d3Mm: number | null; d4Mm: number | null
   h1Mm: number | null; h2Mm: number | null; h3Mm: number | null; h4Mm: number | null
   d7Thread: string | null

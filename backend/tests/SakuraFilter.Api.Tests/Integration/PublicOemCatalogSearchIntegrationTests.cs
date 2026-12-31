@@ -275,6 +275,21 @@ public sealed class PublicOemCatalogSearchIntegrationTests
                 body.RootElement.GetProperty("noCheckValves").GetInt32().Should().Be(2);
             }
 
+            // 1.1) 无覆盖时对比端点也必须按别名读到历史规格键（公开对比浮层与详情同源）
+            using (var legacyCompare = await client.GetAsync(
+                $"/api/public/oem-catalog/compare?oemNo1={Uri.EscapeDataString(display)}"))
+            {
+                legacyCompare.StatusCode.Should().Be(HttpStatusCode.OK);
+                using var body = JsonDocument.Parse(await legacyCompare.Content.ReadAsStringAsync());
+                var item = body.RootElement.GetProperty("items").EnumerateArray().Single();
+                item.GetProperty("d1Mm").GetDecimal().Should().Be(99.0m);
+                item.GetProperty("tempRange").GetString().Should().Be("-30 - +100°C");
+                item.GetProperty("collapsePressureBar").GetDecimal().Should().Be(10m);
+                item.GetProperty("bypassValveLr").GetDecimal().Should().Be(1.5m);
+                item.GetProperty("bypassValveHr").GetDecimal().Should().Be(2.0m);
+                item.GetProperty("noCheckValves").GetInt32().Should().Be(2);
+            }
+
             // 2) 写入人工覆盖（oem2/remark/新键名规格）+ 生效 MR.1 映射
             await using (var connection = new NpgsqlConnection(connectionString))
             {
@@ -333,6 +348,14 @@ public sealed class PublicOemCatalogSearchIntegrationTests
                 item.GetProperty("oem2").GetString().Should().Be(oem2);
                 // 历史 spec 值 "99.0 mm" 不能被纯 decimal.TryParse 丢成 null
                 item.GetProperty("d1Mm").GetDecimal().Should().Be(99.0m);
+                item.GetProperty("productName2").GetString().Should().Be("Name 2");
+                item.GetProperty("remark").GetString().Should().Be("manual remark");
+                item.GetProperty("tempRange").GetString().Should().Be("-20 - +90°C");
+                item.GetProperty("collapsePressureBar").GetDecimal().Should().Be(12m);
+                item.GetProperty("bypassValveLr").GetDecimal().Should().Be(2.5m);
+                item.GetProperty("noCheckValves").GetInt32().Should().Be(3);
+                item.GetProperty("qtyPerCarton").GetInt32().Should().Be(10);
+                item.GetProperty("weightKgs").GetDecimal().Should().Be(1.2m);
             }
         }
         finally

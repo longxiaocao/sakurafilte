@@ -69,6 +69,26 @@ public sealed class PublicOemCatalogEndpointsContractTests
         source.Should().Contain("SpecNumberAny(specs, \"d1\")");
     }
 
+    // 🔧 fix(2027-01-01): 公开对比浮层展示的规格字段与详情页同源；此前对比端点未返回
+    //   旁通/耐压/温度/包装等字段，且前端映射漏 oem2 → 浮层永远显示「—」。
+    [Fact]
+    public void PublicCatalogCompareReturnsSameSpecFieldsAsDetail()
+    {
+        var source = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "PublicOemCatalogEndpoints.cs"));
+
+        static int CountOf(string text, string value)
+            => System.Text.RegularExpressions.Regex.Matches(text, System.Text.RegularExpressions.Regex.Escape(value)).Count;
+
+        CountOf(source, "SpecNumberAny(specs, \"collapse_pressure_bar\", \"δ_collapse_pressure\")").Should().BeGreaterOrEqualTo(2);
+        CountOf(source, "SpecTextAny(specs, \"temp_range\", \"temperature_range\")").Should().BeGreaterOrEqualTo(2);
+        CountOf(source, "SpecNumberAny(specs, \"bypass_valve_lr\", \"bypass_valve_setting_lr\")").Should().BeGreaterOrEqualTo(2);
+        CountOf(source, "SpecIntAny(specs, \"no_check_valves\")").Should().BeGreaterOrEqualTo(2);
+        CountOf(source, "SpecNumberAny(specs, \"volume_per_carton_m3\")").Should().BeGreaterOrEqualTo(2);
+        CountOf(source, "SpecNumberAny(specs, \"weight_kgs\")").Should().BeGreaterOrEqualTo(2);
+        source.Should().Contain("productName2 = reader.IsDBNull(11)");
+        source.Should().Contain("remark = reader.IsDBNull(12)");
+    }
+
     // 🔧 fix(2026-12-31): 公开详情页字段曾写死 null + 历史规格键名不识别 → 有数据却显示「—」。
     [Fact]
     public void PublicCatalogDetailReadsOverrideSpecAliasesAndRealOem2()

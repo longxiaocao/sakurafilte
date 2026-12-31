@@ -107,4 +107,63 @@ describe('useCompareStore 新旧目录比较身份隔离', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(store.catalogState.products.map((item) => item.oemNoDisplay)).toEqual(['SECOND-2'])
   })
+
+  it('目录对比映射接口返回的 OEM 2 与旁通/耐压/温度/包装字段（避免浮层显示「—」）', async () => {
+    compareCatalog.mockResolvedValueOnce({
+      count: 1,
+      items: [{
+        catalogId: 9,
+        oemNo1: 'SL5678',
+        oemNo1Display: 'SL 5678',
+        productName1: 'Catalog filter',
+        productName2: 'Second name',
+        type: 'Spin-on',
+        mr1: 'M123',
+        oem2: 'ALT 5678',
+        remark: 'compare remark',
+        noCheckValves: 1,
+        noBypassValves: 2,
+        bypassValveLr: 1.5,
+        bypassValveHr: 2.5,
+        bypassPressure: 3,
+        collapsePressureBar: 10,
+        tempRange: '-30 - +100°C',
+        qtyPerCarton: 10,
+        weightKgs: 1.2,
+        cartonLengthMm: 120,
+        cartonWidthMm: 80,
+        cartonHeightMm: 60,
+        volumePerCartonM3: 0.576,
+        d1Mm: 99,
+        h1Mm: 423,
+        crossReferences: [],
+        machineApplications: []
+      }]
+    })
+
+    const store = useCompareStore()
+    store.addCatalog('SL 5678')
+    await vi.waitFor(() => expect(store.catalogState.products).toHaveLength(1))
+
+    expect(store.catalogState.products[0]).toMatchObject({
+      oem2: 'ALT 5678',
+      productName2: 'Second name',
+      remark: 'compare remark',
+      noCheckValves: 1,
+      noBypassValves: 2,
+      bypassValveLr: 1.5,
+      bypassValveHr: 2.5,
+      bypassPressure: 3,
+      collapsePressureBar: 10,
+      tempRange: '-30 - +100°C',
+      qtyPerCarton: 10,
+      weightKgs: 1.2,
+      cartonLengthMm: 120,
+      cartonWidthMm: 80,
+      cartonHeightMm: 60,
+      volumePerCartonM3: 0.576,
+      d1Mm: 99,
+      h1Mm: 423
+    })
+  })
 })

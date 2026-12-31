@@ -46,7 +46,14 @@ public static class PublicOemCatalogEndpoints
                            'h1',o.override_values->'h1','h2',o.override_values->'h2','h3',o.override_values->'h3','h4',o.override_values->'h4',
                            'd7',o.override_values->'d7','d8',o.override_values->'d8','media',o.override_values->'media',
                            'media_model',o.override_values->'mediaModel','seal_material',o.override_values->'sealingMaterial',
-                           'efficiency_1',o.override_values->'efficiency1','efficiency_2',o.override_values->'efficiency2')),
+                           'efficiency_1',o.override_values->'efficiency1','efficiency_2',o.override_values->'efficiency2',
+                           'no_check_valves',o.override_values->'noCheckValves','no_bypass_valves',o.override_values->'noBypassValves',
+                           'bypass_valve_lr',o.override_values->'bypassValveLr','bypass_valve_hr',o.override_values->'bypassValveHr',
+                           'bypass_pressure',o.override_values->'bypassPressure','collapse_pressure_bar',o.override_values->'collapsePressureBar',
+                           'temp_range',o.override_values->'tempRange','qty_per_carton',o.override_values->'qtyPerCarton',
+                           'weight_kgs',o.override_values->'weightKgs','carton_length_mm',o.override_values->'cartonLengthMm',
+                           'carton_width_mm',o.override_values->'cartonWidthMm','carton_height_mm',o.override_values->'cartonHeightMm',
+                           'volume_per_carton_m3',o.override_values->'volumePerCartonM3','remark',o.override_values->'remark')),
                        COALESCE((SELECT jsonb_agg(jsonb_build_object(
                            'productName1',x.product_name_1,'oemBrand',x.oem_brand,'oemNo3',x.oem_no_3,
                            'sourceRowNos',x.source_row_nos,'mergedSourceRowCount',x.merged_source_row_count)
@@ -69,7 +76,13 @@ public static class PublicOemCatalogEndpoints
                        (SELECT m.mr1 FROM catalog.oem_mr1_mappings m
                         WHERE m.oem_product_id=p.id AND m.ended_at IS NULL
                         ORDER BY m.id DESC LIMIT 1),
-                       NULLIF(btrim(o.override_values->>'oem2'), '')
+                       NULLIF(btrim(o.override_values->>'oem2'), ''),
+                       COALESCE(
+                         o.override_values->>'productName2',
+                         (SELECT a.product_name_2 FROM catalog.oem_machine_applications a WHERE a.oem_product_id=p.id AND a.product_name_2 IS NOT NULL
+                           AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled)
+                           ORDER BY a.id LIMIT 1)),
+                       COALESCE(o.override_values->>'remark', p.spec_payload->>'remark')
                 FROM requested r
                 JOIN catalog.oem_products p ON p.oem_key=r.oem_key
                 LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id=p.id
@@ -93,12 +106,28 @@ public static class PublicOemCatalogEndpoints
                     // WHY: 公开对比页的 OEM 2 / MR.1 列此前写死 null，导致客户在对比页永远看到「—」。
                     mr1 = reader.IsDBNull(9) ? null : reader.GetString(9),
                     oem2 = reader.IsDBNull(10) ? null : reader.GetString(10),
+                    productName2 = reader.IsDBNull(11) ? null : reader.GetString(11),
+                    remark = reader.IsDBNull(12) ? null : reader.GetString(12),
                     d1Mm = SpecNumberAny(specs, "d1"), d2Mm = SpecNumberAny(specs, "d2"), d3Mm = SpecNumberAny(specs, "d3"), d4Mm = SpecNumberAny(specs, "d4"),
                     h1Mm = SpecNumberAny(specs, "h1"), h2Mm = SpecNumberAny(specs, "h2"), h3Mm = SpecNumberAny(specs, "h3"), h4Mm = SpecNumberAny(specs, "h4"),
                     d7Thread = ReadSpecText(specs, "d7"), d8Thread = ReadSpecText(specs, "d8"),
                     media = ReadSpecText(specs, "media"), mediaModel = ReadSpecText(specs, "media_model"),
                     sealingMaterial = ReadSpecText(specs, "seal_material"),
                     efficiency1 = ReadSpecText(specs, "efficiency_1"), efficiency2 = ReadSpecText(specs, "efficiency_2"),
+                    // 与公开详情同口径：公开对比浮层需要旁通/耐压/温度/包装字段，历史规格键别名同样兼容。
+                    noCheckValves = SpecIntAny(specs, "no_check_valves"),
+                    noBypassValves = SpecIntAny(specs, "no_bypass_valves"),
+                    bypassValveLr = SpecNumberAny(specs, "bypass_valve_lr", "bypass_valve_setting_lr"),
+                    bypassValveHr = SpecNumberAny(specs, "bypass_valve_hr", "bypass_valve_setting_hr"),
+                    bypassPressure = SpecNumberAny(specs, "bypass_pressure"),
+                    collapsePressureBar = SpecNumberAny(specs, "collapse_pressure_bar", "δ_collapse_pressure"),
+                    tempRange = SpecTextAny(specs, "temp_range", "temperature_range"),
+                    qtyPerCarton = SpecIntAny(specs, "qty_per_carton"),
+                    weightKgs = SpecNumberAny(specs, "weight_kgs"),
+                    cartonLengthMm = SpecNumberAny(specs, "carton_length_mm"),
+                    cartonWidthMm = SpecNumberAny(specs, "carton_width_mm"),
+                    cartonHeightMm = SpecNumberAny(specs, "carton_height_mm"),
+                    volumePerCartonM3 = SpecNumberAny(specs, "volume_per_carton_m3"),
                     crossReferences = ReadJson(reader, 6), machineApplications = ReadJson(reader, 7),
                     images = JsonSerializer.Deserialize<JsonElement>(imageRows)
                 });
