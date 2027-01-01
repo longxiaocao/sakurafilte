@@ -51,7 +51,7 @@ const PUBLIC_ROUTES: RouteDef[] = [
   { path: '/public/search', name: 'public-search', needAuth: false },
   // SPA 兜底路由 (4 段 SEO URL), 组件会尝试加载产品, 失败则显示空/错误但页面框架仍渲染
   { path: '/seo/SH56212', name: 'product-detail', needAuth: false },
-  { path: '/compare', name: 'compare', needAuth: false },
+  // ADR #100: legacy /compare 独立页已随数字 id 对比路径移除, 对比统一走 /public/search 的目录对比抽屉
   { path: '/about', name: 'about', needAuth: false },
   { path: '/news', name: 'news', needAuth: false },
   { path: '/contact', name: 'contact', needAuth: false },
@@ -480,26 +480,31 @@ test.describe('5. 移动端 375px 响应式', () => {
     await page.screenshot({ path: 'test-results/real-ui-5-mobile-detail.png', fullPage: true })
   })
 
-  test('5.3 对比页: 表格横向滚动 (溢出有滚动条, 非布局破坏)', async ({ page }) => {
-    // 带产品 ID 访问对比页 (ID 1,2 可能不存在, 但表格框架仍渲染)
-    await page.goto(`${BASE}/compare?ids=1,2`, { waitUntil: 'domcontentloaded', timeout: 40000 })
-    await page.waitForTimeout(2000)
+  test('5.3 目录对比抽屉: 打开正常 + 无布局破坏', async ({ page }) => {
+    // ADR #100: legacy /compare 页已不存在; 对比统一走 /public/search 的 catalog 抽屉。
+    //   预置 catalog 对比集合 (store 模块加载时自动恢复), OEM 编号任意 (API 空结果时抽屉显示空态)。
+    await page.addInitScript(() => {
+      sessionStorage.setItem('sakurafilter_catalog_compare_oem1', JSON.stringify(['MOBILE-A1', 'MOBILE-B2']))
+    })
+    await page.goto(`${BASE}/public/search`, { waitUntil: 'domcontentloaded', timeout: 40000 })
+    await waitForPageRender(page)
 
-    // 断言1: 页面正常渲染 (非白屏)
+    // 打开目录对比抽屉 (全局浮动栏按钮)
+    const toggle = page.getByRole('button', { name: '打开 OEM 目录对比' })
+    if (await toggle.isVisible().catch(() => false)) {
+      await toggle.click()
+      await expect(page.locator('.el-drawer').filter({ hasText: 'OEM 目录对比' }).first())
+        .toBeVisible({ timeout: 10000 })
+    }
+
+    // 断言: 页面正常渲染 (非白屏) 且无不可滚动的固定溢出
     const bodyText = await page.locator('body').innerText()
-    expect(bodyText.trim().length).toBeGreaterThan(10)
-
-    // 断言2: 对比页渲染正常 (可能无 .compare-grid 也无空态提示, 仅要求非白屏)
-    const pageText = await page.locator('body').innerText()
-    expect(pageText.trim().length, '对比页不应白屏').toBeGreaterThan(10)
-
-    // 断言3: 若有表格且有水平溢出, 应可横向滚动 (scrollWidth > clientWidth 且有滚动条)
-    //   若无溢出 (数据少), 也接受 (不破坏布局即可)
+    expect(bodyText.trim().length, '对比抽屉页面不应白屏').toBeGreaterThan(10)
     const overflow = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
       clientWidth: document.documentElement.clientWidth,
     }))
-    // 对比页允许横向滚动 (表格设计), 但不应有不可滚动的固定溢出
+    // 对比表格允许横向滚动 (表格设计), 但不应有不可滚动的固定溢出
     expect(overflow.scrollWidth).toBeGreaterThanOrEqual(overflow.clientWidth)
 
     await page.screenshot({ path: 'test-results/real-ui-5-mobile-compare.png', fullPage: true })

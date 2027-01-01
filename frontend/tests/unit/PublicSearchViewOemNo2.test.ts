@@ -8,19 +8,18 @@ import PublicSearchView from '@/views/public/PublicSearchView.vue'
 import { publicSearchApi } from '@/api'
 import { useCompareStore } from '@/composables/useCompareStore'
 
-const { compareLegacy, compareCatalog } = vi.hoisted(() => ({
-  compareLegacy: vi.fn(),
+const { compareCatalog } = vi.hoisted(() => ({
   compareCatalog: vi.fn()
 }))
 
 // 仅替换网络边界，保留真实表单、路由、输入组件和搜索条件计算。
+// ADR #100: legacy 数字 id 对比 (publicCompareApi) 已移除，只剩 catalog 对比。
 vi.mock('@/api', () => ({
   publicSearchApi: {
     eightField: vi.fn(),
     featured: vi.fn(),
     typeahead: vi.fn()
   },
-  publicCompareApi: { compare: compareLegacy },
   publicOemCatalogCompareApi: { compare: compareCatalog }
 }))
 
@@ -49,7 +48,6 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(publicSearchApi.featured).mockResolvedValue({ items: [] } as any)
   vi.mocked(publicSearchApi.typeahead).mockResolvedValue({ items: [] } as any)
-  compareLegacy.mockReset().mockResolvedValue({ count: 0, items: [] })
   compareCatalog.mockReset().mockResolvedValue({ count: 0, items: [] })
   vi.mocked(publicSearchApi.eightField).mockResolvedValue({
     items: [], total: 0, totalPages: 0, elapsedMs: 1, countMode: 'exact'
@@ -107,10 +105,9 @@ describe('公开搜索页暂缺 OEM NO.2 数据时的筛选边界', () => {
 })
 
 describe('公开目录搜索结果的比较身份', () => {
-  it('没有旧产品 ID 时仍按 OEM NO.1 加入目录对比', async () => {
+  it('搜索结果按 OEM NO.1 加入唯一目录对比集合 (无 legacy 数字 id 路径)', async () => {
     const store = useCompareStore()
     store.clear()
-    store.clearCatalog()
     vi.mocked(publicSearchApi.eightField).mockResolvedValue({
       items: [{ id: 0, oemNoDisplay: 'SL 5678', productName1: 'Filter', type: 'Oil' }],
       total: 1, totalPages: 1, elapsedMs: 1, countMode: 'exact'
@@ -126,8 +123,7 @@ describe('公开目录搜索结果的比较身份', () => {
     await flushPromises()
 
     expect(store.catalogState.oemNo1).toEqual(['SL 5678'])
-    expect(store.state.ids).toEqual([])
+    expect(store.state).toBe(store.catalogState)
     expect(compareCatalog).toHaveBeenCalledWith(['SL 5678'], expect.anything())
-    expect(compareLegacy).not.toHaveBeenCalled()
   })
 })

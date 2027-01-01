@@ -401,28 +401,13 @@ export const productApi = {
   getMachineApplicationsPage(oem: string, page: number, pageSize = 50): Promise<import('./types').MachineApplicationsPage> {
     const encodedOem = encodeURIComponent(oem).replace(/%2F/g, '/')
     return http.get(`/public/oem-catalog/applications/${encodedOem}`, { params: { page, pageSize } }).then((r) => r.data)
-  },
-  // 同组其他 OEM 3 列表，参数使用公开 OEM3，服务端内部按 MR1 聚合。
-  //   GET /api/public/products/{oem3}/sibling-oem3
-  //   返回排序后列表 (brand_sort_order → sort_order), 前端不再二次排序
-  siblingOem3(oem3: string): Promise<{ total: number; items: import('./types').SiblingOem3Item[] }> {
-    return http.get(`/public/products/${encodeURIComponent(oem3)}/sibling-oem3`).then((r) => r.data)
   }
+  // ADR #100: siblingOem3 (GET /public/products/{oem3}/sibling-oem3) 已移除 —
+  //   后端端点为死代码已删除, SSR 推荐块直接查库, SPA 详情页无推荐块 UI。
 }
 
-// ===== P0 (Day 14): 公开产品对比 (游客无需登录) =====
-//   GET /api/public/compare?ids=1,2,3,4,5,6 (后端 AllowAnonymous, 排除下架产品)
-//   用途: 产品详情页"加入对比" 按钮跳转目标; 也可作为公开 URL 分享
-//   限位: 最多 6 个产品 (后端校验, 超限 400)
-export const publicCompareApi = {
-  compare(ids: number[], config?: { signal?: AbortSignal }): Promise<{ count: number; items: PublicProductDetail[] }> {
-    if (ids.length === 0) {
-      return Promise.resolve({ count: 0, items: [] })
-    }
-    return http.get('/public/compare', { params: { ids: ids.join(',') }, signal: config?.signal }).then((r) => r.data)
-  }
-}
-
+// ADR #100: legacy 数字 id 公开对比 (GET /public/compare?ids=) 的前端调用已移除 —
+//   全站对比统一走 publicOemCatalogCompareApi (catalog OEM NO 1)。
 // 正式 OEM 目录比较始终以 OEM NO 1 为键，不复用旧 products 数字 ID API。
 export const publicOemCatalogCompareApi = {
   compare(oemNo1: string[], config?: { signal?: AbortSignal }): Promise<import('./types').PublicOemCatalogCompareResponse> {

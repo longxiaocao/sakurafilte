@@ -360,9 +360,11 @@ async function loadFeatured() {
 
 // 🔧 fix(审查): 对比功能内嵌 — 移除独立 /compare 页 (用户反馈与高级搜索重复), 勾选后在页内抽屉展示对比
 //   V3(2026-08-25): 状态已提升到全局 store (useCompareStore), 本地函数委托 store 方法
+//   ADR #100: featured 明细表与搜索结果统一走 catalog (OEM NO 1) 对比集合 —
+//     legacy 数字 id 对比路径已移除 (store.state === store.catalogState)。
 function addToCompare(row: PublicSearchHit, event?: Event) {
   if (event) event.stopPropagation()  // 阻止冒泡到 row-click (查看详情)
-  store.add(row.id)
+  addCatalogToCompare(row, event)
 }
 
 function addCatalogToCompare(row: PublicSearchHit, event?: Event) {
@@ -401,20 +403,8 @@ onUnmounted(() => {
 
 onMounted(() => {
   syncFormFromUrl()
-  // 🔧 fix(2026-08-23 走查): 无 URL 参数时也恢复 sessionStorage 残留对比 — 否则
-  //   用户上次选满 6 个后手动进本页 (无 ?compare=), compareIds 为空, 不知道已有
-  //   6 个残留, 加新时触发 warn_040 以为系统 bug。摘要条也依赖 compareIds 显示。
-  const cmp = route.query.compare
-  if (typeof cmp === 'string' && cmp) {
-    const ids = cmp.split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0)
-    if (ids.length > 0) {
-      // V3(2026-08-25): 只填入 store.ids (摘要条/浮动栏显示), 不开抽屉 — 用户主动点查看才展开.
-      //   store 内部已持久化 + 预拉产品详情
-      store.adoptFromUrl(ids)
-    }
-  } else {
-    // 无 URL 参数: store 构造时已从 sessionStorage 恢复 (摘要条/浮动栏显示; 不自动开抽屉)
-  }
+  // ADR #100: legacy `?compare=<数字 id>` 落地分支已随旧对比路径移除 —
+  //   catalog 对比集合通过 sessionStorage 自动恢复 (摘要条/浮动栏可见), 不再解析数字 id URL。
   // 无 URL 参数时, 全局 store 在模块加载时已从 sessionStorage 恢复对比集合
   // 进入页面拉一次 featured 明细表 (即使有搜索条件也拉, 用户清空后可看)
   loadFeatured()
@@ -473,13 +463,13 @@ onUnmounted(() => {
 
     <!-- 🔧 fix(2026-08-23 走查): 对比状态摘要条 — 选满 6 个后用户能看到/清空/跳转对比页 -->
     <div
-      v-if="store.state.ids.length > 0"
+      v-if="store.catalogState.oemNo1.length > 0"
       class="hairline p-3 mb-3 flex items-center gap-3 border-amber-200 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20"
       data-testid="compare-summary-bar"
     >
       <span class="text-amber-600 text-lg leading-none">⚠</span>
       <span class="text-sm">
-        {{ t('pub.alreadyCompare') }} <b>{{ store.state.ids.length }} / {{ MAX_COMPARE }}</b> {{ t('pub.productsUnit') }}
+        {{ t('pub.alreadyCompare') }} <b>{{ store.catalogState.oemNo1.length }} / {{ MAX_COMPARE }}</b> {{ t('pub.productsUnit') }}
       </span>
       <span class="text-xs text-muted hidden sm:inline">{{ t('pub.limitHint') }}</span>
       <div class="ml-auto flex items-center gap-2">
@@ -526,11 +516,11 @@ onUnmounted(() => {
           {{ t('pub.minChars') }}
         </div>
         <div class="flex items-center gap-2">
-          <span v-if="store.state.ids.length > 0" class="text-xs text-blue-600">
-            {{ t('pub.selectedCompare', { selected: store.state.ids.length, max: MAX_COMPARE }) }}
+          <span v-if="store.catalogState.oemNo1.length > 0" class="text-xs text-blue-600">
+            {{ t('pub.selectedCompare', { selected: store.catalogState.oemNo1.length, max: MAX_COMPARE }) }}
           </span>
           <el-button
-            v-if="store.state.ids.length > 0"
+            v-if="store.catalogState.oemNo1.length > 0"
             @click="store.openCompare"
             type="primary"
             size="small"
@@ -591,11 +581,11 @@ onUnmounted(() => {
           <template #default="{ row }">
             <el-button
               @click="(e: any) => addToCompare(row, e)"
-              :disabled="store.state.ids.includes(row.id)"
+              :disabled="store.catalogState.oemNo1.includes(row.oemNoDisplay)"
               size="small"
               plain
               type="primary"
-            >{{ store.state.ids.includes(row.id) ? t('pub.added') : t('pub.addCompare') }}</el-button>
+            >{{ store.catalogState.oemNo1.includes(row.oemNoDisplay) ? t('pub.added') : t('pub.addCompare') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -619,7 +609,7 @@ onUnmounted(() => {
           </span>
           <el-button
             v-if="store.catalogState.oemNo1.length > 0"
-            @click="store.openCatalogCompare"
+            @click="store.openCompare"
             size="small"
             plain
             type="primary"

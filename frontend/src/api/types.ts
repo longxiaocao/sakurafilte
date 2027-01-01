@@ -1111,15 +1111,8 @@ export interface XrefOem3Page {
   totalPages: number
 }
 
-// ===== V2 Task 2.3.5: 同 MR.1 其他 OEM 3 列表 (前台详情页推荐区块) =====
-export interface SiblingOem3Item {
-  oemBrand: string | null
-  oemNo3: string | null
-  oem2: string | null
-  sortOrder: number
-  machineType: string | null
-  brandSortOrder: number | null  // null 表示品牌已软删除, 排末尾
-}
+// ADR #100: SiblingOem3Item (同 MR.1 其他 OEM 3 推荐条目) 已移除 —
+//   SPA 详情页无推荐块 UI, SSR 推荐块直接查库渲染, 此接口类型无消费方。
 
 // ===== V2 Task 3.3.4: 产品图片 (含 oemNo3 / imageRole 分层字段) =====
 export interface ProductImageV2 {

@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import { computed } from 'vue'
 
 const { t } = useI18n()
 // V2 Task 4.5.2: 产品详情页"加入对比"子组件 (Vue client mount)
-//   - 点击按钮跳转到 /compare?ids=<productId> (整页跳转触发 SSR)
-//   - 同时存 localStorage 最近的对比 ID 列表 (跨页面记忆, 最多 6 个)
-//   - props.productId 来自 JSON 数据岛的 product.id
-//   - 注意: props.oemNo3 实际传值为 product.oemNoDisplay (产品 OEM 编号)
-import { ref, onMounted } from 'vue'
+//
+// ADR #100 (两套路径收敛): 原实现跳转 /compare?ids=<legacy 数字 id> —
+//   ① /compare 路由已不存在 (点击即 404); ② legacy 数字 id 属于旧 products 表,
+//   与全站 catalog (OEM NO 1) 对比集合是两套路径。现改为:
+//   - addCatalog(oemNoDisplay): 写入全局 catalog 对比集合 (sessionStorage 持久化,
+//     SPA /public/search 摘要条与全局浮动栏自动恢复显示);
+//   - 「查看对比」跳 /public/search (对比抽屉唯一完整入口)。
+//   - props.oemNo3 实际传值为 product.oemNoDisplay; catalog 对比端点按
+//     normalize_oem_no1(oem_key) 匹配, 与 SSR 详情 enrich 同一匹配语义 (生产 48734/48735 全匹配)。
+import { useCompareStore, MAX_COMPARE } from '@/composables/useCompareStore'
 
 interface CompareProps {
   oemNo3: string
@@ -16,43 +22,21 @@ interface CompareProps {
 
 const props = defineProps<CompareProps>()
 
-const recentIds = ref<number[]>([])
+const store = useCompareStore()
 
-const STORAGE_KEY = 'recentCompareIds'
-const MAX_RECENT = 6
-
-onMounted(() => {
-  // 读取最近对比列表 (localStorage 不可用时静默降级)
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) recentIds.value = JSON.parse(raw).slice(0, MAX_RECENT)
-  } catch {
-    // 忽略: localStorage 不可用或 JSON 解析失败
-  }
-})
-
-function saveRecent(ids: number[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(ids))
-  } catch {
-    // 静默失败
-  }
-}
+const key = computed(() => props.oemNo3.replace(/[^a-z\d]/gi, '').toUpperCase())
+const inCompare = computed(() =>
+  key.value.length > 0 && store.catalogState.oemNo1.some((v) => v.replace(/[^a-z\d]/gi, '').toUpperCase() === key.value))
+const compareCount = computed(() => store.catalogState.oemNo1.length)
 
 function addToCompare(): void {
-  if (props.productId == null) return
-  const id = props.productId
-  // 去重 + 移到最前 + 截断
-  const next = [id, ...recentIds.value.filter(x => x !== id)].slice(0, MAX_RECENT)
-  recentIds.value = next
-  saveRecent(next)
-  // 跳转对比页 (整页跳转触发 SSR 渲染)
-  window.location.href = `/compare?ids=${id}`
+  if (key.value.length === 0) return
+  store.addCatalog(props.oemNo3)
 }
 
 function viewCompare(): void {
-  if (recentIds.value.length === 0) return
-  window.location.href = `/compare?ids=${recentIds.value.join(',')}`
+  // catalog 对比集合已持久化 (sessionStorage), /public/search 摘要条/浮动栏自动恢复
+  window.location.href = '/public/search'
 }
 </script>
 
@@ -61,18 +45,18 @@ function viewCompare(): void {
     <button
       type="button"
       class="compare-btn primary"
-      :disabled="props.productId == null"
+      :disabled="key.length === 0"
       @click="addToCompare"
     >
-      {{ t('pub.addCompare') }}
+      {{ inCompare ? t('pub.added') : t('pub.addCompare') }}
     </button>
     <button
-      v-if="recentIds.length > 0"
+      v-if="compareCount > 0"
       type="button"
       class="compare-btn ghost"
       @click="viewCompare"
     >
-      {{ t('pub.recentCompare', { count: recentIds.length }) }}
+      {{ t('pub.recentCompare', { count: compareCount }) }} ({{ compareCount }}/{{ MAX_COMPARE }})
     </button>
   </div>
 </template>

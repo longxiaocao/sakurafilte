@@ -138,4 +138,50 @@ public sealed class PublicCatalogDisplayService
             MachineApplications: applications,
             MachineApplicationCount: (int)reader.GetInt64(10));
     }
+
+    /// <summary>
+    /// ADR #100: 批量取 OEM 编号 → catalog 机型摘要 (第一条启用机型应用的 brand + model)。
+    ///   - 匹配键: catalog.normalize_oem_no1(oem) → oem_key (与 GetByOemDisplayAsync 同口径)。
+    ///   - 返回字典键为输入原串; 未匹配目录行/无启用机型应用的输入不在字典中 (调用方回退 legacy)。
+    ///   - SSR 推荐块用: 单条 SQL 批量查询, 避免 N+1。
+    /// </summary>
+    public async Task<Dictionary<string, string>> GetMachineTypeSummariesAsync(
+        IReadOnlyCollection<string> oemNos, CancellationToken ct)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (oemNos.Count == 0) return result;
+
+        const string sql = """
+            WITH wanted AS (SELECT unnest(@oems::text[]) AS oem)
+            SELECT w.oem,
+                   a.machine_brand, a.machine_model
+            FROM wanted w
+            JOIN catalog.oem_products p ON p.oem_key = catalog.normalize_oem_no1(w.oem)
+            JOIN LATERAL (
+                SELECT a2.machine_brand, a2.machine_model
+                FROM catalog.oem_machine_applications a2
+                WHERE a2.oem_product_id = p.id
+                  AND a2.machine_brand IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d
+                              WHERE d.machine_brand = a2.machine_brand AND d.machine_model = a2.machine_model AND d.is_enabled)
+                ORDER BY a2.id LIMIT 1
+            ) a ON true
+            """;
+
+        await using var command = _dataSource.CreateCommand(sql);
+        command.Parameters.AddWithValue("oems", oemNos.ToArray());
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var oem = reader.GetString(0);
+            var brand = reader.IsDBNull(1) ? null : reader.GetString(1);
+            var model = reader.IsDBNull(2) ? null : reader.GetString(2);
+            var summary = string.Join(" ", new[] { brand, model }.Where(s => !string.IsNullOrWhiteSpace(s)));
+            if (!string.IsNullOrWhiteSpace(summary) && !result.ContainsKey(oem))
+            {
+                result[oem] = summary;
+            }
+        }
+        return result;
+    }
 }

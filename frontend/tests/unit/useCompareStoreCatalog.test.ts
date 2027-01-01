@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { compareLegacy, compareCatalog } = vi.hoisted(() => ({
-  compareLegacy: vi.fn(),
+const { compareCatalog } = vi.hoisted(() => ({
   compareCatalog: vi.fn()
 }))
 
+// ADR #100: legacy 数字 id 对比路径已移除 — compare store 只剩 catalog (OEM NO 1) 集合。
 vi.mock('@/api', () => ({
-  publicCompareApi: { compare: compareLegacy },
   publicOemCatalogCompareApi: { compare: compareCatalog }
 }))
 
@@ -16,15 +15,12 @@ vi.mock('element-plus', () => ({
 
 import { useCompareStore } from '@/composables/useCompareStore'
 
-describe('useCompareStore 新旧目录比较身份隔离', () => {
+describe('useCompareStore 目录比较 (统一 catalog 身份)', () => {
   beforeEach(() => {
     const store = useCompareStore()
     store.clear()
-    store.clearCatalog()
     sessionStorage.clear()
-    compareLegacy.mockReset()
     compareCatalog.mockReset()
-    compareLegacy.mockResolvedValue({ count: 0, items: [] })
     compareCatalog.mockResolvedValue({
       count: 1,
       items: [{
@@ -39,18 +35,13 @@ describe('useCompareStore 新旧目录比较身份隔离', () => {
     })
   })
 
-  it('新旧目录各用各自身份和请求接口，彼此列表独立', async () => {
+  it('state 别名与 catalogState 指向同一集合 (featured 统一后无第二对比身份)', async () => {
     const store = useCompareStore()
-
-    store.add(8)
     store.addCatalog('SL 5678')
-    expect(store.catalogState.oemNo1).toEqual(['SL 5678'])
     await vi.waitFor(() => expect(compareCatalog).toHaveBeenCalled())
     await vi.waitFor(() => expect(store.catalogState.products).toHaveLength(1))
 
-    expect(compareCatalog).toHaveBeenCalledWith(['SL 5678'], expect.anything())
-    expect(compareLegacy).toHaveBeenCalledWith([8], expect.anything())
-    expect(store.state.ids).toEqual([8])
+    expect(store.state).toBe(store.catalogState)
     expect(store.catalogState.oemNo1).toEqual(['SL 5678'])
     expect(store.catalogState.products[0]).toMatchObject({ id: 8, oemNoDisplay: 'SL 5678' })
   })

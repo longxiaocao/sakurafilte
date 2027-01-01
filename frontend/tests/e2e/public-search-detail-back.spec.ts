@@ -28,7 +28,8 @@ test('高级搜索结果进入详情后使用浏览器返回仍保留筛选与�
       }
     })
   })
-  await page.route('**/api/public/oem-catalog/featured**', async (route) => {
+  // ADR #100: featured 端点改 catalog 口径后 URL 仍为 /api/public/featured (此前 mock URL 拼错, 顺带修正)
+  await page.route('**/api/public/featured**', async (route) => {
     await route.fulfill({ json: { total: 0, page: 1, pageSize: 20, totalPages: 0, items: [] } })
   })
   await page.route('**/api/public/oem-catalog/products/**', async (route) => {

@@ -132,6 +132,10 @@ public class DetailModel : PageModel
         if (!string.IsNullOrEmpty(Product.Mr1))
         {
             SiblingOem3List = await LoadSiblingOem3Async(Product.Mr1, Product.OemNoDisplay, ct);
+            // ADR #100: 推荐块机型显示统一 catalog 口径 (与公开 SPA 机型应用同源)。
+            //   catalog.oem_mr1_mappings 目前无数据, MR.1 分组锚点仍走 legacy 关系;
+            //   但每个条目的机型摘要按 catalog 机型应用覆盖, 无匹配时回退 legacy machine_type。
+            await EnrichSiblingMachineTypeFromCatalogAsync(SiblingOem3List, ct);
         }
 
         return Page();
@@ -175,6 +179,43 @@ public class DetailModel : PageModel
             }).Take(50).ToListAsync(ct);
 
         return items;
+    }
+
+    /// <summary>
+    /// ADR #100: 批量用 catalog 机型应用覆盖推荐条目的机型显示 (MachineType)。
+    ///   - 匹配键: catalog.normalize_oem_no1(OemNo3) → catalog.oem_products.oem_key (与详情主体 enrich 同口径)。
+    ///   - 机型摘要: 该目录产品第一条「机型字典启用」的机型应用 brand + model (与公开 SPA 机型应用表同源)。
+    ///   - 无匹配目录行 / 无启用机型应用 → 保留 legacy machine_type, 推荐块永不因 enrich 失败而空白。
+    ///   - 单条 SQL 批量查询 (最多 50 条目), 避免 N+1; 异常仅记日志回退 legacy。
+    /// </summary>
+    private async Task EnrichSiblingMachineTypeFromCatalogAsync(List<SiblingOem3Item> items, CancellationToken ct)
+    {
+        var oemNos = items
+            .Where(i => !string.IsNullOrWhiteSpace(i.OemNo3))
+            .Select(i => i.OemNo3!)
+            .Distinct()
+            .Take(50)
+            .ToArray();
+        if (oemNos.Length == 0) return;
+
+        Dictionary<string, string> catalogTypes;
+        try
+        {
+            catalogTypes = await _catalogDisplay.GetMachineTypeSummariesAsync(oemNos, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "SSR sibling catalog machine-type enrichment failed; keep legacy machine_type");
+            return;
+        }
+
+        foreach (var item in items)
+        {
+            if (item.OemNo3 != null && catalogTypes.TryGetValue(item.OemNo3, out var summary))
+            {
+                item.MachineType = summary;
+            }
+        }
     }
 
     /// <summary>

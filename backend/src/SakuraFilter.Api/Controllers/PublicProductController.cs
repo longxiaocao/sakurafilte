@@ -260,65 +260,8 @@ public class PublicProductController : ControllerBase
         return Ok(new ByTypeResponse(groups.Count, groups));
     }
 
-    /// <summary>
-    /// 同组其他 OEM 3 列表。路径只接收客户可见的 OEM3，MR1 聚合留在服务端。
-    /// URL: GET /api/public/products/{oem3}/sibling-oem3
-    /// 排序: brand_sort_order → sort_order (与 Meilisearch oem_list 数组排序一致, Task 2.3.1)
-    /// 过滤: is_published=true AND is_discontinued=false (前台不展示下架/未发布)
-    /// 返回: oemBrand / oemNo3 / oem2 / sortOrder / machineType / brandSortOrder
-    /// </summary>
-    [HttpGet("products/{oem3}/sibling-oem3")]
-    public async Task<IActionResult> GetSiblingOem3(string oem3, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(oem3))
-            return BadRequest(new { error = "oem3 不能为空" });
-        if (oem3.Length > 200)
-            return BadRequest(new { error = "oem3 长度不能超过 200" });
-
-        var current = await _detailService.GetByOemAsync(oem3, ct);
-        if (current?.Mr1 is not { Length: > 0 } mr1)
-            // 🔧 fix(审查): ProblemDetails 化 (同 GetBySlug)
-            return NotFound(new ProblemDetails
-            {
-                Title = "产品不存在",
-                Detail = $"产品不存在: {oem3}",
-                Status = StatusCodes.Status404NotFound,
-                Extensions = { ["errorCode"] = "PRODUCT_NOT_FOUND" },
-            });
-
-        // 查询同 MR.1 下所有上架 OEM 3 (含 brand_sort_order LEFT JOIN)
-        //   WHY LEFT JOIN: brand 软删除时 brand_sort_order 为 null, 排序时按 int.MaxValue 兜底
-        var items = await (
-            from x in _db.CrossReferences.AsNoTracking()
-            join p in _db.Products.AsNoTracking() on x.ProductId equals p.Id
-            where p.Mr1 == mr1
-                  && !p.IsDiscontinued
-                  && p.IsPublished
-                  && !x.IsDiscontinued
-                  && x.IsPublished
-            // V2 Task 2.3.1: 排序 brand_sort_order → sort_order → oem_no_3 (与 BuildMr1DocumentAsync 一致)
-            orderby (_db.XrefOemBrands
-                        .Where(b => b.Brand == x.OemBrand && b.DeletedAt == null)
-                        .Select(b => (int?)b.SortOrder)
-                        .FirstOrDefault() ?? int.MaxValue),
-                    x.SortOrder,
-                    x.OemNo3
-            select new
-            {
-                oemBrand = x.OemBrand,
-                oemNo3 = x.OemNo3,
-                oem2 = x.Oem2,
-                sortOrder = x.SortOrder,
-                machineType = x.MachineType,
-                // brand_sort_order 用于前端展示优先级标识 (null 表示品牌已软删除, 排末尾)
-                brandSortOrder = _db.XrefOemBrands
-                    .Where(b => b.Brand == x.OemBrand && b.DeletedAt == null)
-                    .Select(b => (int?)b.SortOrder)
-                    .FirstOrDefault()
-            }).ToListAsync(ct);
-
-        return Ok(new { total = items.Count, items });
-    }
+    // ADR #100: 同组 OEM 3 推荐端点 (GET /api/public/products/{oem3}/sibling-oem3) 已删除 —
+    //   前端无任何调用方 (SPA 详情页无推荐块 UI, SSR 详情页推荐块直接查库), 纯死代码。
 }
 
 /// <summary>P2.3: 单个 type 分组</summary>
