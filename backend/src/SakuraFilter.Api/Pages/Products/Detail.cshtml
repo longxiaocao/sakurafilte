@@ -114,7 +114,7 @@
                 @foreach (var s in Model.SiblingOem3List)
                 {
                     <li>
-                        <a href="/products/@s.ProductName1/@s.ProductName2/@s.OemBrand/@s.OemNo3">
+                        <a href="@Model.BuildSiblingUrl(s)">
                             <strong>@s.OemBrand</strong> @s.OemNo3
                         </a>
                         @if (!string.IsNullOrWhiteSpace(s.MachineType)) { <span> — @s.MachineType</span> }

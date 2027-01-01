@@ -85,6 +85,22 @@ public class DetailModel : PageModel
         ? $"{Request.Scheme}://{Request.Host}/products/404"
         : $"{Request.Scheme}://{Request.Host}{_detailService.BuildProductUrl(Product)}";
 
+    /// <summary>
+    /// ADR #100: 推荐条目 SEO URL (修复空段 404)。
+    ///   原模板直接拼原始值 `/products/@s.ProductName1/@s.ProductName2/...` —
+    ///   pn2/brand 为空时产生 `//` 空段, 经 nginx merge_slashes 折叠后路由段错位 → 全部 404。
+    ///   现改与 BuildProductUrl 完全同规则: pn1/pn2/brand 走 BuildSlug (空值 → "untitled" 哨兵,
+    ///   slug 解析侧跳过校验), oem3 段保留大小写 EscapeDataString (BuildSlug 会小写化不能用)。
+    /// </summary>
+    public string BuildSiblingUrl(SiblingOem3Item s)
+    {
+        var pn1 = _detailService.BuildSlug(s.ProductName1);
+        var pn2 = _detailService.BuildSlug(s.ProductName2);
+        var brand = _detailService.BuildSlug(s.OemBrand);
+        var oem3 = string.IsNullOrWhiteSpace(s.OemNo3) ? "untitled" : Uri.EscapeDataString(s.OemNo3);
+        return $"/products/{pn1}/{pn2}/{brand}/{oem3}";
+    }
+
     /// <summary>OG 图像 URL (取主图; 无则站点默认图)</summary>
     public string OgImage => PrimaryImage?.ImageUrl ?? $"{Request.Scheme}://{Request.Host}/static/og-default.png";
 
