@@ -52,6 +52,9 @@ public class DetailModel : PageModel
     /// <summary>ADR #101: 详情主体匹配到的 catalog 行 (推荐块 catalog 分组锚点); 无匹配历史手工行时为 null</summary>
     private CatalogDisplayData? _catalogData;
 
+    /// <summary>ADR #102: SEO URL 契约快照 (catalog enrich 前的 legacy 产品); canonical/og:url 与 sitemap 逐字同源</summary>
+    private ProductDetailDto? _canonicalProduct;
+
     /// <summary>同 MR.1 其他 OEM 3 推荐列表 (前台"同 MR.1 其他品牌"区块)</summary>
     public List<SiblingOem3Item> SiblingOem3List { get; private set; } = new();
 
@@ -83,10 +86,18 @@ public class DetailModel : PageModel
         }
     }
 
-    /// <summary>规范 URL (用于 canonical link)</summary>
-    public string CanonicalUrl => Product == null
+    /// <summary>
+    /// ADR #102: 规范 URL (用于 canonical link 与 og:url)。
+    ///   WHY: ADR #99 将展示字段 enrich 为 catalog 后, Product.CrossReferences 变为 catalog 顺序
+    ///        (ORDER BY x.id), 而 sitemap 与 slug 解析冻结在 legacy 首 xref 契约
+    ///        (brand_sort_order → sort_order → oem_no_3)。实测两口径首选 OEM 3 在
+    ///        29056/48735 (59.6%) 产品上不同, 20 条 sitemap 抽样中 12 条 canonical 不在 sitemap 内,
+    ///        构成真实 canonical/sitemap 冲突。此处统一取 enrich 前的 legacy 快照生成 URL,
+    ///        实现「显示数据 100% catalog, URL 契约 100% legacy」职责分离, 零 URL 漂移。
+    /// </summary>
+    public string CanonicalUrl => _canonicalProduct == null
         ? $"{Request.Scheme}://{Request.Host}/products/404"
-        : $"{Request.Scheme}://{Request.Host}{_detailService.BuildProductUrl(Product)}";
+        : $"{Request.Scheme}://{Request.Host}{_detailService.BuildProductUrl(_canonicalProduct)}";
 
     /// <summary>
     /// ADR #100: 推荐条目 SEO URL (修复空段 404)。
@@ -135,6 +146,10 @@ public class DetailModel : PageModel
             Response.StatusCode = 404;
             return Page();
         }
+
+        // ADR #102: 先冻结 legacy URL 契约快照, 再做 catalog 显示 enrich (顺序不可颠倒)。
+        //   canonical 与 sitemap/slug 解析共用同一 legacy 首 xref 口径, 保证 0 URL 漂移。
+        _canonicalProduct = Product;
 
         // ADR #99: 显示口径统一到 catalog — slug 解析仍走 legacy (三级 fallback + 二次校验),
         //   但展示字段 (OEM 2/名称 2/规格/备注/交叉引用/机型应用/图片) 全部改读 catalog,

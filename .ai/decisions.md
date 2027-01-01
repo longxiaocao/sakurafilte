@@ -1913,3 +1913,22 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 关联文件: backend/src/SakuraFilter.Api/Services/PublicCatalogDisplayService.cs, backend/src/SakuraFilter.Api/Pages/Products/Detail.cshtml.cs, backend/src/SakuraFilter.Api/Endpoints/PublicOemCatalogEndpoints.cs, frontend/src/product-detail-client.ts, frontend/src/components/CompareApp.vue, backend/tests/SakuraFilter.Api.Tests/Integration/SiblingRecommendationsCatalogIntegrationTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/PublicOemCatalogSearchIntegrationTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/AdminXrefReorderCatalogConvergenceIntegrationTests.cs
 
   ⑤ 部署记录（2027-01-01 19:50）：CI / E2E Tests / docker / Frontend Audit Regression 四工作流全 success（commit `2520255`）；部署前已递增 `.env.prod` 至 `API_IMAGE_TAG=1.0.98-2520255` / `WEB_IMAGE_TAG=1.0.110-2520255`；`deploy-prod.sh` 备份（含 R2 副本）、迁移 0 应用、schema 闸门、`/health/ready` 与业务探针通过；回滚目标 `1.0.97-26788d4` / `1.0.109-26788d4`。生产复验：对比端点 `AC10062R` 由 0 → 1 项（SH 56212）、`AC10062R,SH56212` 去重为 1 项、无效 `AA9999` 仍 0 项；SSR 推荐块 50 条 OEM 3 集合与旧版 100% 相同、机型摘要集合一致且 0 legacy 回退、URL 空段 0、抽样 10/10 200；SPA 详情 d1=79.0/机型 586、featured 正常；基线 `catalog 48735 / legacy 48735 / pending 0 / overrides 1 / imgs 0 / mr1_mappings 0 / 手工 2` 完全不变；仓库干净。
+
+#102 修复 canonical/sitemap 冲突 — 冻结 SEO URL 契约到 legacy、显示数据保持 catalog（2027-01-01）
+决策: 回答用户「MR.1 现在是不是没有任何数据？不能完全导入到 catalog 吗？为什么存在 26.5% 不同？还有哪些读 legacy？slug 解析为什么读 legacy？历史 SEO URL 兼容是什么意思？这是最优状态吗？」后，按用户选择「方案 A」落地：SSR 详情页 `CanonicalUrl`/`og:url` 改由 catalog enrich 前的 legacy `ProductDetailDto` 快照生成，显示字段继续 100% catalog。
+实证结论（生产库 + 生产 HTTP，只读）：
+  - MR.1 非空非"无数据"：`catalog.oem_mr1_mappings` 0 行（仅人工显式指派表），`public.products.mr_1` 48733 行且 48733 个互不相同；与 `catalog.oem_products.oem_key` 按产品配对 48407 条字符串相同、325 条为旧 Meili 安全化格式（`/ " .` → `-`，如 `LVO1"ALU` ↔ `LVO1-ALU`），另 1 条历史手工行。ADR #101 用 `oem_products.id` 作锚已严格等价且零迁移，全量回填映射表会引入 325 条旧格式键与第二套口径，收益为负。
+  - 26.5% 差异根因是**同名不同义**而非两套录入不一致：`public.products.product_name_2` 仅 3138 行非空 / 16 个不同值（迁移 056 从 `product_name_candidates->>1` 回填的 xref 类别名，如 `Hydraulic Filter`）；catalog 展示 `pn2` 优先 override、否则取启用机型应用 `oem_machine_applications.product_name_2`（源自 `dataa0827.xlsx`，9497 行非空 / 1359 个不同值，如 `Primary filter`）。两集合交集为 0；按当前生产库复算 12578/48734（25.8%），与 ADR #101 记录的 12538/47350（26.5%）同源。
+  - 仍读 legacy 的活用户可见路径仅在 SEO URL 层：① `SitemapEndpoints` 用 `public.products`+`public.cross_references` 生成 48733 条 URL；② `IProductDetailService.GetBySlugSegmentsAsync`/`ResolveBySlugSegmentsAsync` 用同两表做 oem3 三级 fallback、pn1/brand 二次校验与跨品牌消歧（决定 200/404）；③ `Detail.cshtml.cs` 由 legacy 定位后 enrich 为 catalog。其余 legacy 读取为前端已不调用的旧只读兼容层（`PublicCompareController`/`PublicProductController`/`PublicSearchController`/`ProductEndpoints`/`MeiliSearchProvider`）与后台投影读写；`public.xref_oem_brand` 是全站唯一共享字典，不构成两套路径。
+  - **新发现真实缺陷（比 26.5% 更严重）**：ADR #99 把 `Product.CrossReferences` enrich 为 catalog 顺序（`ORDER BY x.id`）后，`BuildProductUrl(Product)` 生成的 canonical 与 sitemap 的 legacy 首 xref 口径（brand_sort → sort_order → oem_no_3）大面积分叉——生产实测首选 OEM 3 差异 29056/48735（59.6%）、品牌差异 29322（60.2%）；20 条 sitemap URL 抽样中 12 条 canonical 不同且 **12/12 canonical 不在 sitemap 中**。这属于 canonical/sitemap 互相冲突的真实 SEO 缺陷，不是「SEO 稳定性权衡」。
+  - 反向核对：legacy 详情 `QueryXrefsAsync` 与 sitemap `FirstXref` 的首 xref 在 48735/48735 上 0 差异（`cross_references.is_discontinued` 全为 false、`is_published` 全为 true），故 canonical 取 enrich 前快照可与 sitemap 逐字一致。
+理由:
+  - 「显示数据 100% catalog、URL 契约 100% legacy」是职责分离且零成本的最优解：用户可见规格/名称/机型/图片/推荐块全走 catalog，已收录 48733 条 URL 零漂移，canonical 100% 命中 sitemap，slug 解析口径与 URL 生成口径保持唯一。
+  - 排除方案：① 把 48733 行 MR.1 灌进 `catalog.oem_mr1_mappings`（冗余且引入旧格式）；② sitemap 与 slug 解析全切 catalog（1.25 万条 URL 漂移 + 大规模 404 风险）；③ canonical 改为直接回显请求路径段（pn2 不参与校验，任意路径都会成为 canonical → 重复内容）。
+实现:
+  - `Pages/Products/Detail.cshtml.cs` 新增私有字段 `_canonicalProduct`，在 `GetBySlugSegmentsAsync` 成功且 404 检查之后、`EnrichFromCatalogAsync` 之前冻结 legacy 快照；`CanonicalUrl` 改为 `_detailService.BuildProductUrl(_canonicalProduct)`。页面展示 `Product` 仍保持 catalog enrich 不变。
+  - 新增 `backend/tests/SakuraFilter.Api.Tests/DetailCanonicalUrlTests.cs`：2 项回归守卫，锁住「页面显示 catalog、canonical 取 legacy 快照」与空快照 404 回退。
+验证:
+  ① 后端 `dotnet build SakuraFilter.sln -c Release` 0 警告 0 错误；非集成 799/799；集成 129/129（隔离库 25432 `sakurafilter_int_tests`）。
+  ② 前端 `vue-tsc --noEmit` 0 错误；`vitest run tests/unit/` 425 passed / 1 skipped。
+关联文件: backend/src/SakuraFilter.Api/Pages/Products/Detail.cshtml.cs, backend/tests/SakuraFilter.Api.Tests/DetailCanonicalUrlTests.cs, .ai/decisions.md
