@@ -146,7 +146,8 @@ public sealed class PublicCatalogDisplayService
     ///     紧凑回退匹配 (剔除软删品牌, 走 idx_oem_catalog_xrefs_no3_norm_btree 索引)。
     ///   - 返回字典键为输入原串; 未匹配目录行/无启用机型应用的输入不在字典中 (调用方回退 legacy)。
     ///   - SSR 推荐块用: 单条 SQL 批量查询, 避免 N+1。
-    /// </summary>    public async Task<Dictionary<string, string>> GetMachineTypeSummariesAsync(
+    /// </summary>
+    public async Task<Dictionary<string, string>> GetMachineTypeSummariesAsync(
         IReadOnlyCollection<string> oemNos, CancellationToken ct)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
