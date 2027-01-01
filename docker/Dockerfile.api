@@ -39,7 +39,11 @@ WORKDIR /app
 
 # 保留生产数据保护卷所需的 UID/GID 1000 和 /home/sakura 路径。
 # Noble 镜像已有 UID/GID 1000，直接复用该身份并显式设置 HOME，避免创建冲突账户。
-RUN apt-get update \
+# 2027-01-02: archive.ubuntu.com 的 noble/universe 索引连续两次连接失败导致生产发布阻断;
+#   官方源不可达时回退 mirrors.aliyun.com (与 Dockerfile.web 的 apk 回退同构)。
+RUN (apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=15 update || { echo "[build] Ubuntu 官方源不可达, 回退 mirrors.aliyun.com"; \
+         sed -i 's|http://archive.ubuntu.com/ubuntu|https://mirrors.aliyun.com/ubuntu|g; s|http://security.ubuntu.com/ubuntu|https://mirrors.aliyun.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources; \
+         apt-get update; }) \
     && apt-get install -y --no-install-recommends curl tzdata libicu74 \
     && apt-get install -y --no-install-recommends --only-upgrade \
         libc6 libc-bin libsystemd0 libudev1 perl-base \
