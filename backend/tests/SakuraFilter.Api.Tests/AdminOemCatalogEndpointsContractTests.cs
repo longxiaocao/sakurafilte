@@ -381,8 +381,8 @@ public class AdminOemCatalogEndpointsContractTests
         source.Should().Contain("mr1Cmd.Parameters.AddWithValue(\"norm\", catalogKey)");
         source.Should().Contain("var legacyNormalized = catalogKey;");
         source.Should().Contain("var legacyDisplay = rawAnchor!;");
-        // legacy mr_1 历史约定存 catalog 键（不匹配安全正则时 NULL），避免写入实际 MR.1 导致覆盖同步静默失效
-        source.Should().Contain("var legacyMr1 = Regex.IsMatch(catalogKey, \"^[A-Za-z0-9_-]{1,50}$\") ? catalogKey : null;");
+        // ADR #103: 客户 MR.1 未定义，legacy mr_1 恒 NULL，不得把 OEM 锚点写进该列
+        source.Should().Contain("string? legacyMr1 = null;");
         source.Should().Contain("AddNullable(insertLegacy, \"mr1\", NpgsqlDbType.Varchar, legacyMr1);");
         // 建档时 OEM 2 同步写入 override，编辑抽屉/详情按 override_values.oem2 回填
         source.Should().Contain("overrideValues[\"oem2\"] = form.Oem2.Trim();");

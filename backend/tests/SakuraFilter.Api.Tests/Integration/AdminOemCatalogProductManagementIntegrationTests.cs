@@ -392,8 +392,9 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
                 (await reader.ReadAsync()).Should().BeTrue();
                 catalogId = reader.GetInt64(0);
                 reader.GetString(1).Should().Be(catalogKey);
-                // legacy mr_1 遵循 067 投影约定存 catalog 键而非实际 MR.1
-                reader.GetString(2).Should().Be(catalogKey);
+                // ADR #103: 客户 MR.1 未定义，legacy mr_1 恒 NULL，不得承载 OEM 锚点键；
+                //   真实 MR.1 仅存于 catalog.oem_mr1_mappings（下方管理列表/详情断言验证）
+                reader.IsDBNull(2).Should().BeTrue("legacy products.mr_1 必须保持 NULL");
                 reader.GetString(3).Should().Be(oem2);
                 reader.GetString(4).Should().Be(oem2);
             }

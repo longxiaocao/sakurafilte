@@ -4,7 +4,7 @@
 
 `staging -> clean -> catalog`
 
-三份 Excel 的原始行先进入 `staging`，再由清洗函数合并和去重，最后发布到 `catalog`。MR.1 尚未由客户定义，因此正式导入不得生成或填充 MR.1。
+三份 Excel 的原始行先进入 `staging`，再由清洗函数合并和去重，最后发布到 `catalog`。MR.1 尚未由客户定义，因此正式导入不得生成或填充 MR.1；ADR #103 / 迁移 069 进一步收口 legacy 投影：`public.products.mr_1` 恒 NULL，真实 MR.1 的唯一载体是 `catalog.oem_mr1_mappings`（当前 0 行）。
 
 `EtlImportService` 以及 `/api/etl/*`、`/api/admin/etl/trigger` 曾是旧版 JSONL 导入兼容入口（**ADR #71 已正式退役删除**，见文末阶段 F）。它们直接写入 legacy `products/xrefs/apps` 表，不是本次三份 Excel 的正式导入路径。新增导入功能不得复用这些入口。
 

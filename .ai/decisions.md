@@ -1917,7 +1917,7 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 #102 修复 canonical/sitemap 冲突 — 冻结 SEO URL 契约到 legacy、显示数据保持 catalog（2027-01-01）
 决策: 回答用户「MR.1 现在是不是没有任何数据？不能完全导入到 catalog 吗？为什么存在 26.5% 不同？还有哪些读 legacy？slug 解析为什么读 legacy？历史 SEO URL 兼容是什么意思？这是最优状态吗？」后，按用户选择「方案 A」落地：SSR 详情页 `CanonicalUrl`/`og:url` 改由 catalog enrich 前的 legacy `ProductDetailDto` 快照生成，显示字段继续 100% catalog。
 实证结论（生产库 + 生产 HTTP，只读）：
-  - MR.1 非空非"无数据"：`catalog.oem_mr1_mappings` 0 行（仅人工显式指派表），`public.products.mr_1` 48733 行且 48733 个互不相同；与 `catalog.oem_products.oem_key` 按产品配对 48407 条字符串相同、325 条为旧 Meili 安全化格式（`/ " .` → `-`，如 `LVO1"ALU` ↔ `LVO1-ALU`），另 1 条历史手工行。ADR #101 用 `oem_products.id` 作锚已严格等价且零迁移，全量回填映射表会引入 325 条旧格式键与第二套口径，收益为负。
+  - ⚠️ 本条已被 ADR #103 勘误纠正（措辞混淆了 OEM 占位键与真实客户 MR.1）：MR.1 非空非"无数据"：`catalog.oem_mr1_mappings` 0 行（仅人工显式指派表），`public.products.mr_1` 48733 行且 48733 个互不相同；与 `catalog.oem_products.oem_key` 按产品配对 48407 条字符串相同、325 条为旧 Meili 安全化格式（`/ " .` → `-`，如 `LVO1"ALU` ↔ `LVO1-ALU`），另 1 条历史手工行。ADR #101 用 `oem_products.id` 作锚已严格等价且零迁移，全量回填映射表会引入 325 条旧格式键与第二套口径，收益为负。
   - 26.5% 差异根因是**同名不同义**而非两套录入不一致：`public.products.product_name_2` 仅 3138 行非空 / 16 个不同值（迁移 056 从 `product_name_candidates->>1` 回填的 xref 类别名，如 `Hydraulic Filter`）；catalog 展示 `pn2` 优先 override、否则取启用机型应用 `oem_machine_applications.product_name_2`（源自 `dataa0827.xlsx`，9497 行非空 / 1359 个不同值，如 `Primary filter`）。两集合交集为 0；按当前生产库复算 12578/48734（25.8%），与 ADR #101 记录的 12538/47350（26.5%）同源。
   - 仍读 legacy 的活用户可见路径仅在 SEO URL 层：① `SitemapEndpoints` 用 `public.products`+`public.cross_references` 生成 48733 条 URL；② `IProductDetailService.GetBySlugSegmentsAsync`/`ResolveBySlugSegmentsAsync` 用同两表做 oem3 三级 fallback、pn1/brand 二次校验与跨品牌消歧（决定 200/404）；③ `Detail.cshtml.cs` 由 legacy 定位后 enrich 为 catalog。其余 legacy 读取为前端已不调用的旧只读兼容层（`PublicCompareController`/`PublicProductController`/`PublicSearchController`/`ProductEndpoints`/`MeiliSearchProvider`）与后台投影读写；`public.xref_oem_brand` 是全站唯一共享字典，不构成两套路径。
   - **新发现真实缺陷（比 26.5% 更严重）**：ADR #99 把 `Product.CrossReferences` enrich 为 catalog 顺序（`ORDER BY x.id`）后，`BuildProductUrl(Product)` 生成的 canonical 与 sitemap 的 legacy 首 xref 口径（brand_sort → sort_order → oem_no_3）大面积分叉——生产实测首选 OEM 3 差异 29056/48735（59.6%）、品牌差异 29322（60.2%）；20 条 sitemap URL 抽样中 12 条 canonical 不同且 **12/12 canonical 不在 sitemap 中**。这属于 canonical/sitemap 互相冲突的真实 SEO 缺陷，不是「SEO 稳定性权衡」。
@@ -1935,3 +1935,30 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 
   ⑤ 部署记录（2027-01-02 00:56）：`9113a27`（canonical 修复 + 2 项回归守卫）与 `312ce4f`（Dockerfile.api 部署加固）两次提交的四工作流（CI / E2E Tests / docker / Frontend Audit Regression）均全 success。首轮部署连续两次卡在 `archive.ubuntu.com/ubuntu/dists/noble/universe/binary-amd64/Packages` 连接失败（IP 91.189.92.23 / 91.189.90.11，每次等待 8 分钟后 apt 退出 100，生产容器未切换）；根因为上游 apt 源持续不可达而非偶发，故在 `Dockerfile.api` 加 `Acquire::Retries=0; Acquire::http::Timeout=15` 与 `mirrors.aliyun.com` 回退（与 `Dockerfile.web` 的 apk 回退同构），本地构建验证通过后以 `312ce4f` 重跑部署成功。`.env.prod` 已递增至 `API_IMAGE_TAG=1.0.100-312ce4f` / `WEB_IMAGE_TAG=1.0.112-312ce4f`，镜像 revision 标签校验通过；回滚目标 `1.0.98-2520255` / `1.0.110-2520255`。迁移 0 应用 / SQL 跳过 58，schema 闸门通过，`/health/ready` 与业务探针通过。
   ⑥ 生产复验：sitemap 总量 48733；随机抽样 60 条 sitemap URL —— **60/60 canonical 与 sitemap URL 逐字相同、60/60 canonical 在 sitemap 内、60/60 页面 200**（修复前 20 条抽样中 12 条 canonical 不同且 12/12 不在 sitemap）；推荐块链接抽样 130/130 均 200。`/api/public/featured` total=20、`/api/public/oem-catalog/compare?oemNo1=AC10062R` 返回 1 项（SH 56212）、`/health/ready` 全绿；数据基线 `catalog 48735 / legacy 48735 / mr1_mappings 0 / overrides 1 / imgs 0 / catalog_xrefs 529500 / legacy_xrefs 529492` 完全不变。
+
+#103 客户 MR.1 数据契约收口 — legacy products.mr_1 恒 NULL（2027-01-02）
+勘误: ADR #102 实证结论首条「MR.1 非空非"无数据"」把「列里有 OEM 占位键」误述为「MR.1 数据没有丢」，与客户契约相悖，以本条为准。
+决策: 回答用户「客户的 MR.1 编码并没有形成，理论上这个字段全是空白的，你为什么说 MR.1 不是没有数据？」后，按用户选择「执行彻底修复并上线」落地：停止一切把 OEM NO 1 锚点键写入 `public.products.mr_1` 的路径，改造所有业务读取依赖，清空存量 48733 行占位值。真实 MR.1 的唯一载体是 `catalog.oem_mr1_mappings`（0 行，待客户定稿后维护）。
+实证结论:
+  - 客户契约证据：`021_products_mr1_varchar50.sql`（客户真实数据无 MR.1 列）、`030_oem_no1_staging.sql`（客户 MR.1 尚未定稿）、`036_catalog_to_public_cutover.sql`（`oem_mr1_mappings` 0 条是设计预期）、`docs/legacy-etl-boundary.md`（正式导入不得生成或填充 MR.1）、`docs/superpowers/evidence/2026-11-16-backup-restore-validation.md`（客户已确认真实 MR.1 尚未设计、字段必须为空，当时判 NO-GO）。
+  - 生产 `public.products` 48735 行中 48733 行 `mr_1` 非空，但 **0 条形如 `MR[0-9]+` 的客户编码**：48732 行等于 `catalog.oem_products.oem_key` 的 Meili 安全化形态（48407 条精确等于紧凑键、325 条 `/ . " +` → `-`），另 1 行为历史测试行 `ZZ / SC60089`（`catalog_product_id` 为空）；2 条手工目录行 `HI - 039`、`160603020018B` 本来就为 NULL。
+  - 占位值来源链：旧 V2 ETL 派生 `MR+OEM` → 036 明确「`mr_1` 事实上一直是 OEM 号字段」并令 `mr_1 = oem_key` → 037 净化 325 行 → 067 发布投影与 `AdminOemCatalogEndpoints` 手工建档至今仍写 OEM 键。
+  - 2026-11-16 判 NO-GO 的硬依赖现已大幅缩小：Meili 主键早已是 `id (ProductId)`（`ISearchProvider.cs:56`），oem/machine 列表按 `p.id` 从 PG 回填；ADR #98–#102 已把用户可见展示、推荐块、对比、canonical 切到 catalog。因此无需重建 Meili 主键即可清空。
+理由:
+  - 客户数据契约优先：`public.products.mr_1` 再也不能承载 OEM 锚点；OEM 关联用 `catalog_product_id` / `oem_no_normalized` / `oem_no_display`，搜索/索引文档主键用 `ProductId`。保留该列及部分唯一索引供未来客户定稿后显式维护真实 MR.1。
+  - 排除「只跑一条 UPDATE 清库」：会打断 sitemap（原 `p.Mr1 != null` 过滤 + `orderby p.Mr1` 分片 → URL 归零）、slug 解析 `p.mr_1` 兜底、白名单补位 `if (string.IsNullOrWhiteSpace(r.Mr1)) continue` 与旧搜索主图 `by mr1` 关联，且 067/手工建档会立刻写回 OEM 键。
+实现:
+  - 新增幂等迁移 `backend/migrations/069_clear_legacy_mr1_contract.sql`：用 `pg_get_functiondef` 精准替换并重定义 `catalog.publish_oem_clean_batch(bigint)`（投影 mr_1 恒 NULL）与 `catalog.apply_oem_product_override`（定位只用 `catalog_product_id` / `normalize_oem_no1`，pending payload `'mr1', NULL`），再 `UPDATE public.products SET mr_1 = NULL`。
+  - `AdminOemCatalogEndpoints.cs` 手工建档 legacy `mr_1` 改为恒 `null`。
+  - `SitemapEndpoints.cs`：`FromSqlInterpolated<Product>("SELECT * FROM public.products WHERE catalog_product_id IS NOT NULL")` + `orderby p.Id` 分片，URL 集合与内容逐字不变（48733 条）。
+  - `IProductDetailService.cs`：移除 `p.Mr1` / `p.mr_1` 兜底，仅 OEM NO 1 / OEM3 / OEM2。
+  - `Pages/Products/Detail.cshtml.cs`：推荐块异常回退改按 `Product.OemNoDisplay` 查同组 OEM3，不读 `Product.Mr1`。
+  - `PublicSearchController.cs`：主图回填按 `hit.ProductId` 关联 `ProductImages.ProductId`。
+  - `MeiliSearchProvider.cs`：`BuildMr1DocumentAsync` 写 `Mr1: null`，从 filterable/searchable 移除 `"mr_1"`，白名单/精确补位改按 `ProductId` 判断，去掉 `p.Mr1` 投影。
+  - `IndexReplayWorker.cs`：移除按 `mr_1` 反查产品的旧 payload 兼容分支；`PublicCompareController.cs` 内部 DTO 的 Mr1 传 `null`。
+  - 保留非缺陷：已下线的 legacy 图片服务 `AdminProductImageService`（ADR #69 端点 405/404、生产 0 张 legacy 图片）与后台兼容服务中的 `mr_1` 读取，不纳入本次主路径改动。
+  - 测试：`LegacyMr1ContractTests.cs` 新增 4 项契约守卫；更新 `AdminOemCatalogEndpointsContractTests` 与 `AdminOemCatalogProductManagementIntegrationTests` 中过时的「legacy mr_1 存 catalog 键」断言。
+验证:
+  ① 后端 build 0 警告 0 错误；非集成 803/803；集成 129/129（隔离库 25432 `sakurafilter_int_tests` 完整应用 069，重复执行幂等通过）。
+  ② 生产只读锚点校验：069 的 5 处函数定义替换片段在 `publish_oem_clean_batch(bigint)` / `apply_oem_product_override` 中全部命中。
+关联文件: backend/migrations/069_clear_legacy_mr1_contract.sql, backend/src/SakuraFilter.Api/Endpoints/SitemapEndpoints.cs, backend/src/SakuraFilter.Api/Services/IProductDetailService.cs, backend/src/SakuraFilter.Api/Pages/Products/Detail.cshtml.cs, backend/src/SakuraFilter.Api/Controllers/PublicSearchController.cs, backend/src/SakuraFilter.Search/MeiliSearchProvider.cs, backend/tests/SakuraFilter.Api.Tests/LegacyMr1ContractTests.cs

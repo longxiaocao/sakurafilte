@@ -186,13 +186,13 @@ public class DetailModel : PageModel
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "SSR catalog sibling query failed for catalog {Id}; fallback to legacy", _catalogData.CatalogId);
-                SiblingOem3List = await LoadSiblingOem3Async(Product.Mr1 ?? string.Empty, Product.OemNoDisplay, ct);
+                SiblingOem3List = await LoadSiblingOem3Async(Product.OemNoDisplay, Product.OemNoDisplay, ct);
             }
         }
-        else if (!string.IsNullOrEmpty(Product.Mr1))
+        else
         {
-            // 历史手工行 (catalog 无匹配): 保留 legacy 回退
-            SiblingOem3List = await LoadSiblingOem3Async(Product.Mr1, Product.OemNoDisplay, ct);
+            // 历史手工行 (catalog 无匹配) 或 catalog 查询异常：按 OEM 锚点回退，不读已清空的 mr_1
+            SiblingOem3List = await LoadSiblingOem3Async(Product.OemNoDisplay, Product.OemNoDisplay, ct);
         }
 
         // ADR #100: 每个条目机型摘要按 catalog 机型应用覆盖 (含 OEM 3 回退匹配), 保持推荐块无 legacy 显示值
@@ -202,20 +202,18 @@ public class DetailModel : PageModel
     }
 
     /// <summary>
-    /// 查询同 MR.1 其他上架 OEM 3 (排除当前产品自身)
-    ///   - 排序: brand_sort_order → sort_order → oem_no_3 (与 PublicProductController.GetSiblingOem3 一致)
-    ///   - 过滤: is_published=true AND is_discontinued=false (前台不展示下架/未发布)
-    ///   - 限制: 最多 50 条 (防止极端情况下拖慢 SSR)
+    /// ADR #103: 异常回退路径按 OEM 锚点（oem_no_normalized / oem_no_display）查同组上架 OEM 3，
+    /// 不再依赖已清空的 legacy products.mr_1。正常路径由 catalog 提供推荐块。
     /// </summary>
     private async Task<List<SiblingOem3Item>> LoadSiblingOem3Async(
-        string mr1, string currentOemDisplay, CancellationToken ct)
+        string oemKey, string currentOemDisplay, CancellationToken ct)
     {
         // V2 Task 4.1.1: LEFT JOIN xref_oem_brands 取 brand_sort_order (软删除 brand 排末尾)
         //   WHY int.MaxValue 兜底: brand 软删除时 brand_sort_order 为 null, 排序时按最大值兜底
         var items = await (
             from x in _db.CrossReferences.AsNoTracking()
             join p in _db.Products.AsNoTracking() on x.ProductId equals p.Id
-            where p.Mr1 == mr1
+            where (p.OemNoNormalized == oemKey || p.OemNoDisplay == oemKey)
                   && !p.IsDiscontinued
                   && p.IsPublished
                   && !x.IsDiscontinued

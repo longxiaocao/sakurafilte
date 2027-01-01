@@ -763,36 +763,28 @@ public class PublicSearchController : ControllerBase
         _logger.LogInformation("aggregate search: q={Q} page={Page} pageSize={PageSize} → total={Total} provider={Provider} elapsed={Elapsed}ms",
             req.Q, page, pageSize, response.Total, response.Provider, response.ProcessingTimeMs);
 
-        // 聚合查询内部以 MR1 分组，但公开响应只能交付客户字段。
-        // key 用于前端展开状态，优先取公开 OEM3，不得回退或序列化 MR1。
+        // ADR #103: 客户 MR.1 未定义，legacy mr_1 恒 NULL；主图回填统一按文档主键 ProductId 关联，
+        //   不按 mr1 查询，也绝不把 MR1 序列化进公开响应。
         // 🔧 fix(2026-08-24): 搜索卡片缩略图 — 原前端硬编码 /oem2/{oem3}.jpg 静态路径, 与 R2 存储
-        //   (后端 /api/public/images/... 代理) 完全不通 → 卡片永远占位图。这里按 mr1 批量查 product_images
+        //   (后端 /api/public/images/... 代理) 完全不通 → 卡片永远占位图。这里按 product_id 批量查 product_images
         //   主图回填 primaryImageKey / primaryImageUrl, 前端优先读它, /oem2 降级为 fallback。
-        //   注意: 只回填 imageKey/imageUrl, 不把 MR1 序列化进公开响应 (保持"不交付 MR1"原则)。
-        string? PrimaryImageUrlFor(string? mr1, Dictionary<string, string?> map)
-            => map.TryGetValue(mr1 ?? "", out var key) && !string.IsNullOrEmpty(key)
+        string? PrimaryImageUrlFor(long productId, Dictionary<long, string?> map)
+            => map.TryGetValue(productId, out var key) && !string.IsNullOrEmpty(key)
                 ? $"/api/public/images/{key}"
                 : null;
-        var primaryImageMap = new Dictionary<string, string?>();
-        var hitMr1s = response.Hits
-            .Select(h => h.Mr1)
-            .Where(m => !string.IsNullOrWhiteSpace(m))
+        var primaryImageMap = new Dictionary<long, string?>();
+        var hitProductIds = response.Hits
+            .Select(h => h.ProductId)
+            .Where(id => id > 0)
             .Distinct()
             .ToList();
-        if (hitMr1s.Count > 0)
+        if (hitProductIds.Count > 0)
         {
-            var pidByMr1 = await _db.Products.AsNoTracking()
-                .Where(p => hitMr1s.Contains(p.Mr1!))
-                .Select(p => new { p.Id, p.Mr1 })
-                .ToListAsync(ct);
-            var pids = pidByMr1.Select(p => p.Id).ToList();
             var primaryImages = await _db.ProductImages.AsNoTracking()
-                .Where(i => i.ImageRole == "primary" && pids.Contains(i.ProductId))
+                .Where(i => i.ImageRole == "primary" && hitProductIds.Contains(i.ProductId))
                 .Select(i => new { i.ProductId, i.ImageKey })
                 .ToListAsync(ct);
-            primaryImageMap = pidByMr1.ToDictionary(
-                p => p.Mr1 ?? "",
-                p => primaryImages.FirstOrDefault(i => i.ProductId == p.Id)?.ImageKey);
+            primaryImageMap = primaryImages.ToDictionary(i => i.ProductId, i => (string?)i.ImageKey);
         }
 
         var publicHits = response.Hits.Select((hit, index) => new
@@ -807,8 +799,8 @@ public class PublicSearchController : ControllerBase
             hit.Type,
             hit.Remark,
             hit.Media,
-            PrimaryImageKey = primaryImageMap.GetValueOrDefault(hit.Mr1 ?? ""),
-            PrimaryImageUrl = PrimaryImageUrlFor(hit.Mr1, primaryImageMap),
+            PrimaryImageKey = primaryImageMap.GetValueOrDefault(hit.ProductId),
+            PrimaryImageUrl = PrimaryImageUrlFor(hit.ProductId, primaryImageMap),
             OemList = hit.OemList
                 .Where(x => x.IsPublished)
                 .Select(x => new { x.OemBrand, x.OemNo3, x.Oem2, x.MachineType })

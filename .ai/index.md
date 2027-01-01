@@ -74,8 +74,8 @@
 ## 已知限制与风险
 
 - 生产库迁移**人工执行**：编排中 `db-init` / `db-migrate` 已注释禁用，禁止随意取消注释（`018_v2_legacy_data_cleanup.sql` 为一次性 TRUNCATE）
-- `products.mr_1` 为业务关联键，搜索索引主键是字符串 `mr_1`，不是 DB 自增 Id
-- Meilisearch 文档 ID 只允许 `[A-Za-z0-9_-]`（≤511 字节）；含 `/ . " +` 或空格会整批 `invalid_document_id`
+- **MR.1 数据契约（ADR #103）**：客户 MR.1 尚未设计，`catalog.oem_mr1_mappings = 0` 且 `public.products.mr_1` 恒 NULL（036/067/068 等旧版曾把 OEM 锚点写入该列的占位逻辑已由迁移 069 收口）；业务关联用 `catalog_product_id` / `oem_no_normalized`，Meilisearch 文档主键是数字 `id (ProductId)`，不是 `mr_1`
+- 历史约束（迁移 037，已不参与主键）：含 `/ . " +` 或空格的 OEM 键曾导致 `invalid_document_id`，现按数字 `ProductId` 建主键
 - 生产栈 `sakura-api` / `sakura-meili` **未映射宿主端口**（宿主 `:7700`/`:5148` 属压测栈）；生产只能经 `https://localhost/api/...`（`curl -k`）或 `docker exec`
 - OEM catalog 的 MR.1 映射当前为空（`oem_mr1_mappings = 0`），属设计预期（客户 MR.1 编码未定稿），待编码规则就绪后按 OEM 回填
 - 派生分类仍有 `others` 9,908（20.3%，如 Cyclone / Mist Purifier / Liquid / Breather / Gasket Kit，无 6 类归属）；新增类别需同步前端 `dict_type`、`AdminTypesView.FIXED_TYPES`、i18n 与契约测试

@@ -137,7 +137,7 @@ public class PublicCompareController : ControllerBase
             }
             // 公开对比不需要 RowVersion (前台不修改数据), 传 0 即可
             result.Add(new ProductDetailDto(
-                p.Id, p.OemNoDisplay, p.Oem2, p.Mr1, p.ProductName1, p.ProductName2,
+                p.Id, p.OemNoDisplay, p.Oem2, null, p.ProductName1, p.ProductName2,
                 p.Type, p.IsPublished, p.Remark,
                 0u,  // RowVersion: 公开端点不需要乐观锁
                 p.D1Mm, p.D2Mm, p.D3Mm, p.D4Mm,

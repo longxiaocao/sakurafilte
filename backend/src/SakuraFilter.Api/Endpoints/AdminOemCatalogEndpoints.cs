@@ -1413,10 +1413,10 @@ public static class AdminOemCatalogEndpoints
         // WHY: 与 migration 067 的 catalog→public 投影一致（oem_no_normalized = oem_key），且公共关系/检索
         //   按 display 归一化（仅去空白）查 legacy 行，写紧凑键会让含符号锚点在 legacy 侧查不到。
         var legacyNormalized = catalogKey;
-        // WHY: legacy products.mr_1 历史约定存 catalog 键（067 投影按正则写入 oem_key，不匹配则 NULL），
-        //   覆盖保存 apply_oem_product_override 依赖 catalog_product_id/mr_1 定位 legacy 行；
-        //   写客户 MR.1 会让非空 mr_1 与 oem_key 不等且绕过兜底分支，导致覆盖同步与索引重建信号静默丢失。
-        var legacyMr1 = Regex.IsMatch(catalogKey, "^[A-Za-z0-9_-]{1,50}$") ? catalogKey : null;
+        // WHY(ADR #103): 客户已确认真实 MR.1 尚未设计、字段必须为空；legacy products.mr_1 恒 NULL。
+        //   OEM NO 1 锚点不得写入 mr_1（069 迁移同步停止 067/068 投影写入），
+        //   覆盖同步与索引重建统一按 catalog_product_id / oem_no_normalized 定位。
+        string? legacyMr1 = null;
         long legacyProductId;
         await using (var insertLegacy = new NpgsqlCommand("""
             INSERT INTO products

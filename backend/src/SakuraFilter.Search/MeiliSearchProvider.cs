@@ -398,7 +398,7 @@ public class MeiliSearchProvider : ISearchProvider
             boostProductIds = boostHits.Select(h => h.ProductId).ToHashSet();
         }
 
-        // ① P0 缩索引: oem_list/machine_list 已移出 Meili 索引体, 检索后按 mr_1 从 PG 批量回填 (仅当前页)
+        // ① P0 缩索引: oem_list/machine_list 已移出 Meili 索引体, 检索后按文档主键 id 从 PG 批量回填 (仅当前页)
         var pageProductIds = rawResult.Hits
             .Select(h => h.TryGetPropertyValue("id", out var n) ? n?.GetValue<long>() ?? 0 : 0)
             .Where(id => id > 0)
@@ -545,8 +545,8 @@ public class MeiliSearchProvider : ISearchProvider
 
     /// <summary>
     /// ① P0 缩索引: Meili 索引体已移出 oem_list/machine_list 嵌套数组 (27GB 主因),
-    ///   聚合检索响应所需的完整 oem_list/machine_list 改在检索后按 mr_1 批量从 PG 回填。
-    ///   仅回填当前页 hits 对应的 mr_1,避免在全量结果上展开大数组。
+    ///   聚合检索响应所需的完整 oem_list/machine_list 改在检索后按文档主键 id 批量从 PG 回填。
+    ///   仅回填当前页 hits 对应的 ProductId,避免在全量结果上展开大数组。
     ///   聚合口径与 PostgresSearchProvider 的 LATERAL JOIN 一致 (oem_list_json / machine_list_json)。
     /// </summary>
     private async Task<Dictionary<long, (List<AggregateOemItem> OemList, List<AggregateMachineItem> MachineList)>> EnrichFromPgAsync(
@@ -720,20 +720,20 @@ public class MeiliSearchProvider : ISearchProvider
     {
         try
         {
-            // V3(2026-08-25): Join Products 取真实 ProductName1/Type/Mr1 — xrefs.product_name_1
-            //   是 ETL 冗余列, 与 products 不一致 (白名单量少暂未暴露, 但同 OEM 精确补位一并发修)
+            // ADR #103: Join Products 取真实 ProductName1/Type；不再依赖已清空的 legacy mr_1。
+            //   xrefs.product_name_1 是 ETL 冗余列, 与 products 不一致 (白名单量少暂未暴露, 但同 OEM 精确补位一并发修)
             var rows = await _db.CrossReferences.AsNoTracking()
                 .Where(x => x.IsWhitelisted && !x.IsDiscontinued && x.IsPublished)
                 .OrderBy(x => x.SortOrder)
                 .Join(_db.Products.AsNoTracking(), x => x.ProductId, p => p.Id, (x, p) => new
                 {
                     x.ProductId, x.SortOrder, x.OemBrand, x.OemNo3, x.Oem2, x.MachineType,
-                    p.ProductName1, p.Mr1, p.Type
+                    p.ProductName1, p.Type
                 })
                 .ToListAsync(ct);
             if (rows.Count == 0) return new List<AggregateSearchHit>();
 
-            // 同一产品多品牌白名单: 取最小 sortOrder 的一条 (避免重复展示); ProductName1/Mr1 已是真实值
+            // 同一产品多品牌白名单: 取最小 sortOrder 的一条 (避免重复展示)
             var best = rows.GroupBy(r => r.ProductId).Select(g => g.First()).ToList();
 
             var result = new List<AggregateSearchHit>(best.Count);
@@ -744,7 +744,7 @@ public class MeiliSearchProvider : ISearchProvider
                 if (!haystacks.Any(h => h != null && h.ToLowerInvariant().Contains(queryLower, StringComparison.OrdinalIgnoreCase)))
                     continue;  // 与搜索词不相关, 不补位 (避免污染无关搜索)
 
-                if (string.IsNullOrWhiteSpace(r.Mr1))
+                if (r.ProductId <= 0)
                     continue;
 
                 var oemList = new List<AggregateOemItem>
@@ -753,7 +753,7 @@ public class MeiliSearchProvider : ISearchProvider
                 };
                 result.Add(new AggregateSearchHit(
                     ProductId: r.ProductId,
-                    Mr1: r.Mr1,
+                    Mr1: "",
                     ProductName1: r.ProductName1,
                     ProductName2: null,
                     Oem2: r.Oem2,
@@ -816,12 +816,12 @@ public class MeiliSearchProvider : ISearchProvider
                 .Join(_db.Products.AsNoTracking(), x => x.ProductId, p => p.Id, (x, p) => new
                 {
                     x.ProductId, x.SortOrder, x.OemBrand, x.OemNo3, x.Oem2, x.MachineType, ProductOem2 = p.Oem2,
-                    p.ProductName1, p.Mr1, p.Type
+                    p.ProductName1, p.Type
                 })
                 .ToListAsync(ct);
             if (rows.Count == 0) return new List<AggregateSearchHit>();
 
-            // 同一产品多个 OEM 号命中: 去重 (取最小 sortOrder); 此时 ProductName1/Mr1 已是真实值
+            // 同一产品多个 OEM 号命中: 去重 (取最小 sortOrder); ProductName1 为真实值
             var best = rows.GroupBy(r => r.ProductId).Select(g => g.First()).ToList();
 
             var result = new List<AggregateSearchHit>(best.Count);
@@ -833,7 +833,7 @@ public class MeiliSearchProvider : ISearchProvider
                 };
                 result.Add(new AggregateSearchHit(
                     ProductId: r.ProductId,
-                    Mr1: r.Mr1 ?? "",
+                    Mr1: "",
                     ProductName1: r.ProductName1,
                     ProductName2: null,
                     Oem2: r.ProductOem2 ?? r.Oem2,
@@ -953,7 +953,7 @@ public class MeiliSearchProvider : ISearchProvider
 
         // ① P0 缩索引: 不再构建完整 OemListItem/MachineListItem 嵌套数组 (随交叉引用数膨胀, 是 27GB 主因)。
         //   仅基于原始查询计算标量冗余字段 (machine_categories / machine_brands_str), 供 Meili 过滤/检索;
-        //   完整 oem_list/machine_list 由检索后从 PG 按 mr_1 回填 (EnrichFromPgAsync)。
+        //   完整 oem_list/machine_list 由检索后从 PG 按 ProductId 回填 (EnrichFromPgAsync)。
 
         // 机型标量 (去重): machine_categories 过滤 + machine_brands_str 检索
         var machineRows = await _db.MachineApplications
@@ -1037,7 +1037,8 @@ public class MeiliSearchProvider : ISearchProvider
         return new Mr1IndexDoc(
             ProductId: p.Id,
             OemNo1: p.OemNoDisplay,
-            Mr1: p.Mr1,
+            // ADR #103: 客户 MR.1 尚未定义；legacy products.mr_1 恒 NULL，禁止把 OEM 锚点写入 MR.1 字段
+            Mr1: null,
             ProductName1: p.ProductName1,
             ProductName2: p.ProductName2,
             Oem2: p.Oem2,
@@ -1223,7 +1224,7 @@ public class MeiliSearchProvider : ISearchProvider
     ///   WHY 必要: Meilisearch 启动时需显式配置 filterable/sortable 字段,否则 SearchAsync 的 Filter 参数会被忽略
     ///   字段命名: snake_case (与 Mr1IndexDoc 的 JSON 序列化默认一致, Meilisearch SDK 0.15.4 不做 PascalCase 转换)
     ///   幂等: 可重复执行,Meilisearch 内部覆盖旧配置
-    ///   注意: 主键 mr_1 在首次 IndexAsync 时自动设置 (SDK 0.15.4 无独立 UpdatePrimaryKeyAsync 方法)
+    ///   注意: 主键为 id (ProductId)，在首次 IndexAsync 时自动设置 (SDK 0.15.4 无独立 UpdatePrimaryKeyAsync 方法)
     /// </summary>
     /// <param name="ct">取消令牌</param>
     public async Task InitializeAsync(CancellationToken ct = default)
@@ -1245,7 +1246,7 @@ public class MeiliSearchProvider : ISearchProvider
                 // FilterableAttributes: 支持范围/等值过滤的字段 (与 SearchAsync.BuildFilter 一致)
                 var filterable = new[]
                 {
-                    "id", "mr_1", "type", "is_published", "is_discontinued",
+                    "id", "type", "is_published", "is_discontinued",
                     "d1_mm", "d2_mm", "d3_mm", "d4_mm",
                     "h1_mm", "h2_mm", "h3_mm", "h4_mm",
                     // v24 修复: 螺纹规格 (文本精确匹配)
@@ -1276,8 +1277,7 @@ public class MeiliSearchProvider : ISearchProvider
                 //   WHY 显式配置: 默认所有字符串字段都参与搜索,但嵌套数组字段会干扰相关性
                 var searchable = new[]
                 {
-                    "oem_no_1",                   // OEM NO 1 业务锚点搜索（MR.1 可为空）
-                    "mr_1",                       // MR.1 主键搜索
+                    "oem_no_1",                   // OEM NO 1 业务锚点搜索（MR.1 尚未定义，仅文档兼容字段）
                     "product_name_1", "product_name_2", "oem_2", "type", "remark", "media",
                     // 扁平化冗余字段 (S4-13: 空格分隔,可被分词器切分)
                     "oem_brands_str", "oem_no3s_str",

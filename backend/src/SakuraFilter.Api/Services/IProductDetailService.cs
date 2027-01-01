@@ -12,13 +12,13 @@ namespace SakuraFilter.Api.Services;
 /// 设计目标:
 ///   - Detail.cshtml.cs PageModel 和 PublicProductController 共用同一查询入口, 避免逻辑分叉
 ///   - 统一 BuildSlug / BuildProductUrl 规则, SEO URL 生成前后端一致
-///   - 统一 OEM 3 三级 fallback 查询 (OemNoDisplay → Oem2 → Mr1)
+///   - 统一 OEM 3 二级 fallback 查询 (OemNoDisplay → Oem2；ADR #103 移除历史 Mr1 兜底)
 /// </summary>
 public interface IProductDetailService
 {
     /// <summary>
-    /// 按 OEM 3 / OEM 2 / MR.1 三级 fallback 查询产品详情 (排除已下架)
-    /// 查询优先级: OemNoDisplay > Oem2 > Mr1
+    /// 按 OEM 3 / OEM 2 二级 fallback 查询产品详情 (排除已下架)
+    /// 查询优先级: OemNoDisplay > Oem2（MR.1 未由客户定义，legacy mr_1 恒 NULL）
     /// </summary>
     /// <param name="oem">用户输入的 OEM 字符串 (URL 末段)</param>
     /// <param name="ct">取消令牌</param>
@@ -162,11 +162,10 @@ public class ProductDetailService : IProductDetailService
 
         if (matchedId == null)
         {
-            // 后续兼容 OEM2 / 历史 MR1，保持其低于 OEM NO 1 和 OEM3 的优先级。
+            // ADR #103: 仅 OEM2 兜底（客户 MR.1 未定义，legacy mr_1 恒 NULL），低于 OEM NO 1 和 OEM3 优先级。
             var pMatch = await _db.Products.AsNoTracking()
-                .Where(p => p.IsPublished && !p.IsDiscontinued &&
-                            (p.Oem2 == oem || p.Mr1 == oem))
-                .Select(p => new { Id = (long?)p.Id, Priority = p.Oem2 == oem ? 3 : 4 })
+                .Where(p => p.IsPublished && !p.IsDiscontinued && p.Oem2 == oem)
+                .Select(p => new { Id = (long?)p.Id, Priority = 3 })
                 .OrderBy(x => x.Priority)
                 .FirstOrDefaultAsync(ct);
             if (pMatch != null)
@@ -218,10 +217,7 @@ public class ProductDetailService : IProductDetailService
                         SELECT p.id AS product_id
                         FROM products p
                         WHERE p.is_published = true AND p.is_discontinued = false
-                          AND (
-                            upper(regexp_replace(p.oem_2, '[^A-Za-z0-9]', '', 'g')) = {normalizedOem}
-                            OR upper(regexp_replace(p.mr_1, '[^A-Za-z0-9]', '', 'g')) = {normalizedOem}
-                          )
+                          AND upper(regexp_replace(p.oem_2, '[^A-Za-z0-9]', '', 'g')) = {normalizedOem}
                     ) candidate
                     LIMIT 2
                     """).ToListAsync(ct);

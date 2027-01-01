@@ -136,7 +136,6 @@ public class IndexReplayWorker : BackgroundService
                 //            而是写入 product_id, 由 IndexReplayWorker 调 BuildMr1DocumentAsync 重建
                 var fullDocs = new List<Mr1IndexDoc>();
                 var needRebuild = new List<(SearchIndexPending pending, long productId)>();
-                var legacyMr1s = new List<string>();
 
                 foreach (var p in toIndex)
                 {
@@ -150,23 +149,11 @@ public class IndexReplayWorker : BackgroundService
                     }
                     else
                     {
-                        // 完整 Mr1IndexDoc payload: 直接反序列化
+                        // 完整 Mr1IndexDoc payload: 直接反序列化（ADR #103 不再按 mr_1 反查 legacy）
                         var legacyDoc = JsonSerializer.Deserialize<Mr1IndexDoc>(p.Payload)!;
                         if (legacyDoc.ProductId > 0)
                             fullDocs.Add(legacyDoc);
-                        else if (!string.IsNullOrWhiteSpace(legacyDoc.Mr1))
-                            legacyMr1s.Add(legacyDoc.Mr1);
                     }
-                }
-
-                // 兼容切换前已落入队列的旧 payload：按 MR.1 找回 Product.Id 后重新构建。
-                if (legacyMr1s.Count > 0)
-                {
-                    var legacyProducts = await db.Products.AsNoTracking()
-                        .Where(p => p.Mr1 != null && legacyMr1s.Contains(p.Mr1))
-                        .ToListAsync(ct);
-                    foreach (var product in legacyProducts)
-                        fullDocs.Add(await meili.BuildMr1DocumentAsync(product, ct));
                 }
 
                 // 处理需要重建的条目: 查 Product + 调 BuildMr1DocumentAsync
@@ -356,30 +343,14 @@ public class IndexReplayWorker : BackgroundService
     }
 
     /// <summary>
-    /// 将删除队列中的文档键转换为 Product.Id。
-    /// 新 payload 直接传数字 id；旧版本可能传 MR.1，因此做一次兼容反查。
+    /// ADR #103: 删除队列文档键统一为数字 Product.Id（legacy mr_1 恒 NULL，不再兼容 MR.1 字符串）。
     /// </summary>
-    private static async Task<HashSet<long>> ResolveDeleteProductIdsAsync(
-        ProductDbContext db, IEnumerable<string> keys, CancellationToken ct)
-    {
-        var distinctKeys = keys
+    private static Task<HashSet<long>> ResolveDeleteProductIdsAsync(
+        ProductDbContext db, IEnumerable<string> keys, CancellationToken ct) =>
+        Task.FromResult(keys
             .Where(x => !string.IsNullOrWhiteSpace(x))
             .Distinct(StringComparer.Ordinal)
-            .ToList();
-        var ids = distinctKeys
             .Where(x => long.TryParse(x, out var id) && id > 0)
-            .Select(x => long.Parse(x))
-            .ToHashSet();
-        var legacyMr1s = distinctKeys
-            .Where(x => !long.TryParse(x, out var id) || id <= 0)
-            .ToList();
-        if (legacyMr1s.Count == 0) return ids;
-
-        var mappedIds = await db.Products.AsNoTracking()
-            .Where(p => p.Mr1 != null && legacyMr1s.Contains(p.Mr1))
-            .Select(p => p.Id)
-            .ToListAsync(ct);
-        ids.UnionWith(mappedIds);
-        return ids;
-    }
+            .Select(long.Parse)
+            .ToHashSet());
 }
