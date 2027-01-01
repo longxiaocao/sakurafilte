@@ -1931,4 +1931,7 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 验证:
   ① 后端 `dotnet build SakuraFilter.sln -c Release` 0 警告 0 错误；非集成 799/799；集成 129/129（隔离库 25432 `sakurafilter_int_tests`）。
   ② 前端 `vue-tsc --noEmit` 0 错误；`vitest run tests/unit/` 425 passed / 1 skipped。
-关联文件: backend/src/SakuraFilter.Api/Pages/Products/Detail.cshtml.cs, backend/tests/SakuraFilter.Api.Tests/DetailCanonicalUrlTests.cs, .ai/decisions.md
+关联文件: backend/src/SakuraFilter.Api/Pages/Products/Detail.cshtml.cs, backend/tests/SakuraFilter.Api.Tests/DetailCanonicalUrlTests.cs, docker/Dockerfile.api, .ai/decisions.md
+
+  ⑤ 部署记录（2027-01-02 00:56）：`9113a27`（canonical 修复 + 2 项回归守卫）与 `312ce4f`（Dockerfile.api 部署加固）两次提交的四工作流（CI / E2E Tests / docker / Frontend Audit Regression）均全 success。首轮部署连续两次卡在 `archive.ubuntu.com/ubuntu/dists/noble/universe/binary-amd64/Packages` 连接失败（IP 91.189.92.23 / 91.189.90.11，每次等待 8 分钟后 apt 退出 100，生产容器未切换）；根因为上游 apt 源持续不可达而非偶发，故在 `Dockerfile.api` 加 `Acquire::Retries=0; Acquire::http::Timeout=15` 与 `mirrors.aliyun.com` 回退（与 `Dockerfile.web` 的 apk 回退同构），本地构建验证通过后以 `312ce4f` 重跑部署成功。`.env.prod` 已递增至 `API_IMAGE_TAG=1.0.100-312ce4f` / `WEB_IMAGE_TAG=1.0.112-312ce4f`，镜像 revision 标签校验通过；回滚目标 `1.0.98-2520255` / `1.0.110-2520255`。迁移 0 应用 / SQL 跳过 58，schema 闸门通过，`/health/ready` 与业务探针通过。
+  ⑥ 生产复验：sitemap 总量 48733；随机抽样 60 条 sitemap URL —— **60/60 canonical 与 sitemap URL 逐字相同、60/60 canonical 在 sitemap 内、60/60 页面 200**（修复前 20 条抽样中 12 条 canonical 不同且 12/12 不在 sitemap）；推荐块链接抽样 130/130 均 200。`/api/public/featured` total=20、`/api/public/oem-catalog/compare?oemNo1=AC10062R` 返回 1 项（SH 56212）、`/health/ready` 全绿；数据基线 `catalog 48735 / legacy 48735 / mr1_mappings 0 / overrides 1 / imgs 0 / catalog_xrefs 529500 / legacy_xrefs 529492` 完全不变。
