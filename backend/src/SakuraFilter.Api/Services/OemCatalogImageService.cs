@@ -92,6 +92,20 @@ public sealed class OemCatalogImageService
             await TryCleanupOrphanObjectAsync(key, previousKey, ex, ct);
             throw;
         }
+        // 换扩展名替换（如 png→jpg）后新键与旧键不同：新记录已指向新对象，旧对象不再被引用，
+        // 必须同步删除，否则每次换格式都会在存储里留下永久孤儿对象。
+        // 清理失败只记日志：保存本身已成功，孤儿对象可交由运维清理，不应向用户报错。
+        if (!string.IsNullOrEmpty(previousKey) && !string.Equals(previousKey, key, StringComparison.Ordinal))
+        {
+            try
+            {
+                await _storage.DeleteAsync(previousKey, ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "目录图片替换后清理旧对象失败 Key={Key}", previousKey);
+            }
+        }
         return await ToInfoAsync(slot, key, contentType, stream.Length, uploadedBy, uploadedAt, ct);
     }
 

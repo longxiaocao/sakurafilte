@@ -180,9 +180,10 @@ export function useDictManager<
       if (errMsg) ElMessage.warning(errMsg)
       return
     }
+    let createdRow: T | null = null
     try {
       if (dialogMode.value === 'create') {
-        await api.create(...formToCreatePayload(dialogForm))
+        createdRow = (await api.create(...formToCreatePayload(dialogForm))) as T | null
         ElMessage.success(t('common.action.created'))
       } else if (dialogForm.id != null) {
         await api.update(dialogForm.id as number, formToUpdatePayload(dialogForm))
@@ -190,6 +191,17 @@ export function useDictManager<
       }
       dialogOpen.value = false
       await load()
+      // 🔧 fix(ADR #98 D3): 大字典 (500 条/页, 按 sortOrder 升序) 新增项排在页尾, 默认列表看不到,
+      //   客户会以为新增失败。若刷新后的默认列表不含新增项, 置顶插入保证立即可见
+      //   (仅视图层展示, 重新搜索/刷新后恢复服务端排序)。
+      if (
+        createdRow &&
+        typeof createdRow === 'object' &&
+        'id' in createdRow &&
+        !items.value.some((x) => x.id === createdRow!.id)
+      ) {
+        items.value = [createdRow, ...items.value]
+      }
     } catch (e: any) {
       ElMessage.error(
         e?.response?.data?.detail || e?.message || t('common.action.operation_failed')

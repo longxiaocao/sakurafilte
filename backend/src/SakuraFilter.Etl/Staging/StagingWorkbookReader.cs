@@ -78,6 +78,36 @@ public static class StagingWorkbookReader
         }
     }
 
+    /// <summary>
+    /// 上传阶段的轻量校验：工作簿可打开，且首个工作表首行（表头）含 OEM NO 1 列。
+    /// WHY: 上传接口此前只校验扩展名，损坏文件/非 Excel 文件会"上传成功"直到创建导入任务才失败，
+    ///      且错误是 ClosedXML 原始英文异常；与 <see cref="ReadAsync"/> 相同的解析前提，提前到上传时反馈。
+    /// 只读表头，不遍历数据行（100MB 文件也不会因校验变慢）。
+    /// </summary>
+    public static void ValidateWorkbook(string path)
+    {
+        try
+        {
+            using var workbook = new XLWorkbook(path);
+            var sheet = workbook.Worksheets.FirstOrDefault()
+                ?? throw new ArgumentException("Excel 缺少工作表，请使用下载的模板重新填写后上传");
+            var headerRow = sheet.FirstRowUsed()
+                ?? throw new ArgumentException("Excel 缺少表头行，请使用下载的模板重新填写后上传");
+            var hasOemNo1 = headerRow.CellsUsed()
+                .Any(cell => NormalizeHeader(cell.GetString()).Equals("oem_no_1", StringComparison.OrdinalIgnoreCase));
+            if (!hasOemNo1)
+                throw new ArgumentException("Excel 缺少 OEM NO 1 列，请使用下载的模板重新填写后上传");
+        }
+        catch (ArgumentException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new ArgumentException("文件不是有效的 .xlsx 工作簿，请使用下载的模板重新填写后上传", ex);
+        }
+    }
+
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static string NormalizeHeader(string value)

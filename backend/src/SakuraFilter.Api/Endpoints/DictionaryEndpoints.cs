@@ -70,13 +70,14 @@ public static class DictionaryEndpoints
         }).WithName("AdminTypeaheadOemBrands").RequireAuthorization("ReadOnly");
 
         g.MapPost("/", async (
-            OemBrandCreateRequest body, OemBrandDictService svc, HttpContext ctx, CancellationToken ct) =>
+            OemBrandCreateRequest body, OemBrandDictService svc, IMemoryCache cache, HttpContext ctx, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(body.Brand))
                 return Results.BadRequest(new { error = "brand 不能为空" });
             try
             {
                 var item = await svc.CreateOemBrandAsync(body.Brand, body.SortOrder, ct);
+                InvalidateOemBrandListCache(cache);
                 return Results.Created($"/api/admin/dict/oem-brands/{item.Id}", item);
             }
             catch (ArgumentException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
@@ -110,37 +111,58 @@ public static class DictionaryEndpoints
         // 🔧 fix(审查): 批量导入 CSV — 格式: brand[,sortOrder[,deleted]] 每行一个品牌
         //   deleted=1 时软删该品牌 (不硬删, 与现有字典删除策略一致)
         g.MapPost("/import", async (
-            ImportCsvRequest body, OemBrandDictService svc, CancellationToken ct) =>
+            ImportCsvRequest body, OemBrandDictService svc, IMemoryCache cache, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(body.Csv))
                 return Results.BadRequest(new { error = "csv 不能为空" });
             var rows = body.Csv.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Select(l => l.Split(',')).ToList();
-            return await ImportOemBrandRows(rows, svc, ct);
+            var result = await ImportOemBrandRows(rows, svc, ct);
+            InvalidateOemBrandListCache(cache);
+            return result;
         }).WithName("AdminImportOemBrands").RequireAuthorization("Operator");
         // 🔧 fix(审查): XLSX 批量导入 (双格式 — 复用行级处理, 解析后与 CSV 同逻辑)
-        g.MapPost("/import-xlsx", async (IFormFile file, OemBrandDictService svc, CancellationToken ct) =>
-            await ImportOemBrandRows(ParseXlsxRows(file), svc, ct)).DisableAntiforgery().WithName("AdminImportOemBrandsXlsx").RequireAuthorization("Operator");
+        g.MapPost("/import-xlsx", async (IFormFile file, OemBrandDictService svc, IMemoryCache cache, CancellationToken ct) =>
+        {
+            var result = await ImportOemBrandRows(ParseXlsxRows(file), svc, ct);
+            InvalidateOemBrandListCache(cache);
+            return result;
+        }).DisableAntiforgery().WithName("AdminImportOemBrandsXlsx").RequireAuthorization("Operator");
 
         g.MapPut("/{id:long}", async (
-            long id, OemBrandUpdateRequest body, OemBrandDictService svc, HttpContext ctx, CancellationToken ct) =>
+            long id, OemBrandUpdateRequest body, OemBrandDictService svc, IMemoryCache cache, HttpContext ctx, CancellationToken ct) =>
         {
-            try { return Results.Ok(await svc.UpdateOemBrandAsync(id, body.Brand, body.SortOrder, ct)); }
+            try
+            {
+                var updated = await svc.UpdateOemBrandAsync(id, body.Brand, body.SortOrder, ct);
+                InvalidateOemBrandListCache(cache);
+                return Results.Ok(updated);
+            }
             catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
             catch (ArgumentException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
             catch (InvalidOperationException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
         }).WithName("AdminUpdateOemBrand").RequireAuthorization("Operator");
 
-        g.MapDelete("/{id:long}", async (long id, OemBrandDictService svc, HttpContext ctx, CancellationToken ct) =>
+        g.MapDelete("/{id:long}", async (long id, OemBrandDictService svc, IMemoryCache cache, HttpContext ctx, CancellationToken ct) =>
         {
-            try { await svc.DeleteOemBrandAsync(id, ct); return Results.Ok(new { id, deleted = true }); }
+            try
+            {
+                await svc.DeleteOemBrandAsync(id, ct);
+                InvalidateOemBrandListCache(cache);
+                return Results.Ok(new { id, deleted = true });
+            }
             catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
             catch (InvalidOperationException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
         }).WithName("AdminDeleteOemBrand").RequireAuthorization("Operator");
 
-        g.MapPost("/{id:long}/restore", async (long id, OemBrandDictService svc, HttpContext ctx, CancellationToken ct) =>
+        g.MapPost("/{id:long}/restore", async (long id, OemBrandDictService svc, IMemoryCache cache, HttpContext ctx, CancellationToken ct) =>
         {
-            try { return Results.Ok(await svc.RestoreOemBrandAsync(id, ct)); }
+            try
+            {
+                var restored = await svc.RestoreOemBrandAsync(id, ct);
+                InvalidateOemBrandListCache(cache);
+                return Results.Ok(restored);
+            }
             catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
             catch (InvalidOperationException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
         }).WithName("AdminRestoreOemBrand").RequireAuthorization("Operator");
@@ -153,13 +175,19 @@ public static class DictionaryEndpoints
                 await svc.ReorderOemBrandsAsync(body.Items, ct);
                 // 🔧 fix(2026-12-07 走查): 品牌顺序变更后清 OEM 白名单页的品牌列表缓存 (5 分钟 TTL),
                 //   否则管理员拖完顺序, 刷新页面仍看到旧次序 (cache key 见 AdminXrefReorderEndpoints)。
-                cache.Remove("xref.brands.list");
+                InvalidateOemBrandListCache(cache);
                 return Results.Ok(new { updated = body.Items?.Count ?? 0 });
             }
             catch (ArgumentException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
             catch (KeyNotFoundException ex) { return ProblemDetailsFactory.FromException(ctx, ex); }
         }).WithName("AdminReorderOemBrands").RequireAuthorization("Operator");
     }
+
+    /// <summary>
+    /// 清「OEM 3 排序」页品牌列表缓存（5 分钟 TTL，读写在 AdminXrefReorderEndpoints）。
+    /// WHY: 字典新增/改名/软删/恢复/导入后若不失效，排序页最长 5 分钟看不到最新品牌。
+    /// </summary>
+    private static void InvalidateOemBrandListCache(IMemoryCache cache) => cache.Remove("xref.brands.list");
 
     // -------------------- Product Name 1 --------------------
 

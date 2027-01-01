@@ -708,16 +708,16 @@ export const dictApi = {
       return http.get('/admin/dict/oem-brands/typeahead', { params }).then((r) => r.data)
     },
     create(brand: string, sortOrder?: number): Promise<OemBrandItem> {
-      return http.post('/admin/dict/oem-brands', { brand, sortOrder }).then((r) => r.data)
+      return http.post('/admin/dict/oem-brands', { brand, sortOrder }, { suppressErrorToast: true }).then((r) => r.data)
     },
     update(id: number, body: { brand?: string; sortOrder?: number }): Promise<OemBrandItem> {
-      return http.put(`/admin/dict/oem-brands/${id}`, body).then((r) => r.data)
+      return http.put(`/admin/dict/oem-brands/${id}`, body, { suppressErrorToast: true }).then((r) => r.data)
     },
     delete(id: number): Promise<void> {
-      return http.delete(`/admin/dict/oem-brands/${id}`).then((r) => r.data)
+      return http.delete(`/admin/dict/oem-brands/${id}`, { suppressErrorToast: true }).then((r) => r.data)
     },
     restore(id: number): Promise<OemBrandItem> {
-      return http.post(`/admin/dict/oem-brands/${id}/restore`).then((r) => r.data)
+      return http.post(`/admin/dict/oem-brands/${id}/restore`, { suppressErrorToast: true }).then((r) => r.data)
     },
     // 🔧 fix(审查): 批量导入导出 (用户反馈: 无数据导入导出入口, 只能逐个添加)
     exportCsv(): Promise<string> {
@@ -735,7 +735,7 @@ export const dictApi = {
       return http.post('/admin/dict/oem-brands/import-xlsx', fd).then((r) => r.data)
     },
     reorder(items: OemBrandReorderItem[]): Promise<{ updated: number }> {
-      return http.post('/admin/dict/oem-brands/reorder', { items }).then((r) => r.data)
+      return http.post('/admin/dict/oem-brands/reorder', { items }, { suppressErrorToast: true }).then((r) => r.data)
     }
   },
   // ===== P2.2: Product Name 1 =====
@@ -767,19 +767,19 @@ export const dictApi = {
       return http.post('/admin/dict/product-name1s/import-xlsx', fd).then((r) => r.data)
     },
     create(productName1: string, sortOrder?: number): Promise<ProductName1Item> {
-      return http.post('/admin/dict/product-name1s', { productName1, sortOrder }).then((r) => r.data)
+      return http.post('/admin/dict/product-name1s', { productName1, sortOrder }, { suppressErrorToast: true }).then((r) => r.data)
     },
     update(id: number, body: { productName1?: string; sortOrder?: number }): Promise<ProductName1Item> {
-      return http.put(`/admin/dict/product-name1s/${id}`, body).then((r) => r.data)
+      return http.put(`/admin/dict/product-name1s/${id}`, body, { suppressErrorToast: true }).then((r) => r.data)
     },
     delete(id: number): Promise<void> {
-      return http.delete(`/admin/dict/product-name1s/${id}`).then((r) => r.data)
+      return http.delete(`/admin/dict/product-name1s/${id}`, { suppressErrorToast: true }).then((r) => r.data)
     },
     restore(id: number): Promise<ProductName1Item> {
-      return http.post(`/admin/dict/product-name1s/${id}/restore`).then((r) => r.data)
+      return http.post(`/admin/dict/product-name1s/${id}/restore`, { suppressErrorToast: true }).then((r) => r.data)
     },
     reorder(items: ProductName1ReorderItem[]): Promise<{ updated: number }> {
-      return http.post('/admin/dict/product-name1s/reorder', { items }).then((r) => r.data)
+      return http.post('/admin/dict/product-name1s/reorder', { items }, { suppressErrorToast: true }).then((r) => r.data)
     }
   },
   // ===== P2.2: Product Name 2 =====
@@ -811,19 +811,19 @@ export const dictApi = {
       return http.post('/admin/dict/product-name2s/import-xlsx', fd).then((r) => r.data)
     },
     create(productName2: string, sortOrder?: number): Promise<ProductName2Item> {
-      return http.post('/admin/dict/product-name2s', { productName2, sortOrder }).then((r) => r.data)
+      return http.post('/admin/dict/product-name2s', { productName2, sortOrder }, { suppressErrorToast: true }).then((r) => r.data)
     },
     update(id: number, body: { productName2?: string; sortOrder?: number }): Promise<ProductName2Item> {
-      return http.put(`/admin/dict/product-name2s/${id}`, body).then((r) => r.data)
+      return http.put(`/admin/dict/product-name2s/${id}`, body, { suppressErrorToast: true }).then((r) => r.data)
     },
     delete(id: number): Promise<void> {
-      return http.delete(`/admin/dict/product-name2s/${id}`).then((r) => r.data)
+      return http.delete(`/admin/dict/product-name2s/${id}`, { suppressErrorToast: true }).then((r) => r.data)
     },
     restore(id: number): Promise<ProductName2Item> {
-      return http.post(`/admin/dict/product-name2s/${id}/restore`).then((r) => r.data)
+      return http.post(`/admin/dict/product-name2s/${id}/restore`, { suppressErrorToast: true }).then((r) => r.data)
     },
     reorder(items: ProductName2ReorderItem[]): Promise<{ updated: number }> {
-      return http.post('/admin/dict/product-name2s/reorder', { items }).then((r) => r.data)
+      return http.post('/admin/dict/product-name2s/reorder', { items }, { suppressErrorToast: true }).then((r) => r.data)
     }
   },
   // ===== P2.2: Type (10 个产品族: hydraulic/air/fuel/oil/cabin/separator/breather/process/accessory/others) =====
@@ -855,19 +855,19 @@ export const dictApi = {
       return http.post('/admin/dict/types/import-xlsx', fd).then((r) => r.data)
     },
     create(type: string, sortOrder?: number): Promise<TypeItem> {
-      return http.post('/admin/dict/types', { type, sortOrder }).then((r) => r.data)
+      return http.post('/admin/dict/types', { type, sortOrder }, { suppressErrorToast: true }).then((r) => r.data)
     },
     update(id: number, body: { type?: string; sortOrder?: number }): Promise<TypeItem> {
-      return http.put(`/admin/dict/types/${id}`, body).then((r) => r.data)
+      return http.put(`/admin/dict/types/${id}`, body, { suppressErrorToast: true }).then((r) => r.data)
     },
     delete(id: number): Promise<void> {
-      return http.delete(`/admin/dict/types/${id}`).then((r) => r.data)
+      return http.delete(`/admin/dict/types/${id}`, { suppressErrorToast: true }).then((r) => r.data)
     },
     restore(id: number): Promise<TypeItem> {
-      return http.post(`/admin/dict/types/${id}/restore`).then((r) => r.data)
+      return http.post(`/admin/dict/types/${id}/restore`, { suppressErrorToast: true }).then((r) => r.data)
     },
     reorder(items: TypeReorderItem[]): Promise<{ updated: number }> {
-      return http.post('/admin/dict/types/reorder', { items }).then((r) => r.data)
+      return http.post('/admin/dict/types/reorder', { items }, { suppressErrorToast: true }).then((r) => r.data)
     },
     // 分类依据可观测: 一眼看出分类里有多少靠名称表、多少靠推断、多少无信息
     familySummary(): Promise<{ total: number; unclassified: number; items: FamilySummaryRow[] }> {
@@ -914,19 +914,19 @@ export const dictApi = {
       return http.post('/admin/dict/oem-no3s/import-xlsx', fd).then((r) => r.data)
     },
     create(oemNo3: string, sortOrder?: number): Promise<OemNo3Item> {
-      return http.post('/admin/dict/oem-no3s', { oemNo3, sortOrder }).then((r) => r.data)
+      return http.post('/admin/dict/oem-no3s', { oemNo3, sortOrder }, { suppressErrorToast: true }).then((r) => r.data)
     },
     update(id: number, body: { oemNo3?: string; sortOrder?: number }): Promise<OemNo3Item> {
-      return http.put(`/admin/dict/oem-no3s/${id}`, body).then((r) => r.data)
+      return http.put(`/admin/dict/oem-no3s/${id}`, body, { suppressErrorToast: true }).then((r) => r.data)
     },
     delete(id: number): Promise<void> {
-      return http.delete(`/admin/dict/oem-no3s/${id}`).then((r) => r.data)
+      return http.delete(`/admin/dict/oem-no3s/${id}`, { suppressErrorToast: true }).then((r) => r.data)
     },
     restore(id: number): Promise<OemNo3Item> {
-      return http.post(`/admin/dict/oem-no3s/${id}/restore`).then((r) => r.data)
+      return http.post(`/admin/dict/oem-no3s/${id}/restore`, { suppressErrorToast: true }).then((r) => r.data)
     },
     reorder(items: OemNo3ReorderItem[]): Promise<{ updated: number }> {
-      return http.post('/admin/dict/oem-no3s/reorder', { items }).then((r) => r.data)
+      return http.post('/admin/dict/oem-no3s/reorder', { items }, { suppressErrorToast: true }).then((r) => r.data)
     }
   },
   // ===== P2.2: Media (2 字段: media_name + media_model) =====
@@ -958,19 +958,19 @@ export const dictApi = {
       return http.post('/admin/dict/medias/import-xlsx', fd).then((r) => r.data)
     },
     create(mediaName: string, mediaModel?: string, sortOrder?: number): Promise<MediaItem> {
-      return http.post('/admin/dict/medias', { mediaName, mediaModel, sortOrder }).then((r) => r.data)
+      return http.post('/admin/dict/medias', { mediaName, mediaModel, sortOrder }, { suppressErrorToast: true }).then((r) => r.data)
     },
     update(id: number, body: { mediaName?: string; mediaModel?: string; sortOrder?: number }): Promise<MediaItem> {
-      return http.put(`/admin/dict/medias/${id}`, body).then((r) => r.data)
+      return http.put(`/admin/dict/medias/${id}`, body, { suppressErrorToast: true }).then((r) => r.data)
     },
     delete(id: number): Promise<void> {
-      return http.delete(`/admin/dict/medias/${id}`).then((r) => r.data)
+      return http.delete(`/admin/dict/medias/${id}`, { suppressErrorToast: true }).then((r) => r.data)
     },
     restore(id: number): Promise<MediaItem> {
-      return http.post(`/admin/dict/medias/${id}/restore`).then((r) => r.data)
+      return http.post(`/admin/dict/medias/${id}/restore`, { suppressErrorToast: true }).then((r) => r.data)
     },
     reorder(items: MediaReorderItem[]): Promise<{ updated: number }> {
-      return http.post('/admin/dict/medias/reorder', { items }).then((r) => r.data)
+      return http.post('/admin/dict/medias/reorder', { items }, { suppressErrorToast: true }).then((r) => r.data)
     }
   },
   // ===== P2.2: Machine (3 字段: machine_brand + machine_model + machine_name) =====
@@ -993,7 +993,7 @@ export const dictApi = {
     //   停用后公开机型树/联想/目录立即不再展示 (后端清缓存)
     setOemEnabled(id: number, enabled: boolean): Promise<MachineItem> {
       const action = enabled ? 'enable' : 'disable'
-      return http.post(`/admin/dict/machines/${id}/${action}`).then((r) => r.data)
+      return http.post(`/admin/dict/machines/${id}/${action}`, undefined, { suppressErrorToast: true }).then((r) => r.data)
     },
     typeahead(q?: string, limit = 20): Promise<{ count: number; items: MachineTypeaheadItem[] }> {
       const params: Record<string, any> = { limit }
@@ -1017,19 +1017,19 @@ export const dictApi = {
     },
     // Day 11 Phase 1 BUG FIX B: 补 machineCategory 参数 (之前 create 漏传, update 有)
     create(machineBrand: string, machineModel?: string, machineName?: string, sortOrder?: number, machineCategory?: string): Promise<MachineItem> {
-      return http.post('/admin/dict/machines', { machineBrand, machineModel, machineName, sortOrder, machineCategory }).then((r) => r.data)
+      return http.post('/admin/dict/machines', { machineBrand, machineModel, machineName, sortOrder, machineCategory }, { suppressErrorToast: true }).then((r) => r.data)
     },
     update(id: number, body: { machineBrand?: string; machineModel?: string; machineName?: string; machineCategory?: 'Agriculture' | 'Commercial' | 'Construction' | 'others'; sortOrder?: number }): Promise<MachineItem> {
-      return http.put(`/admin/dict/machines/${id}`, body).then((r) => r.data)
+      return http.put(`/admin/dict/machines/${id}`, body, { suppressErrorToast: true }).then((r) => r.data)
     },
     delete(id: number): Promise<void> {
-      return http.delete(`/admin/dict/machines/${id}`).then((r) => r.data)
+      return http.delete(`/admin/dict/machines/${id}`, { suppressErrorToast: true }).then((r) => r.data)
     },
     restore(id: number): Promise<MachineItem> {
-      return http.post(`/admin/dict/machines/${id}/restore`).then((r) => r.data)
+      return http.post(`/admin/dict/machines/${id}/restore`, { suppressErrorToast: true }).then((r) => r.data)
     },
     reorder(items: MachineReorderItem[]): Promise<{ updated: number }> {
-      return http.post('/admin/dict/machines/reorder', { items }).then((r) => r.data)
+      return http.post('/admin/dict/machines/reorder', { items }, { suppressErrorToast: true }).then((r) => r.data)
     }
   },
   // ===== P2.2: Engine (2 字段: engine_brand + engine_type) =====
@@ -1061,19 +1061,19 @@ export const dictApi = {
       return http.post('/admin/dict/engines/import-xlsx', fd).then((r) => r.data)
     },
     create(engineBrand: string, engineType?: string, sortOrder?: number): Promise<EngineItem> {
-      return http.post('/admin/dict/engines', { engineBrand, engineType, sortOrder }).then((r) => r.data)
+      return http.post('/admin/dict/engines', { engineBrand, engineType, sortOrder }, { suppressErrorToast: true }).then((r) => r.data)
     },
     update(id: number, body: { engineBrand?: string; engineType?: string; sortOrder?: number }): Promise<EngineItem> {
-      return http.put(`/admin/dict/engines/${id}`, body).then((r) => r.data)
+      return http.put(`/admin/dict/engines/${id}`, body, { suppressErrorToast: true }).then((r) => r.data)
     },
     delete(id: number): Promise<void> {
-      return http.delete(`/admin/dict/engines/${id}`).then((r) => r.data)
+      return http.delete(`/admin/dict/engines/${id}`, { suppressErrorToast: true }).then((r) => r.data)
     },
     restore(id: number): Promise<EngineItem> {
-      return http.post(`/admin/dict/engines/${id}/restore`).then((r) => r.data)
+      return http.post(`/admin/dict/engines/${id}/restore`, { suppressErrorToast: true }).then((r) => r.data)
     },
     reorder(items: EngineReorderItem[]): Promise<{ updated: number }> {
-      return http.post('/admin/dict/engines/reorder', { items }).then((r) => r.data)
+      return http.post('/admin/dict/engines/reorder', { items }, { suppressErrorToast: true }).then((r) => r.data)
     }
   }
 }

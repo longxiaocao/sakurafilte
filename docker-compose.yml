@@ -104,7 +104,7 @@ services:
       - Minio__Endpoint=minio:9000
       - Minio__AccessKey=${MINIO_ACCESS_KEY:-minioadmin}
       - Minio__SecretKey=${MINIO_SECRET_KEY:-minioadmin}
-      - Minio__PublicEndpoint=${MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
+      - Minio__PublicEndpoint=${MINIO_PUBLIC_ENDPOINT:-}
       - Storage__Provider=${STORAGE_PROVIDER:-minio}
       - Auth__DevStaticToken=${ADMIN_TOKEN:-dev-admin-token-rotate-in-prod-MZK4R9P3X6V2N7Q1L5F0B8H3C}
       - Search__CursorHmacKey=${CURSOR_HMAC_KEY:-dev-cursor-hmac-key-rotate-in-prod-XYZ7K3P9Q2M5V8N1B4D6F0G2H}

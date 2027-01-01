@@ -199,6 +199,43 @@ public sealed class OemCatalogImageServiceIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task UploadAsync_ReplacingWithDifferentExtension_DeletesOldObjectNoOrphan()
+    {
+        // ADR #98 P6: png→jpg 换扩展名替换后, 旧键对象不再被引用, 必须同步删除 (无孤儿对象)
+        if (_connectionString is null) { _output.WriteLine("跳过: PG_TEST_CONNECTION_STRING 必须显式指向 sakurafilter_int_tests"); return; }
+
+        var oemNo1 = $"E2E{Guid.NewGuid():N}"[..16];
+        var batchId = await CreateCatalogProductAsync(oemNo1);
+        var storage = CreateStorageMock();
+        await using var dataSource = new NpgsqlDataSourceBuilder(_connectionString).Build();
+        var sut = new OemCatalogImageService(dataSource, storage.Object, CreateConfig());
+        var pngKey = $"catalog-products/{oemNo1.ToUpperInvariant()}/1.png";
+        var jpgKey = $"catalog-products/{oemNo1.ToUpperInvariant()}/1.jpg";
+        try
+        {
+            await using var png = new MemoryStream(PngSignature());
+            var first = await sut.UploadAsync(oemNo1, 1, png, "image/png", "tester", default);
+            first.ImageKey.Should().Be(pngKey);
+
+            await using var jpg = new MemoryStream(JpegSignature());
+            var replaced = await sut.UploadAsync(oemNo1, 1, jpg, "image/jpeg", "tester-2", default);
+            replaced.ImageKey.Should().Be(jpgKey);
+
+            // 数据库记录指向新键, 旧键对象被清理 (清理失败仅记日志, 不影响保存)
+            storage.Verify(s => s.UploadAsync(jpgKey, It.IsAny<Stream>(), "image/jpeg", It.IsAny<CancellationToken>()), Times.Once);
+            storage.Verify(s => s.DeleteAsync(pngKey, It.IsAny<CancellationToken>()), Times.Once);
+
+            var listed = await sut.ListAsync(oemNo1, default);
+            listed.Should().ContainSingle();
+            listed[0].ImageKey.Should().Be(jpgKey);
+        }
+        finally
+        {
+            await DeleteCatalogProductAsync(oemNo1, batchId);
+        }
+    }
+
     private async Task CreateFailingImageWriteTriggerAsync()
     {
         await using var connection = new NpgsqlConnection(_connectionString);

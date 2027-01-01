@@ -109,6 +109,18 @@ public sealed class OemImportJobService
             await file.CopyToAsync(fs, ct);
         }
 
+        // 上传即校验工作簿可读且表头含 OEM NO 1，损坏/伪造 .xlsx 在此拦截并清理临时目录；
+        // 否则会"上传成功"并在创建任务后才以 ClosedXML 原始异常失败（客户无法判断该改什么）。
+        try
+        {
+            StagingWorkbookReader.ValidateWorkbook(path);
+        }
+        catch
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* 清理失败不掩盖原始校验错误 */ }
+            throw;
+        }
+
         var record = new UploadedFile(uploadId, kind, safeName, path, file.Length, DateTimeOffset.UtcNow);
         lock (_gate)
         {

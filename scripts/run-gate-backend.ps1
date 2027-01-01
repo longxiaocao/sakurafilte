@@ -26,7 +26,8 @@ $env:MeiliSearch__ApiKey = $env:MEILI_MASTER_KEY
 $env:Minio__Endpoint = 'localhost:25900'
 $env:Minio__AccessKey = $env:MINIO_ACCESS_KEY
 $env:Minio__SecretKey = $env:MINIO_SECRET_KEY
-$env:Minio__PublicEndpoint = 'http://localhost:25900'
+# MinIO bucket is private: leave PublicEndpoint empty so image URLs fall back to /api/public/images proxy.
+$env:Minio__PublicEndpoint = ''
 $env:Storage__Provider = $env:STORAGE_PROVIDER
 $env:Auth__DevStaticToken = $env:ADMIN_TOKEN
 $env:Search__CursorHmacKey = $env:CURSOR_HMAC_KEY

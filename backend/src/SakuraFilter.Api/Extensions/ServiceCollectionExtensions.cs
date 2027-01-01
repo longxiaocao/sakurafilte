@@ -362,10 +362,13 @@ public static class ServiceCollectionExtensions
                 .WithSSL(useSSL)
                 .Build();
             logger.LogInformation("[Storage] Provider=minio, Endpoint={Endpoint}, Bucket={Bucket}", minioEndpoint, minioConfig["BucketName"]);
+            // WHY 不再默认拼 http://{endpoint}：MinIO 桶默认私有且对象路径需含 bucket，直连只会 403 →
+            //   管理端/前台上传后图片裂图。未显式配置可公开访问的前缀（如反代 /media/sakurafilter）时
+            //   返回 null，由调用方回退 /api/public/images/{key} 代理（生产 R2 同为该约定）。
             return new MinioStorage(
                 minioClient,
                 minioConfig["BucketName"] ?? "sakurafilter",
-                minioConfig["PublicEndpoint"] ?? $"http://{minioEndpoint}"
+                minioConfig["PublicEndpoint"] ?? ""
             );
         });
         return services;

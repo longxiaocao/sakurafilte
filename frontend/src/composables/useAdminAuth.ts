@@ -86,6 +86,35 @@ export const useAdminAuthStore = defineStore('adminAuth', () => {
     { deep: true }
   )
 
+  // 🔧 fix(ADR #98 T4): 跨标签页登录态同步 — 监听 storage 事件 (仅在其他标签页触发)。
+  //   WHY: 不同步时, 标签页 B 登出后标签页 A 仍持有有效 JWT 可继续写库 (客户行程实测);
+  //   标签页 B 登录/续期时 A 也应采用同一会话, 避免 A 用过期 token 请求触发 401。
+  //   clearAuth 走 removeItem → e.newValue 为 null → 本页清空登录态, 下次写入即被 401 拦截跳登录页。
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (e) => {
+      if (e.key !== STORAGE_KEY) return
+      if (e.newValue === null) {
+        token.value = ''
+        refreshToken.value = ''
+        user.value = null
+        expiresAt.value = 0
+        return
+      }
+      try {
+        const incoming = JSON.parse(e.newValue) as AuthPersistShape | null
+        if (!incoming || typeof incoming.token !== 'string') return
+        if (incoming.token !== token.value) {
+          token.value = incoming.token
+          refreshToken.value = incoming.refreshToken || ''
+          user.value = incoming.user ?? null
+          expiresAt.value = incoming.expiresAt || 0
+        }
+      } catch {
+        // 其他标签页写入了损坏数据: 忽略, 保持本页现状
+      }
+    })
+  }
+
   // 一次性写入所有 JWT 字段 + 计算 expiresAt
   function setAuth(payload: LoginResponse) {
     token.value = payload.accessToken
