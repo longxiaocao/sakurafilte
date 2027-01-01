@@ -1819,3 +1819,36 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 生产探针：`_prod_admin_deep_probe.mjs` 6/6 PASS（登录、D3 新增置顶可见 firstRowHasNew=true、D6 重复品牌单条「字典值已存在」、D7 弹窗标题「编辑 OEM 品牌」、D12 排序页缓存立即失效 inBrands=true、D9 软删）+ `_prod_admin_probe2.mjs` 4/4 PASS（T4 另一标签页登出后本页保存 401 被拒、T5 刷新回登录页、E4 伪造 .xlsx 上传即拒 uploaded=false、登录复验）；只读探针 10/10 PASS；清理后基线 `catalog=48735 legacy=48735 pending=0 dead=0 overrides=1 brands=4736` 前后一致、Meili 48739、保留的 2 条第三方手工记录（`HI-039`/`160603020018B`）仍在、无硬错误。
   - 说明：生产 `catalog.oem_product_images` 现为 0 行（无图片数据），P3/P4 生产侧以「空 PublicEndpoint 回退代理」配置验证 + 门禁浏览器实测覆盖；生产走 R2 + `/media/sakurafilter` 反代前缀不受影响。
 关联文件: backend/src/SakuraFilter.Api/Endpoints/DictionaryEndpoints.cs, backend/src/SakuraFilter.Api/Services/OemCatalogImageService.cs, backend/src/SakuraFilter.Api/Services/OemImportJobService.cs, backend/src/SakuraFilter.Etl/Staging/StagingWorkbookReader.cs, backend/src/SakuraFilter.Api/Extensions/ServiceCollectionExtensions.cs, backend/src/SakuraFilter.Api/appsettings.json, backend/src/SakuraFilter.Api/appsettings.Development.json, backend/tests/SakuraFilter.Api.Tests/Integration/AdminDictBrandCacheIntegrationTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/OemCatalogImageServiceIntegrationTests.cs, backend/tests/SakuraFilter.Api.Tests/OemImportJobServiceTests.cs, backend/tests/SakuraFilter.Api.Tests/R2PublicEndpointConfigurationTests.cs, frontend/src/api/index.ts, frontend/src/composables/useDictManager.ts, frontend/src/composables/useAdminAuth.ts, frontend/src/views/admin/AdminOemBrandsView.vue, frontend/src/i18n/locales/zh-CN.ts, frontend/src/i18n/locales/en-US.ts, frontend/tests/unit/dict-error-toast-suppress.test.ts, frontend/tests/unit/cross-tab-auth-sync.test.ts, frontend/tests/unit/dict-create-visibility.test.ts, docker-compose.yml, scripts/run-gate-backend.ps1, .env.example
+
+## ADR #99: 公开详情两套数据路径收敛为单一 catalog 口径（SSR 统一）+ 字典 XLSX 导入健壮性 + 图片/代理链路实测
+
+日期: 2027-01-01
+状态: 已采纳
+
+背景:
+  - ADR #98 遗留未穷尽项: 字典 XLSX 导入（仅 CSV 实测）、目录图片 6 槽位全填、公开侧 SSR 旧版 `/products/...` 口径、生产图片代理链路。用户问「现在应该已经不存在两套路径了吧，之前都修了」——实测否: SSR 详情页 (Pages/Products/Detail.cshtml, SEO 主入口) 读 legacy `public.products`，公开 SPA (`/seo/...` → `/api/public/oem-catalog/*`) 读 catalog，同一产品两个页面显示不一致。实测门禁 `SO 3335`: SSR「OEM 2 = SO 3335 / 产品名称 2 = - / 无规格行 / 无机型区块」，SPA「OEM 2 = — / productName2 = Filter for engine / D1-H3+螺纹齐全 / 机型 586」。legacy `oem_2` 100% 复制 OEM 编号（门禁 10021/10021，生产 48734/48735，唯一不同为 2026-09 历史手工行 ZZ），属 ETL 历史伪影。
+  - legacy→catalog 匹配键可靠: `catalog.oem_key = catalog.normalize_oem_no1(oem_no_display)`，门禁 10021/10021 全匹配，生产 48734/48735（唯一未匹配即上述 ZZ 手工行）。
+  - 字典 XLSX 导入探针发现 2 缺陷: ①损坏/伪造 .xlsx 上传 8 个字典 section 均以 ClosedXML FileFormatException 裸异常 → 500「服务内部错误」（ADR #98 E4 只修了 ETL 导入路径，字典路径未覆盖）；②行级保存失败时 errors 仅含 EF 包装消息「An error occurred while saving the entity changes」，内层原因被吞无法定位（首轮探针 T6 瞬态失败即因此无法定位根因，复跑时消失——疑与后台集成测试并发争用同一 PG 实例相关）。
+  - 目录图片 6 槽位与生产图片代理链路: 实测无新缺陷（ADR #98 P3/P4/P6 修复的行为验证）。
+
+决策:
+  - SSR 显示口径统一到 catalog（单一数据路径）: 新增 `PublicCatalogDisplayService`，按 `catalog.normalize_oem_no1(oem_no_display)` 直连 catalog（与公开 SPA 详情端点同 SQL 语义: oem2 仅 override、productName2 override→启用机型应用、规格 spec_payload‖override 合并、交叉引用/机型应用聚合、备注 override→spec_payload）。`Detail.cshtml.cs` 的 slug 解析仍走 `IProductDetailService`（三级 fallback + 二次校验 + canonical/sitemap 不动），解析成功后用 catalog 数据覆盖 DTO 显示字段（`record with` 表达式）；catalog 无图时保留 legacy 主图；匹配失败或查询异常仅记日志并回退 legacy 显示（SSR 永不因 enrich 失败 500）；未匹配行（历史手工）保持 legacy 原样。
+  - 规格别名读取抽为共享 `CatalogSpecJson`（ReadJson/ReadSpecText/SpecNumberAny/SpecIntAny/SpecTextAny 自 `PublicOemCatalogEndpoints` 移出），公开端点与 SSR 引用同一实现，杜绝口径漂移。
+  - 字典 XLSX 导入健壮性: 新增 `ImportXlsxSafeAsync` 包装全部 8 个 section 的 import-xlsx——解析异常返回 400 可读中文错误（「无法解析 XLSX 文件, 请确认上传的是有效的 .xlsx 工作簿 (原因: …)」）；`ImportOemBrandRows`/`ImportDictRows`/`ImportMachineRows` 的 errors.Add 改为 `ex.GetBaseException().Message` 透出内层原因。
+  - legacy `/api/public/products` API 与 sitemap 保持 legacy 口径不动（SPA 已不消费该 API，仅 301 兼容旧链路）；生产 `.env.prod` 的 `MINIO_PUBLIC_ENDPOINT=/media/sakurafilter` 为未使用旧键（r2 provider 不读），nginx `/media/` 返回 404，图片链路完全依赖 `/api/public/images/{key}` 代理（实测验证）。
+
+排除方案:
+  - SSR 整页改查 catalog: slug 三级 fallback（OemNoDisplay→Oem2→Mr1 + cross_references EXISTS）深度依赖 legacy 表与 EF 查询，重写回归面大；保留解析层、只统一显示层是最小正确改动。
+  - 仅在模板里把 `oem_2 == oem_no_display` 显示为「-」: 只治 OEM 2 一个症状，产品名称 2/规格/机型缺失不解决，且 SSR 仍可能与 SPA 漂移。
+  - ETL 修正 legacy `oem_2` 数据: 48,735 行写放大、影响后台编辑表单读数，且 catalog 才是显示口径，无必要。
+  - 损坏 XLSX 在 ParseXlsxRows 内吞异常返回空行: 静默导入 0 行比明确报错更差。
+
+验证:
+  - 后端: `dotnet build SakuraFilter.sln` 0 警告 0 错误; `Category!=Integration` 797 passed; 集成 Category=Integration 126/126 passed（新增 PublicCatalogDisplayServiceIntegrationTests 与 DictXlsxImportRobustnessIntegrationTests）（新增 `PublicCatalogDisplayServiceIntegrationTests`: 种子 staging 批次→catalog 产品/override/xref/机型字典与应用→legacy 行，断言 oem2 仅 override、规格别名（"79.0 mm"→79.0）、productName2 覆盖优先级、xref/机型聚合、未匹配返回 null; 新增 `DictXlsxImportRobustnessIntegrationTests`: 损坏 xlsx → 400 中文错误，双 section 覆盖）。
+  - 门禁实测: SSR `SO 3335` 页 OEM 2 =「-」、产品名称 2 = Filter for engine、规格 D1/D2/D3/H1/H2/H3/D7 全渲染、适配机型 586 与 catalog 精确一致、JSON 数据岛 `oem2:null, d1Mm:79.0`; 404 分支正常; 图片上传后 SSR 主图 `/api/public/images/...` 200。
+  - 字典 XLSX 探针 `_dict_xlsx_probe.mjs` 8/8 PASS（创建 2 条/列表可见+排序/幂等重导 updated=2/损坏 400 中文错误/空工作簿无异常/name1 section created=1+落库可见/deleted=1 列软删 2 条）；6 槽位图片探针 `_catalog_images_6slot_probe.mjs` 9/9 PASS（png/jpg/webp 混合 6 槽全填、代理 URL+GET 200、伪造图片 400、jpg→png 替换旧对象删除无孤儿、删除槽位对象清理、清零残留）；生产图片闭环 `_prod_image_proxy_probe.mjs` 6/6 PASS（R2 上传→imageUrl 代理路径→nginx+API 代理 200 image/png→R2 对象存在→公开目录 API 同源 URL→删除后 DB+R2 零残留）。
+  - 回归: 公开访客行程 `_customer_public_journey.mjs` 29/29 PASS; 后台深度行程 `_customer_admin_deep_journey.mjs` 39/39 PASS、基线 `catalog=48733 legacy=10021 pending=0 dead=0` 前后一致、残留 brands/catalog/batches/objects 全 0。
+  - 生产部署（待执行: 提交推送 → CI 全绿 → deploy-prod.sh（tag 先递增）→ 生产复验）：CI 四工作流全 success（commit `ff86dac`）；镜像 `sakurafilter-api:1.0.94-ff86dac` / `sakurafilter-web:1.0.106-ff86dac`（部署前已按 tag 规范递增 `.env.prod`，吸取 ADR #98 tag 事件教训）；回滚目标 `1.0.93-3f7a82d` / `1.0.105-3f7a82d`。生产探针: SSR 页 catalog 口径复验 + 字典 XLSX/损坏文件 400 + 图片闭环复跑 + 只读探针 10/10；生产基线 `catalog=48735 legacy=48735 pending=0 dead=0 overrides=1 Meili=48739` 不变，保留 2 条第三方手工记录仍在。
+  - 已知未穷尽项: 非 Chrome 浏览器（用户明确跳过）；ETL 三类模板真实数据全量导入；SSR「同 MR.1 其他 OEM 3」推荐块仍按 legacy 查询（catalog 口径未统一，属增强非缺陷）。
+
+关联文件: backend/src/SakuraFilter.Api/Services/PublicCatalogDisplayService.cs, backend/src/SakuraFilter.Api/Services/CatalogSpecJson.cs, backend/src/SakuraFilter.Api/Pages/Products/Detail.cshtml.cs, backend/src/SakuraFilter.Api/Endpoints/PublicOemCatalogEndpoints.cs, backend/src/SakuraFilter.Api/Endpoints/DictionaryEndpoints.cs, backend/src/SakuraFilter.Api/Extensions/ServiceCollectionExtensions.cs, backend/tests/SakuraFilter.Api.Tests/Integration/PublicCatalogDisplayServiceIntegrationTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/DictXlsxImportRobustnessIntegrationTests.cs
