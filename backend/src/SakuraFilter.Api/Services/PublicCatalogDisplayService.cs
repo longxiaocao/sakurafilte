@@ -141,22 +141,48 @@ public sealed class PublicCatalogDisplayService
 
     /// <summary>
     /// ADR #100: 批量取 OEM 编号 → catalog 机型摘要 (第一条启用机型应用的 brand + model)。
-    ///   - 匹配键: catalog.normalize_oem_no1(oem) → oem_key (与 GetByOemDisplayAsync 同口径)。
+    ///   - 匹配键与公开 SPA 详情端点 (GET /api/public/oem-catalog/products/{oem}) 完全同语义:
+    ///     优先 oem_key = normalize_oem_no1(oem) 直连; 无直连时按 oem_cross_references.oem_no_3
+    ///     紧凑回退匹配 (剔除软删品牌, 走 idx_oem_catalog_xrefs_no3_norm_btree 索引)。
     ///   - 返回字典键为输入原串; 未匹配目录行/无启用机型应用的输入不在字典中 (调用方回退 legacy)。
     ///   - SSR 推荐块用: 单条 SQL 批量查询, 避免 N+1。
-    /// </summary>
-    public async Task<Dictionary<string, string>> GetMachineTypeSummariesAsync(
+    /// </summary>    public async Task<Dictionary<string, string>> GetMachineTypeSummariesAsync(
         IReadOnlyCollection<string> oemNos, CancellationToken ct)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (oemNos.Count == 0) return result;
 
         const string sql = """
-            WITH wanted AS (SELECT unnest(@oems::text[]) AS oem)
-            SELECT w.oem,
-                   a.machine_brand, a.machine_model
-            FROM wanted w
-            JOIN catalog.oem_products p ON p.oem_key = catalog.normalize_oem_no1(w.oem)
+            WITH wanted AS (
+                SELECT t.oem,
+                       regexp_replace(upper(t.oem), '[^[:alnum:]]', '', 'g') AS compact
+                FROM unnest(@oems::text[]) AS t(oem)
+            ),
+            -- WHY 拆 direct/xref 两个分支再 UNION: OR 条件 join 会让 planner 逐行 probe
+            --   52 万 xref 全表 (生产实测 292s); 拆分后 xref 分支走
+            --   idx_oem_catalog_xrefs_no3_norm_btree 索引 (10 值 632ms, 2027-01-01 EXPLAIN)。
+            direct AS (
+                SELECT w.oem, p.id, 0 AS prio
+                FROM wanted w
+                JOIN catalog.oem_products p ON p.oem_key = catalog.normalize_oem_no1(w.oem)
+            ),
+            xref AS (
+                SELECT w.oem, x2.oem_product_id AS id, 1 AS prio
+                FROM wanted w
+                JOIN catalog.oem_cross_references x2
+                  ON regexp_replace(lower(x2.oem_no_3), '[^[:alnum:]]', '', 'g') = lower(w.compact)
+                WHERE NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b
+                                  WHERE b.brand = x2.oem_brand AND b.deleted_at IS NOT NULL)
+            ),
+            top AS (
+                SELECT oem, id FROM (
+                    SELECT oem, id, ROW_NUMBER() OVER (PARTITION BY oem ORDER BY prio, id) AS rn
+                    FROM (SELECT oem, id, prio FROM direct UNION ALL SELECT oem, id, prio FROM xref) u
+                ) r WHERE rn = 1
+            )
+            SELECT t.oem, a.machine_brand, a.machine_model
+            FROM top t
+            JOIN catalog.oem_products p ON p.id = t.id
             JOIN LATERAL (
                 SELECT a2.machine_brand, a2.machine_model
                 FROM catalog.oem_machine_applications a2
