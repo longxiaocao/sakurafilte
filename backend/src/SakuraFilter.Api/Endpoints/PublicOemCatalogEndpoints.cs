@@ -34,11 +34,44 @@ public static class PublicOemCatalogEndpoints
             if (requested.Length > 6)
                 return Results.BadRequest(new { code = "OEM_COMPARE_MAX_ITEMS", detail = "最多对比 6 个产品" });
 
-            // 目录对比必须以 OEM NO 1 解析；不可把 catalog 数字 id 送入旧 products 表。
+            // ADR #101: 目录对比优先按 OEM NO 1 直连; 未直连时按 catalog.oem_cross_references.oem_no_3
+            //   紧凑回退解析到所属 OEM NO 1 (与公开详情端点/SSR 推荐块同语义)。
+            //   WHY: SSR 详情页 JSON 数据岛 oemNoDisplay 为首个公开 OEM 3 (PublicProductDetailDto.From),
+            //   CompareApp 将其送入本端点; 此前仅按 oem_key 匹配导致 SSR「加入对比」永远 0 项 (生产实测)。
+            //   WHY 拆 direct / missed→xref: OR-JOIN 会使 planner 全表扫描 52 万 xref (653ms);
+            //   仅回退未直连键后走 idx_oem_catalog_xrefs_no3_norm_btree (生产实测 4.4ms)。
             const string sql = """
                 WITH requested AS (
                     SELECT value AS oem_key, ordinality
                     FROM unnest(@oem_no_1::text[]) WITH ORDINALITY AS input(value, ordinality)
+                ),
+                direct AS (
+                    SELECT r.oem_key AS requested_key, p.id, 0 AS prio, r.ordinality
+                    FROM requested r
+                    JOIN catalog.oem_products p ON p.oem_key = r.oem_key
+                ),
+                missed AS (
+                    SELECT r.oem_key, lower(r.oem_key) AS compact, r.ordinality
+                    FROM requested r
+                    WHERE NOT EXISTS (SELECT 1 FROM catalog.oem_products p WHERE p.oem_key = r.oem_key)
+                ),
+                xref AS (
+                    SELECT DISTINCT ON (m.oem_key)
+                           m.oem_key AS requested_key, x.oem_product_id AS id, 1 AS prio, m.ordinality
+                    FROM missed m
+                    JOIN catalog.oem_cross_references x
+                      ON regexp_replace(lower(x.oem_no_3), '[^[:alnum:]]', '', 'g') = m.compact
+                    WHERE NOT EXISTS (SELECT 1 FROM public.xref_oem_brand b
+                                      WHERE b.brand = x.oem_brand AND b.deleted_at IS NOT NULL)
+                    ORDER BY m.oem_key, x.id
+                ),
+                resolved AS (
+                    -- 多个 OEM 3 回退到同一 OEM NO 1 时按目录产品去重, 保留用户最早的选择顺序
+                    SELECT DISTINCT ON (u.id) u.requested_key, u.id, u.prio, u.ordinality
+                    FROM (SELECT requested_key, id, prio, ordinality FROM direct
+                          UNION ALL
+                          SELECT requested_key, id, prio, ordinality FROM xref) u
+                    ORDER BY u.id, u.ordinality, u.prio
                 )
                 SELECT p.id, p.oem_key, p.oem_no_1_display,
                        COALESCE(o.override_values->>'productName1', p.product_name_candidates->>0),
@@ -85,8 +118,8 @@ public static class PublicOemCatalogEndpoints
                            AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d WHERE d.machine_brand=a.machine_brand AND d.machine_model=a.machine_model AND d.is_enabled)
                            ORDER BY a.id LIMIT 1)),
                        COALESCE(o.override_values->>'remark', p.spec_payload->>'remark')
-                FROM requested r
-                JOIN catalog.oem_products p ON p.oem_key=r.oem_key
+                FROM resolved r
+                JOIN catalog.oem_products p ON p.id=r.id
                 LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id=p.id
                 ORDER BY r.ordinality;
                 """;

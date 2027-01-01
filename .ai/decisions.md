@@ -1879,3 +1879,35 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   ③ ETL 三类模板真实数据全量导入（用户要求的未穷尽项，本 ADR 完成收口）：隔离库 `sakurafilter_int_tests` 以生产同源真实文件（data0827.xlsx 22229 行 specs / OEM NUMBER0827.xlsx 529630 行 oem-numbers / dataa0827.xlsx 738086 行 applications，与生产批次 1 文件行数精确一致）全量跑 `stage-import → stage-clean → stage-publish-oem-catalog`：staging issues 11889 与生产批次 1 精确一致；清洗 specs 10020/conflicts 245/oem-numbers 529499/applications 721539；发布 catalog products 48733 / xrefs 529499 / machine apps 709843——与生产按批次分解值（批次1: 48733/529499/709843；批次2 手工: +2/+1/0）逐层精确一致；oem_key 全集 diff 仅差生产手工记录 2 条（160603020018B、HI-039，全新导入不含手工批次属预期）；抽样 SO3335（oil/79.0mm/206xref/586app）与 SH56212（hydraulic/59.0mm/281/10515）字段级与生产完全一致；display 层 4214 处差异全部为生产人工 display 格式修补（SH51246→SH 51246 空格），normalize 键层面 0 差异。验证后隔离库已清空恢复。
   ④ 生产部署后探针复验（见 deployment 记录）。
 关联文件: backend/src/SakuraFilter.Api/Controllers/PublicFeaturedController.cs, backend/src/SakuraFilter.Api/Pages/Products/Detail.cshtml.cs, backend/src/SakuraFilter.Api/Services/PublicCatalogDisplayService.cs, backend/src/SakuraFilter.Api/Controllers/PublicProductController.cs, frontend/src/composables/useCompareStore.ts, frontend/src/components/CompareFloatingBar.vue, frontend/src/components/CompareApp.vue, frontend/src/views/public/PublicSearchView.vue, frontend/src/api/index.ts, frontend/src/api/types.ts, backend/tests/SakuraFilter.Api.Tests/Integration/PublicFeaturedCatalogIntegrationTests.cs, frontend/tests/unit/useCompareStoreCatalog.test.ts, frontend/tests/unit/PublicSearchViewOemNo2.test.ts, frontend/tests/e2e/real-search-compare.spec.ts, frontend/tests/e2e/real-ui-theme-i18n-mobile.spec.ts, frontend/tests/e2e/public-search-detail-back.spec.ts
+
+#101 SSR 推荐块 MR.1 分组锚点彻底 catalog 化 + 修复 SSR「加入对比」OEM 3 解析缺陷（2027-01-01）
+决策: 回答用户「推荐块 MR.1 分组锚点能不能也统一 catalog？使用最优解进行分析，其次继续查找是否还存在缺陷」。结论：可以且必须统一；用最优解（零数据迁移、catalog 主键作锚、legacy 仅异常回退）落地，并在缺陷续查中抓出并修掉一个线上真实的「加入对比 0 项」缺陷。
+  ① MR.1 语义实证与最优解分析（生产库只读核查）：
+     - `public.products.mr_1` 在 48733 条中 **48733 个互不相同**（0 重复），且等于 `oem_no_display` 去空格/非字母数字符号后的紧凑键（47349 条精确等于 `oem_key`，446 条为小写变体，1384 条把 `/` 等符号转成 `-`）。即 legacy「MR.1」并非跨 OEM 1 的产品族编号，而是 OEM NO.1 自身的 1:1 规范化键。
+     - 因此「同 MR.1 其他 OEM 3」在 catalog 中的严格等价表达 = **同一 catalog.oem_products 行的 catalog.oem_cross_references 全集**，无需回填 48733 行到 `catalog.oem_mr1_mappings`（该表已有 `uq_catalog_oem_mr1_active_value` 唯一约束，本质上也是 1:1）。
+     - 等价性实测：SH56212（281 xref）、SO3335（206）、BE103（49）、140-50（3）、LVO 1"ALU（2）、M10S1/2（1）、MAH 341790/2 CH（1）legacy 与 catalog 逐条差集均为 **0**；抽样 12 个小写 MR.1 行全部 0 差异。
+  ② 推荐块 catalog 化实现：
+     - `PublicCatalogDisplayService.GetSiblingRecommendationsAsync(catalogProductId, currentOemDisplay, limit, ct)`：锚点优先 `catalog.oem_mr1_mappings` 有效 `mr1` → 同 mr1 目录产品；无显式映射时直接用当前 `catalog.oem_products.id`（与 legacy MR.1 严格 1:1 等价，覆盖全部 48733 行）。
+     - 数据源全 catalog：`oem_cross_references` + `oem_cross_reference_admin`（可见性/排序）+ `oem_product_overrides`（产品名供 SEO URL）+ 全站唯一品牌字典 `public.xref_oem_brand`（排序与软删过滤）。
+     - `Detail.cshtml.cs` 记录 `EnrichFromCatalogAsync` 命中的 `_catalogData`，推荐块走 catalog 查询；仅历史手工行（catalog 无匹配）或查询异常时回退 legacy `LoadSiblingOem3Async`，保证页面永不空白。
+     - 性能：生产 EXPLAIN ANALYZE（SH56212，281 xref / 50 输出）= **20.7ms**，全索引扫描，无 OR-JOIN 失控。
+  ③ 缺陷续查（用户要求「继续查找是否还存在缺陷」）——抓出并修复线上真实缺陷：
+     - **SSR 详情页「加入对比」永远 0 项**：`PublicProductDetailDto.From` 刻意把公开主编号 `oemNoDisplay` 取为首个已发布 OEM 3（生产实测 SSR 数据岛 `AC 10062 R`，而非 OEM NO.1 `SH 56212`）；`CompareApp` 将该 OEM 3 送入 `GET /api/public/oem-catalog/compare?oemNo1=`，端点此前仅按 `p.oem_key` 匹配 → 生产实测 `AC10062R` 返回 `count=0`，`SH56212` 返回 `count=1`。修复：对比端点增加 **仅针对未直连键** 的 OEM 3 紧凑回退（`missed → xref` 分支，走 `idx_oem_catalog_xrefs_no3_norm_btree`；剔除软删品牌；按 catalog 产品去重保留最早选择顺序）。生产 EXPLAIN 6 值混合 **4.4ms**（对比 OR-JOIN 653ms / LATERAL 3233ms）。
+     - 顺带清理 `product-detail-client.ts` CompareApp 过时注释与多余 legacy `productId` 传参、`CompareApp.vue` 的 `CompareProps.productId`。
+     - 集成测试健壮性：ETL 全量验证清库后 `AdminXrefReorderCatalogConvergenceIntegrationTests` 依赖的 `__manual_admin__` 持久种子批次缺失导致 4 项 NullReferenceException；改为测试内幂等自建种子，消除对外部残留数据的隐性依赖。
+理由:
+  - 推荐块若保持 legacy 锚点，则公开读路径永远存在一条活 legacy 依赖（详情页主体、featured、搜索、对比均已 catalog 化），用户质疑的「两套路径」就不算彻底收官。
+  - 选择「catalog.oem_products.id 作锚」而非「回填 oem_mr1_mappings 48733 行」：零数据迁移、零生产基线扰动、覆盖含 `/`→`-` 特殊字符的 1384 行（按字符串跨表匹配会漏这 1384 行），且天然对齐后台 `catalog.oem_mr1_mappings` 扩展语义。
+  - 对比端点回退而非改 `PublicProductDetailDto.From`：公开主编号取 OEM 3 是既有公开契约（可能已被外部/SEO 依赖），在对比入口做 OEM 3 → OEM NO.1 解析与 SPA 详情端点、推荐块机型摘要完全同语义，且不破坏任何前端/API 契约。
+排除方案:
+  - 回填 48733 行到 `catalog.oem_mr1_mappings`：改变生产数据基线（+48733 行），且与 1:1 的 `oem_key` 完全冗余；全量 ETL 重导后还需维护回填幂等，收益为负。
+  - 按 `upper(oem_key)=upper(mr_1)` 把 legacy MR.1 映射到 catalog：会漏掉 1384 个 `/`→`-` 变体行（实测 LVO1-ALU / M10S1-2 / MAH341790-2CH 全部 0 命中）。
+  - sitemap 同步 catalog 化：实测 legacy 与 catalog 口径的 `product_name_2` 在 12538/47350（26.5%）行不同，改动会导致 1.25 万条已被搜索引擎收录的 URL 漂移，且当前 35/35 抽样全部 200 可达；属 SEO 稳定性权衡，保留 legacy URL 生成口径不做迁移。
+  - 删除 `/api/public/compare`、`/api/public/product/*`、`/api/public/search` 旧只读端点：无前端调用方但可能为外部历史集成依赖，继续保留为兼容层；slug 解析读 legacy 是历史 URL 兼容必需；`public.xref_oem_brand` 是全站唯一品牌字典表，不构成两套路径。
+约束: SSR catalog 查询异常必须回退 legacy 不阻塞渲染；对比端点 OEM 3 回退只作用于未直连 catalog oem_key 的输入，且多个 OEM 3 指向同一目录产品时按产品去重；`catalog.oem_mr1_mappings` 当前 0 行属数据现状，后台可维护。
+验证:
+  ① 后端：非集成 797/797；集成 129/129（新增 `SiblingRecommendationsCatalogIntegrationTests`、`PublicOemCatalogSearchIntegrationTests.PublicCatalogCompareResolvesOem3Fallback_AndDeduplicatesByCatalogProduct`，并自愈 `__manual_admin__` 种子）。
+  ② 前端：`vue-tsc --noEmit` 0 error；vitest 49 files / 437 passed / 1 skipped。
+  ③ 生产只读实证（部署前）：`AC10062R` 对比 0 项缺陷复现；`SH56212` 281/281 xref 等价；catalog 推荐 SQL 20.7ms、对比回退 SQL 4.4ms。
+  ④ 生产部署与复验见后续 deployment 记录。
+关联文件: backend/src/SakuraFilter.Api/Services/PublicCatalogDisplayService.cs, backend/src/SakuraFilter.Api/Pages/Products/Detail.cshtml.cs, backend/src/SakuraFilter.Api/Endpoints/PublicOemCatalogEndpoints.cs, frontend/src/product-detail-client.ts, frontend/src/components/CompareApp.vue, backend/tests/SakuraFilter.Api.Tests/Integration/SiblingRecommendationsCatalogIntegrationTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/PublicOemCatalogSearchIntegrationTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/AdminXrefReorderCatalogConvergenceIntegrationTests.cs

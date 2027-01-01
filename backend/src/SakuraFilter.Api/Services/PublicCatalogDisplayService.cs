@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Npgsql;
+using NpgsqlTypes;
 using SakuraFilter.Core.DTOs;
 
 namespace SakuraFilter.Api.Services;
@@ -21,6 +22,18 @@ public sealed record CatalogDisplayData(
     List<XrefInfo> CrossReferences,
     List<MachineAppInfo> MachineApplications,
     int MachineApplicationCount);
+
+/// <summary>
+/// SSR 推荐块条目 (catalog 口径, ADR #101)。
+///   ProductName1/ProductName2 与公开 SPA 详情端点同语义, 供 BuildSiblingUrl 拼 SEO URL。
+/// </summary>
+public sealed record CatalogSiblingItem(
+    string? OemBrand,
+    string? OemNo3,
+    string? Oem2,
+    int SortOrder,
+    string? ProductName1,
+    string? ProductName2);
 
 /// <summary>
 /// SSR 详情页 catalog 口径取数服务 (ADR #99)。
@@ -208,6 +221,86 @@ public sealed class PublicCatalogDisplayService
             {
                 result[oem] = summary;
             }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// ADR #101: SSR「同 MR.1 其他 OEM 3」推荐块改以 catalog 为唯一分组锚点与数据源。
+    ///   - 锚点优先级: ① catalog.oem_mr1_mappings 中当前目录产品的有效 mr1 → 同 mr1 的所有目录产品;
+    ///     ② 无显式映射时以当前 catalog.oem_products.id 自身为锚
+    ///     (生产实测 legacy products.mr_1 与 OEM NO.1 严格 1:1, 48733/48733 唯一,
+    ///      故 "同 MR.1 其他 OEM 3" 的 catalog 等价就是同一目录产品的交叉引用全集)。
+    ///   - 显示与可见性: catalog.oem_cross_references + catalog.oem_cross_reference_admin +
+    ///     catalog.oem_product_overrides; 品牌排序与软删过滤使用全站唯一品牌字典 public.xref_oem_brand。
+    ///   - 生产 EXPLAIN ANALYZE: 281 条 xref / 50 条输出 = 20.7ms, 全索引扫描。
+    /// </summary>
+    public async Task<List<CatalogSiblingItem>> GetSiblingRecommendationsAsync(
+        long catalogProductId, string? currentOemDisplay, int limit, CancellationToken ct)
+    {
+        var result = new List<CatalogSiblingItem>();
+        if (catalogProductId <= 0 || limit <= 0) return result;
+
+        const string sql = """
+            WITH anchor AS (
+                SELECT m.mr1 FROM catalog.oem_mr1_mappings m
+                 WHERE m.oem_product_id = @catalog_id AND m.ended_at IS NULL
+                 ORDER BY m.id DESC LIMIT 1
+            ),
+            group_ids AS (
+                SELECT m2.oem_product_id AS id
+                  FROM anchor a JOIN catalog.oem_mr1_mappings m2
+                    ON m2.ended_at IS NULL AND m2.mr1 = a.mr1
+                 WHERE a.mr1 IS NOT NULL
+                UNION
+                SELECT p.id FROM catalog.oem_products p
+                 WHERE p.id = @catalog_id
+                   AND NOT EXISTS (SELECT 1 FROM anchor a WHERE a.mr1 IS NOT NULL)
+            ),
+            ranked AS (
+                SELECT x.oem_brand, x.oem_no_3,
+                       COALESCE(a.sort_order, 0) AS sort_order,
+                       COALESCE(b.sort_order, 2147483647) AS brand_sort_order,
+                       COALESCE(o.override_values->>'productName1', p.product_name_candidates->>0) AS product_name_1,
+                       COALESCE(o.override_values->>'productName2',
+                                (SELECT a2.product_name_2 FROM catalog.oem_machine_applications a2
+                                  WHERE a2.oem_product_id = p.id AND a2.product_name_2 IS NOT NULL
+                                    AND EXISTS (SELECT 1 FROM catalog.oem_machine_dictionary d
+                                                WHERE d.machine_brand=a2.machine_brand AND d.machine_model=a2.machine_model AND d.is_enabled)
+                                  ORDER BY a2.id LIMIT 1)) AS product_name_2,
+                       NULLIF(btrim(o.override_values->>'oem2'), '') AS oem_2
+                FROM group_ids g
+                JOIN catalog.oem_cross_references x ON x.oem_product_id = g.id
+                JOIN catalog.oem_products p ON p.id = g.id
+                LEFT JOIN catalog.oem_cross_reference_admin a ON a.catalog_xref_id = x.id
+                LEFT JOIN catalog.oem_product_overrides o ON o.oem_product_id = p.id
+                LEFT JOIN public.xref_oem_brand b ON b.brand = x.oem_brand AND b.deleted_at IS NULL
+                WHERE COALESCE(a.is_published, true)
+                  AND NOT COALESCE(a.is_discontinued, false)
+                  AND NOT EXISTS (SELECT 1 FROM public.xref_oem_brand bd
+                                   WHERE bd.brand = x.oem_brand AND bd.deleted_at IS NOT NULL)
+                  AND (@current_oem IS NULL OR x.oem_no_3 <> @current_oem)
+            )
+            SELECT oem_brand, oem_no_3, oem_2, sort_order, product_name_1, product_name_2
+            FROM ranked
+            ORDER BY brand_sort_order, sort_order, oem_no_3
+            LIMIT @limit
+            """;
+
+        await using var command = _dataSource.CreateCommand(sql);
+        command.Parameters.AddWithValue("catalog_id", catalogProductId);
+        command.Parameters.AddWithValue("current_oem", NpgsqlDbType.Text, (object?)currentOemDisplay ?? DBNull.Value);
+        command.Parameters.AddWithValue("limit", limit);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result.Add(new CatalogSiblingItem(
+                OemBrand: reader.IsDBNull(0) ? null : reader.GetString(0),
+                OemNo3: reader.IsDBNull(1) ? null : reader.GetString(1),
+                Oem2: reader.IsDBNull(2) ? null : reader.GetString(2),
+                SortOrder: reader.GetInt32(3),
+                ProductName1: reader.IsDBNull(4) ? null : reader.GetString(4),
+                ProductName2: reader.IsDBNull(5) ? null : reader.GetString(5)));
         }
         return result;
     }

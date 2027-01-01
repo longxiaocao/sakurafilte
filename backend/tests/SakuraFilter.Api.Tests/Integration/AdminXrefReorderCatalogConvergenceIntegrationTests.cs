@@ -427,6 +427,15 @@ public sealed class AdminXrefReorderCatalogConvergenceIntegrationTests : PgInteg
     {
         await using var conn = new NpgsqlConnection(ConnectionString);
         await conn.OpenAsync();
+        // 本组测试依赖 __manual_admin__ 持久种子批次; 清库或全新隔离库后幂等自建, 避免依赖外部残留数据。
+        await using (var seed = new NpgsqlCommand("""
+            INSERT INTO staging.import_batches (status, specs_file_name)
+            SELECT 'completed', '__manual_admin__'
+            WHERE NOT EXISTS (SELECT 1 FROM staging.import_batches WHERE specs_file_name = '__manual_admin__')
+            """, conn))
+        {
+            await seed.ExecuteNonQueryAsync();
+        }
         long catalogProductId;
         await using (var cmd = new NpgsqlCommand("""
             INSERT INTO catalog.oem_products (oem_no_1_normalized, oem_no_1_display, spec_payload, source_batch_id)

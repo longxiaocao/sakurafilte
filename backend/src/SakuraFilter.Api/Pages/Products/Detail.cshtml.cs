@@ -49,6 +49,9 @@ public class DetailModel : PageModel
     /// <summary>产品详情 DTO; 查不到时为 null (404 分支渲染)</summary>
     public ProductDetailDto? Product { get; private set; }
 
+    /// <summary>ADR #101: 详情主体匹配到的 catalog 行 (推荐块 catalog 分组锚点); 无匹配历史手工行时为 null</summary>
+    private CatalogDisplayData? _catalogData;
+
     /// <summary>同 MR.1 其他 OEM 3 推荐列表 (前台"同 MR.1 其他品牌"区块)</summary>
     public List<SiblingOem3Item> SiblingOem3List { get; private set; } = new();
 
@@ -143,16 +146,42 @@ public class DetailModel : PageModel
         PrimaryImage = Product.Images?.FirstOrDefault(i => i.IsPrimary)
                        ?? Product.Images?.FirstOrDefault();
 
-        // 查 sibling OEM 3 (同 MR.1 其他上架 OEM 3)
-        //   WHY 直接查 DB 而非调 API: SSR 页内避免 HTTP 自调用, 减少网络往返
-        if (!string.IsNullOrEmpty(Product.Mr1))
+        // ADR #101: 推荐块 MR.1 分组锚点与列表数据源统一到 catalog。
+        //   - 锚点优先 catalog.oem_mr1_mappings.mr1; 表内无映射时用当前 catalog.oem_products.id
+        //     (生产实测 legacy products.mr_1 与 OEM NO.1 1:1, 故语义等价且覆盖全部 48733 行)。
+        //   - 仅当 catalog 匹配失败 (历史手工行) 或查询异常时才回退 legacy, 绝不空白。
+        //   WHY 直接查 DB 而非调 API: SSR 页内避免 HTTP 自调用, 减少网络往返。
+        if (_catalogData is not null)
         {
-            SiblingOem3List = await LoadSiblingOem3Async(Product.Mr1, Product.OemNoDisplay, ct);
-            // ADR #100: 推荐块机型显示统一 catalog 口径 (与公开 SPA 机型应用同源)。
-            //   catalog.oem_mr1_mappings 目前无数据, MR.1 分组锚点仍走 legacy 关系;
-            //   但每个条目的机型摘要按 catalog 机型应用覆盖, 无匹配时回退 legacy machine_type。
-            await EnrichSiblingMachineTypeFromCatalogAsync(SiblingOem3List, ct);
+            try
+            {
+                var catalogItems = await _catalogDisplay.GetSiblingRecommendationsAsync(
+                    _catalogData.CatalogId, _catalogData.OemNo1Display, 50, ct);
+                SiblingOem3List = catalogItems.Select(i => new SiblingOem3Item
+                {
+                    OemBrand = i.OemBrand,
+                    OemNo3 = i.OemNo3,
+                    Oem2 = i.Oem2,
+                    SortOrder = i.SortOrder,
+                    MachineType = null,
+                    ProductName1 = i.ProductName1,
+                    ProductName2 = i.ProductName2
+                }).ToList();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "SSR catalog sibling query failed for catalog {Id}; fallback to legacy", _catalogData.CatalogId);
+                SiblingOem3List = await LoadSiblingOem3Async(Product.Mr1 ?? string.Empty, Product.OemNoDisplay, ct);
+            }
         }
+        else if (!string.IsNullOrEmpty(Product.Mr1))
+        {
+            // 历史手工行 (catalog 无匹配): 保留 legacy 回退
+            SiblingOem3List = await LoadSiblingOem3Async(Product.Mr1, Product.OemNoDisplay, ct);
+        }
+
+        // ADR #100: 每个条目机型摘要按 catalog 机型应用覆盖 (含 OEM 3 回退匹配), 保持推荐块无 legacy 显示值
+        await EnrichSiblingMachineTypeFromCatalogAsync(SiblingOem3List, ct);
 
         return Page();
     }
@@ -252,9 +281,11 @@ public class DetailModel : PageModel
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "SSR catalog enrichment query failed for {Oem}; fallback to legacy display", product.OemNoDisplay);
+            _catalogData = null;
             return product;
         }
 
+        _catalogData = data;
         if (data is null) return product;
 
         var specs = data.Specs;

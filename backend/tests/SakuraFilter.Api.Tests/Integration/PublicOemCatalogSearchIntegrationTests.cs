@@ -260,6 +260,67 @@ public sealed class PublicOemCatalogSearchIntegrationTests
         }
     }
 
+    [RequiresIsolatedOemCatalogDatabaseFact]
+    public async Task PublicCatalogCompareResolvesOem3Fallback_AndDeduplicatesByCatalogProduct()
+    {
+        // ADR #101: SSR 详情页 JSON 数据岛 oemNoDisplay 为首个公开 OEM 3 (PublicProductDetailDto.From),
+        //   CompareApp 将其作为 catalog 对比键送入本端点; 必须回退解析到所属 OEM NO 1 并去重。
+        var connectionString = GetRequiredConnectionString();
+        var suffix = Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
+        var normalized = $"CMP3{suffix}";
+        var display = $"CMP3 {suffix}";
+        var oem3 = $"XREF-{suffix}";
+        long? batchId = null;
+        await using var dataSource = new NpgsqlDataSourceBuilder(connectionString).Build();
+        try
+        {
+            batchId = await CreateFixtureAsync(normalized, display);
+            await using (var c = new NpgsqlConnection(connectionString))
+            {
+                await c.OpenAsync();
+                await using var cmd = new NpgsqlCommand("""
+                    INSERT INTO catalog.oem_cross_references
+                        (oem_product_id, source_batch_id, product_name_key, product_name_1,
+                         oem_brand_key, oem_brand, oem_no_3_key, oem_no_3, source_row_nos, merged_source_row_count)
+                    SELECT id, @batch, @pk, 'CMP Filter', @bk, 'CMP BRAND', @nk, @oem3, ARRAY[1]::integer[], 1
+                    FROM catalog.oem_products WHERE oem_no_1_normalized=@normalized
+                    """, c);
+                cmd.Parameters.AddWithValue("batch", batchId.Value);
+                cmd.Parameters.AddWithValue("normalized", normalized);
+                cmd.Parameters.AddWithValue("pk", $"CMPFILTER{suffix}");
+                cmd.Parameters.AddWithValue("bk", $"CMPBRAND{suffix}");
+                cmd.Parameters.AddWithValue("nk", oem3.ToUpperInvariant());
+                cmd.Parameters.AddWithValue("oem3", oem3);
+                await cmd.ExecuteNonQueryAsync();
+            }
+            using var host = await CreateHostAsync(dataSource);
+
+            // 单独 OEM 3 回退
+            using (var r1 = await host.GetTestClient().GetAsync(
+                $"/api/public/oem-catalog/compare?oemNo1={Uri.EscapeDataString(oem3)}"))
+            {
+                r1.StatusCode.Should().Be(HttpStatusCode.OK);
+                using var b1 = JsonDocument.Parse(await r1.Content.ReadAsStringAsync());
+                b1.RootElement.GetProperty("count").GetInt32().Should().Be(1);
+                b1.RootElement.GetProperty("items").EnumerateArray().Single()
+                    .GetProperty("oemNo1").GetString().Should().Be(normalized);
+            }
+
+            // OEM 1 + 同组 OEM 3 同时提交 → 按目录产品去重, 只返回 1 项
+            using (var r2 = await host.GetTestClient().GetAsync(
+                $"/api/public/oem-catalog/compare?oemNo1={Uri.EscapeDataString(display + "," + oem3)}"))
+            {
+                r2.StatusCode.Should().Be(HttpStatusCode.OK);
+                using var b2 = JsonDocument.Parse(await r2.Content.ReadAsStringAsync());
+                b2.RootElement.GetProperty("count").GetInt32().Should().Be(1, "同属一个 catalog 产品的 OEM 1/OEM 3 不应重复展示");
+            }
+        }
+        finally
+        {
+            if (batchId is long id) await DeleteFixtureAsync(normalized, id);
+        }
+    }
+
     // 🔧 fix(2026-12-31 前端门面走查): 公开详情曾把 oem2/remark/旁通/耐压/温度/包装字段写死 null，
     //   且不识别历史规格键别名（temperature_range / δ_collapse_pressure / bypass_valve_setting_lr/hr），
     //   客户有数据却显示「—」。这里锁定「别名可读 + 覆盖优先 + 公开对比返回真实 MR.1/OEM 2」。

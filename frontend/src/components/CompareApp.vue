@@ -17,7 +17,6 @@ import { useCompareStore, MAX_COMPARE } from '@/composables/useCompareStore'
 
 interface CompareProps {
   oemNo3: string
-  productId: number | null
 }
 
 const props = defineProps<CompareProps>()

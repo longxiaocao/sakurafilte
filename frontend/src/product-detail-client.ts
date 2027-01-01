@@ -124,12 +124,12 @@ async function bootstrap(): Promise<void> {
     console.warn('[Detail] GalleryApp load failed, fallback to SSR image:', err)
   }
 
-  // CompareApp: 加入对比按钮 (跳 /compare?ids=<productId>)
+  // CompareApp: 加入 catalog 对比集合 (OEM NO 1 口径)。
+  //   ADR #101: 数据岛 oemNoDisplay 为首个公开 OEM 3, 对比端点已支持 OEM 3 紧凑回退到所属 catalog OEM NO 1。
   try {
     const CompareApp = (await import('@/components/CompareApp.vue')).default
     safeMount('compare-app', CompareApp, {
-      oemNo3: product.oemNoDisplay,
-      productId: product.id
+      oemNo3: product.oemNoDisplay
     })
   } catch (err) {
     console.warn('[Detail] CompareApp load failed:', err)
