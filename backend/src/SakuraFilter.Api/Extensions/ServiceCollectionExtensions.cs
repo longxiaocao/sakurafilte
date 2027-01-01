@@ -575,6 +575,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<PerfMetrics>();
         // V2 Task 4.7: ProductDetailService 公共服务 (Razor Pages + Controller 共用)
         services.AddScoped<IProductDetailService, ProductDetailService>();
+        // ADR #99: SSR 详情页 catalog 口径取数 (与公开 SPA 单一数据路径)
+        services.AddScoped<PublicCatalogDisplayService>();
         services.AddSingleton<IHostedServiceStatus, HostedServiceStatus>();
         services.AddSingleton<BusinessMetrics>();
         services.AddSingleton<IAuthTokenStore, AuthTokenStore>();

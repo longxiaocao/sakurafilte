@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.RateLimiting;
 using Npgsql;
 using NpgsqlTypes;
 using SakuraFilter.Api.Services;
+// ADR #99: 规格别名读取助手抽到 CatalogSpecJson (公开端点与 SSR 详情页共享同一口径)
+using static SakuraFilter.Api.Services.CatalogSpecJson;
 
 namespace SakuraFilter.Api.Endpoints;
 
@@ -702,49 +704,7 @@ public static class PublicOemCatalogEndpoints
         return matches;
     }
 
-    private static string? ReadSpecText(JsonElement specs, string key)
-    {
-        if (!specs.TryGetProperty(key, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return null;
-        return value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString();
-    }
-
-    // WHY: 目录规格是 jsonb 自由键值，历史 ETL 与手工建档键名/格式不一致（"99.0 mm" vs 99.0、
-    //   temperature_range vs temp_range、δ_collapse_pressure vs collapse_pressure_bar）。
-    //   公开端读取时按别名顺序取首个可解析值，并与 catalog.spec_number 同口径（取字符串中首个数字）。
-    private static readonly System.Text.RegularExpressions.Regex SpecFirstNumber = new(
-        @"[-+]?[0-9]+(?:\.[0-9]+)?", System.Text.RegularExpressions.RegexOptions.Compiled);
-
-    private static decimal? SpecNumberAny(JsonElement specs, params string[] keys)
-    {
-        foreach (var key in keys)
-        {
-            var raw = ReadSpecText(specs, key);
-            if (string.IsNullOrWhiteSpace(raw)) continue;
-            var match = SpecFirstNumber.Match(raw);
-            if (match.Success && decimal.TryParse(match.Value, System.Globalization.NumberStyles.Number,
-                    System.Globalization.CultureInfo.InvariantCulture, out var parsed))
-                return parsed;
-        }
-        return null;
-    }
-
-    private static int? SpecIntAny(JsonElement specs, params string[] keys)
-    {
-        var number = SpecNumberAny(specs, keys);
-        if (number is null || number.Value != decimal.Truncate(number.Value)) return null;
-        if (number.Value > int.MaxValue || number.Value < int.MinValue) return null;
-        return (int)number.Value;
-    }
-
-    private static string? SpecTextAny(JsonElement specs, params string[] keys)
-    {
-        foreach (var key in keys)
-        {
-            var text = ReadSpecText(specs, key);
-            if (!string.IsNullOrWhiteSpace(text)) return text.Trim();
-        }
-        return null;
-    }
+    // ADR #99: ReadSpecText/SpecNumberAny/SpecIntAny/SpecTextAny/ReadJson 已抽至 Services/CatalogSpecJson 共享。
 
     private static string OemTypeaheadSql(string column) => $"""
         SELECT DISTINCT x.{column}
@@ -807,12 +767,6 @@ public static class PublicOemCatalogEndpoints
         command.Parameters.AddWithValue("h2", NpgsqlDbType.Numeric, (object?)request.H2 ?? DBNull.Value);
         command.Parameters.AddWithValue("h3", NpgsqlDbType.Numeric, (object?)request.H3 ?? DBNull.Value);
         command.Parameters.AddWithValue("h4", NpgsqlDbType.Numeric, (object?)request.H4 ?? DBNull.Value);
-    }
-
-    private static JsonElement ReadJson(NpgsqlDataReader reader, int ordinal)
-    {
-        using var document = JsonDocument.Parse(reader.GetString(ordinal));
-        return document.RootElement.Clone();
     }
 }
 

@@ -27,15 +27,21 @@ namespace SakuraFilter.Api.Pages.Products;
 public class DetailModel : PageModel
 {
     private readonly IProductDetailService _detailService;
+    private readonly PublicCatalogDisplayService _catalogDisplay;
+    private readonly OemCatalogImageService _catalogImages;
     private readonly ProductDbContext _db;
     private readonly ILogger<DetailModel> _logger;
 
     public DetailModel(
         IProductDetailService detailService,
+        PublicCatalogDisplayService catalogDisplay,
+        OemCatalogImageService catalogImages,
         ProductDbContext db,
         ILogger<DetailModel> logger)
     {
         _detailService = detailService;
+        _catalogDisplay = catalogDisplay;
+        _catalogImages = catalogImages;
         _db = db;
         _logger = logger;
     }
@@ -111,6 +117,12 @@ public class DetailModel : PageModel
             return Page();
         }
 
+        // ADR #99: 显示口径统一到 catalog — slug 解析仍走 legacy (三级 fallback + 二次校验),
+        //   但展示字段 (OEM 2/名称 2/规格/备注/交叉引用/机型应用/图片) 全部改读 catalog,
+        //   与公开 SPA (/seo/... → /api/public/oem-catalog/products) 单一数据路径。
+        //   匹配失败或查询异常时回退 legacy 值, SSR 永不因 catalog enrich 失败而 500。
+        Product = await EnrichFromCatalogAsync(Product, ct);
+
         // 取主图 (SSR 兜底 + og:image)
         PrimaryImage = Product.Images?.FirstOrDefault(i => i.IsPrimary)
                        ?? Product.Images?.FirstOrDefault();
@@ -163,6 +175,91 @@ public class DetailModel : PageModel
             }).Take(50).ToListAsync(ct);
 
         return items;
+    }
+
+    /// <summary>
+    /// ADR #99: 用 catalog 口径覆盖 DTO 显示字段。
+    ///   - 按 catalog.normalize_oem_no1(OemNoDisplay) 匹配; 无匹配 (历史手工行) 时原样返回。
+    ///   - OEM 2 覆盖为 override 值: legacy oem_2 100% 复制 OEM 编号 (ETL 历史伪影), catalog 口径为 null → 显示「-」。
+    ///   - 规格/名称 2/备注/交叉引用/机型应用与公开 SPA 详情端点完全同源。
+    ///   - 图片: catalog 有图则用 catalog (与 SPA 一致); catalog 无图保留 legacy 主图 (兼容旧数据)。
+    ///   - 任何异常仅记日志并回退 legacy, 不影响 SSR 可用性。
+    /// </summary>
+    private async Task<ProductDetailDto> EnrichFromCatalogAsync(ProductDetailDto product, CancellationToken ct)
+    {
+        CatalogDisplayData? data;
+        try
+        {
+            data = await _catalogDisplay.GetByOemDisplayAsync(product.OemNoDisplay, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "SSR catalog enrichment query failed for {Oem}; fallback to legacy display", product.OemNoDisplay);
+            return product;
+        }
+
+        if (data is null) return product;
+
+        var specs = data.Specs;
+        var images = product.Images;
+        try
+        {
+            var catalogImages = await _catalogImages.ListAsync(data.OemNo1Display, ct);
+            if (catalogImages.Count > 0)
+            {
+                images = catalogImages.Select(i => new ProductImageInfo(
+                    Id: i.Slot, ProductId: data.CatalogId, Slot: i.Slot, ImageKey: i.ImageKey,
+                    ImageUrl: i.ImageUrl, SizeBytes: i.SizeBytes, ContentType: i.ContentType,
+                    Width: null, Height: null, IsPrimary: i.Slot == 1,
+                    UploadedAt: i.UploadedAt, UploadedBy: i.UploadedBy,
+                    OemNo3: null, ImageRole: i.Slot == 1 ? "primary" : "secondary", ShowDimension: false)).ToList();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "SSR catalog image enrichment failed for {Oem}; keep legacy images", data.OemNo1Display);
+        }
+
+        return product with
+        {
+            Oem2 = data.Oem2,
+            ProductName1 = data.ProductName1 ?? product.ProductName1,
+            ProductName2 = data.ProductName2,
+            Type = string.IsNullOrWhiteSpace(data.Type) ? product.Type : data.Type,
+            Remark = data.Remark ?? product.Remark,
+            D1Mm = CatalogSpecJson.SpecNumberAny(specs, "d1"),
+            D2Mm = CatalogSpecJson.SpecNumberAny(specs, "d2"),
+            D3Mm = CatalogSpecJson.SpecNumberAny(specs, "d3"),
+            D4Mm = CatalogSpecJson.SpecNumberAny(specs, "d4"),
+            H1Mm = CatalogSpecJson.SpecNumberAny(specs, "h1"),
+            H2Mm = CatalogSpecJson.SpecNumberAny(specs, "h2"),
+            H3Mm = CatalogSpecJson.SpecNumberAny(specs, "h3"),
+            H4Mm = CatalogSpecJson.SpecNumberAny(specs, "h4"),
+            D7Thread = CatalogSpecJson.ReadSpecText(specs, "d7"),
+            D8Thread = CatalogSpecJson.ReadSpecText(specs, "d8"),
+            NoCheckValves = CatalogSpecJson.SpecIntAny(specs, "no_check_valves"),
+            NoBypassValves = CatalogSpecJson.SpecIntAny(specs, "no_bypass_valves"),
+            Media = CatalogSpecJson.ReadSpecText(specs, "media"),
+            MediaModel = CatalogSpecJson.ReadSpecText(specs, "media_model"),
+            BypassValveLr = CatalogSpecJson.SpecNumberAny(specs, "bypass_valve_lr", "bypass_valve_setting_lr"),
+            BypassValveHr = CatalogSpecJson.SpecNumberAny(specs, "bypass_valve_hr", "bypass_valve_setting_hr"),
+            Efficiency1 = CatalogSpecJson.ReadSpecText(specs, "efficiency_1"),
+            Efficiency2 = CatalogSpecJson.ReadSpecText(specs, "efficiency_2"),
+            BypassPressure = CatalogSpecJson.SpecNumberAny(specs, "bypass_pressure"),
+            CollapsePressureBar = CatalogSpecJson.SpecNumberAny(specs, "collapse_pressure_bar", "δ_collapse_pressure"),
+            SealingMaterial = CatalogSpecJson.ReadSpecText(specs, "seal_material"),
+            TempRange = CatalogSpecJson.SpecTextAny(specs, "temp_range", "temperature_range"),
+            QtyPerCarton = CatalogSpecJson.SpecIntAny(specs, "qty_per_carton"),
+            WeightKgs = CatalogSpecJson.SpecNumberAny(specs, "weight_kgs"),
+            CartonLengthMm = CatalogSpecJson.SpecNumberAny(specs, "carton_length_mm"),
+            CartonWidthMm = CatalogSpecJson.SpecNumberAny(specs, "carton_width_mm"),
+            CartonHeightMm = CatalogSpecJson.SpecNumberAny(specs, "carton_height_mm"),
+            VolumePerCartonM3 = CatalogSpecJson.SpecNumberAny(specs, "volume_per_carton_m3"),
+            CrossReferences = data.CrossReferences,
+            MachineApplications = data.MachineApplications,
+            MachineApplicationCount = data.MachineApplicationCount,
+            Images = images
+        };
     }
 }
 

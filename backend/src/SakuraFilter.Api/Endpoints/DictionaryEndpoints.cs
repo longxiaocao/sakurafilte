@@ -124,7 +124,7 @@ public static class DictionaryEndpoints
         // 🔧 fix(审查): XLSX 批量导入 (双格式 — 复用行级处理, 解析后与 CSV 同逻辑)
         g.MapPost("/import-xlsx", async (IFormFile file, OemBrandDictService svc, IMemoryCache cache, CancellationToken ct) =>
         {
-            var result = await ImportOemBrandRows(ParseXlsxRows(file), svc, ct);
+            var result = await ImportXlsxSafeAsync(file, rows => ImportOemBrandRows(rows, svc, ct));
             InvalidateOemBrandListCache(cache);
             return result;
         }).DisableAntiforgery().WithName("AdminImportOemBrandsXlsx").RequireAuthorization("Operator");
@@ -281,7 +281,7 @@ public static class DictionaryEndpoints
                 }
                 else { await svc.CreateOemBrandAsync(brand, sort, ct); created++; }
             }
-            catch (Exception ex) { errors.Add($"{brand}: {ex.Message}"); }
+            catch (Exception ex) { errors.Add($"{brand}: {ex.GetBaseException().Message}"); }
         }
         return Results.Ok(new { created, updated, deleted, skipped, errors });
     }
@@ -325,12 +325,34 @@ public static class DictionaryEndpoints
                     created++;
                 }
             }
-            catch (Exception ex) { errors.Add($"{brand}/{model}: {ex.Message}"); }
+            catch (Exception ex) { errors.Add($"{brand}/{model}: {ex.GetBaseException().Message}"); }
         }
         return Results.Ok(new { created, updated, deleted, skipped, errors });
     }
 
     // 🔧 fix(审查): CSV/XLSX 共用行级导入处理 (双格式: XLSX 解析成行列后走同一 upsert 逻辑)
+    /// <summary>
+    /// 🔧 fix(ADR #99): XLSX 解析安全包装 — 损坏/伪造 .xlsx 返回 400 可读中文错误, 而非 500 裸异常。
+    ///   (此前 ClosedXML FileFormatException 直接冒泡 → 500「服务内部错误」, 客户无法理解。)
+    /// </summary>
+    private static async Task<IResult> ImportXlsxSafeAsync(IFormFile file, Func<List<string[]>, Task<IResult>> handler)
+    {
+        List<string[]> rows;
+        try
+        {
+            rows = ParseXlsxRows(file);
+        }
+        catch (Exception ex)
+        {
+            return Results.BadRequest(new
+            {
+                error = $"无法解析 XLSX 文件, 请确认上传的是有效的 .xlsx 工作簿 (原因: {ex.GetBaseException().Message})"
+            });
+        }
+        return await handler(rows);
+    }
+
+    /// <summary>字典行级导入 — 通用 3 列: value[,sortOrder[,deleted]]</summary>
     private static async Task<IResult> ImportDictRows<TItem>(
         IEnumerable<string[]> rows,
         IDictService<TItem> svc,
@@ -369,7 +391,7 @@ public static class DictionaryEndpoints
                 }
                 else { await svc.CreateAsync(value, sort, ct); created++; }
             }
-            catch (Exception ex) { errors.Add($"{value}: {ex.Message}"); }
+            catch (Exception ex) { errors.Add($"{value}: {ex.GetBaseException().Message}"); }
         }
         return Results.Ok(new { created, updated, deleted, skipped, errors });
     }
@@ -487,7 +509,7 @@ public static class DictionaryEndpoints
         g.MapPost("/import", async (ImportCsvRequest body, ProductName1DictService svc, CancellationToken ct) =>
             await ImportDictCsv<DictProductName1>(body.Csv, svc, x => x.ProductName1, x => x.DeletedAt, x => x.Id, ct)).WithName("AdminImportProductName1s").RequireAuthorization("Operator");
         g.MapPost("/import-xlsx", async (IFormFile file, ProductName1DictService svc, CancellationToken ct) =>
-            await ImportDictRows(ParseXlsxRows(file), svc, x => x.ProductName1, x => x.DeletedAt, x => x.Id, ct)).DisableAntiforgery().WithName("AdminImportProductName1sXlsx").RequireAuthorization("Operator");
+            await ImportXlsxSafeAsync(file, rows => ImportDictRows(rows, svc, x => x.ProductName1, x => x.DeletedAt, x => x.Id, ct))).DisableAntiforgery().WithName("AdminImportProductName1sXlsx").RequireAuthorization("Operator");
 
         g.MapPut("/{id:long}", async (
             long id, ProductName1UpdateRequest body, ProductName1DictService svc, HttpContext ctx, CancellationToken ct) =>
@@ -565,7 +587,7 @@ public static class DictionaryEndpoints
         g.MapPost("/import", async (ImportCsvRequest body, ProductName2DictService svc, CancellationToken ct) =>
             await ImportDictCsv<DictProductName2>(body.Csv, svc, x => x.ProductName2, x => x.DeletedAt, x => x.Id, ct)).WithName("AdminImportProductName2s").RequireAuthorization("Operator");
         g.MapPost("/import-xlsx", async (IFormFile file, ProductName2DictService svc, CancellationToken ct) =>
-            await ImportDictRows(ParseXlsxRows(file), svc, x => x.ProductName2, x => x.DeletedAt, x => x.Id, ct)).DisableAntiforgery().WithName("AdminImportProductName2sXlsx").RequireAuthorization("Operator");
+            await ImportXlsxSafeAsync(file, rows => ImportDictRows(rows, svc, x => x.ProductName2, x => x.DeletedAt, x => x.Id, ct))).DisableAntiforgery().WithName("AdminImportProductName2sXlsx").RequireAuthorization("Operator");
 
         g.MapPut("/{id:long}", async (
             long id, ProductName2UpdateRequest body, ProductName2DictService svc, HttpContext ctx, CancellationToken ct) =>
@@ -697,7 +719,7 @@ public static class DictionaryEndpoints
         g.MapPost("/import", async (ImportCsvRequest body, TypeDictService svc, CancellationToken ct) =>
             await ImportDictCsv<DictType>(body.Csv, svc, x => x.Type, x => x.DeletedAt, x => x.Id, ct)).WithName("AdminImportTypes").RequireAuthorization("Operator");
         g.MapPost("/import-xlsx", async (IFormFile file, TypeDictService svc, CancellationToken ct) =>
-            await ImportDictRows(ParseXlsxRows(file), svc, x => x.Type, x => x.DeletedAt, x => x.Id, ct)).DisableAntiforgery().WithName("AdminImportTypesXlsx").RequireAuthorization("Operator");
+            await ImportXlsxSafeAsync(file, rows => ImportDictRows(rows, svc, x => x.Type, x => x.DeletedAt, x => x.Id, ct))).DisableAntiforgery().WithName("AdminImportTypesXlsx").RequireAuthorization("Operator");
 
         g.MapPut("/{id:long}", async (
             long id, TypeUpdateRequest body, TypeDictService svc, HttpContext ctx, CancellationToken ct) =>
@@ -775,7 +797,7 @@ public static class DictionaryEndpoints
         g.MapPost("/import", async (ImportCsvRequest body, OemNo3DictService svc, CancellationToken ct) =>
             await ImportDictCsv<DictOemNo3>(body.Csv, svc, x => x.OemNo3, x => x.DeletedAt, x => x.Id, ct)).WithName("AdminImportOemNo3s").RequireAuthorization("Operator");
         g.MapPost("/import-xlsx", async (IFormFile file, OemNo3DictService svc, CancellationToken ct) =>
-            await ImportDictRows(ParseXlsxRows(file), svc, x => x.OemNo3, x => x.DeletedAt, x => x.Id, ct)).DisableAntiforgery().WithName("AdminImportOemNo3sXlsx").RequireAuthorization("Operator");
+            await ImportXlsxSafeAsync(file, rows => ImportDictRows(rows, svc, x => x.OemNo3, x => x.DeletedAt, x => x.Id, ct))).DisableAntiforgery().WithName("AdminImportOemNo3sXlsx").RequireAuthorization("Operator");
 
         g.MapPut("/{id:long}", async (
             long id, OemNo3UpdateRequest body, OemNo3DictService svc, HttpContext ctx, CancellationToken ct) =>
@@ -851,7 +873,7 @@ public static class DictionaryEndpoints
         g.MapPost("/import", async (ImportCsvRequest body, MediaDictService svc, CancellationToken ct) =>
             await ImportDictCsv<DictMedia>(body.Csv, svc, x => x.MediaName, x => x.DeletedAt, x => x.Id, ct)).WithName("AdminImportMedias").RequireAuthorization("Operator");
         g.MapPost("/import-xlsx", async (IFormFile file, MediaDictService svc, CancellationToken ct) =>
-            await ImportDictRows(ParseXlsxRows(file), svc, x => x.MediaName, x => x.DeletedAt, x => x.Id, ct)).DisableAntiforgery().WithName("AdminImportMediasXlsx").RequireAuthorization("Operator");
+            await ImportXlsxSafeAsync(file, rows => ImportDictRows(rows, svc, x => x.MediaName, x => x.DeletedAt, x => x.Id, ct))).DisableAntiforgery().WithName("AdminImportMediasXlsx").RequireAuthorization("Operator");
         g.MapPut("/{id:long}", async (
             long id, MediaUpdateRequest body, MediaDictService svc, HttpContext ctx, CancellationToken ct) =>
         {
@@ -950,7 +972,7 @@ public static class DictionaryEndpoints
         }).WithName("AdminImportMachines").RequireAuthorization("Operator");
         // 🔧 fix(审查): 机型字典 XLSX 导入 (双格式)
         g.MapPost("/import-xlsx", async (IFormFile file, MachineDictService svc, CancellationToken ct) =>
-            await ImportMachineRows(ParseXlsxRows(file), svc, ct)).DisableAntiforgery().WithName("AdminImportMachinesXlsx").RequireAuthorization("Operator");
+            await ImportXlsxSafeAsync(file, rows => ImportMachineRows(rows, svc, ct))).DisableAntiforgery().WithName("AdminImportMachinesXlsx").RequireAuthorization("Operator");
         g.MapPut("/{id:long}", async (
             long id, MachineUpdateRequest body, MachineDictService svc, HttpContext ctx, CancellationToken ct) =>
         {
@@ -1033,7 +1055,7 @@ public static class DictionaryEndpoints
         g.MapPost("/import", async (ImportCsvRequest body, EngineDictService svc, CancellationToken ct) =>
             await ImportDictCsv<DictEngine>(body.Csv, svc, x => x.EngineBrand, x => x.DeletedAt, x => x.Id, ct)).WithName("AdminImportEngines").RequireAuthorization("Operator");
         g.MapPost("/import-xlsx", async (IFormFile file, EngineDictService svc, CancellationToken ct) =>
-            await ImportDictRows(ParseXlsxRows(file), svc, x => x.EngineBrand, x => x.DeletedAt, x => x.Id, ct)).DisableAntiforgery().WithName("AdminImportEnginesXlsx").RequireAuthorization("Operator");
+            await ImportXlsxSafeAsync(file, rows => ImportDictRows(rows, svc, x => x.EngineBrand, x => x.DeletedAt, x => x.Id, ct))).DisableAntiforgery().WithName("AdminImportEnginesXlsx").RequireAuthorization("Operator");
         g.MapPut("/{id:long}", async (
             long id, EngineUpdateRequest body, EngineDictService svc, HttpContext ctx, CancellationToken ct) =>
         {
