@@ -1948,7 +1948,7 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 客户数据契约优先：`public.products.mr_1` 再也不能承载 OEM 锚点；OEM 关联用 `catalog_product_id` / `oem_no_normalized` / `oem_no_display`，搜索/索引文档主键用 `ProductId`。保留该列及部分唯一索引供未来客户定稿后显式维护真实 MR.1。
   - 排除「只跑一条 UPDATE 清库」：会打断 sitemap（原 `p.Mr1 != null` 过滤 + `orderby p.Mr1` 分片 → URL 归零）、slug 解析 `p.mr_1` 兜底、白名单补位 `if (string.IsNullOrWhiteSpace(r.Mr1)) continue` 与旧搜索主图 `by mr1` 关联，且 067/手工建档会立刻写回 OEM 键。
 实现:
-  - 新增幂等迁移 `backend/migrations/069_clear_legacy_mr1_contract.sql`：用 `pg_get_functiondef` 精准替换并重定义 `catalog.publish_oem_clean_batch(bigint)`（投影 mr_1 恒 NULL）与 `catalog.apply_oem_product_override`（定位只用 `catalog_product_id` / `normalize_oem_no1`，pending payload `'mr1', NULL`），再 `UPDATE public.products SET mr_1 = NULL`。
+  - 新增幂等迁移 `backend/migrations/069_clear_legacy_mr1_contract.sql`：用 `pg_get_functiondef` 精准替换并重定义 `catalog.publish_oem_clean_batch(bigint)`（投影 mr_1 恒 NULL）与 `catalog.apply_oem_product_override`（定位只用 `catalog_product_id` / `normalize_oem_no1`，pending payload 改以 `'oem_no_1'` 承载 OEM 锚点而非 `'mr1'`），再 `UPDATE public.products SET mr_1 = NULL`。
   - `AdminOemCatalogEndpoints.cs` 手工建档 legacy `mr_1` 改为恒 `null`。
   - `SitemapEndpoints.cs`：`FromSqlInterpolated<Product>("SELECT * FROM public.products WHERE catalog_product_id IS NOT NULL")` + `orderby p.Id` 分片，URL 集合与内容逐字不变（48733 条）。
   - `IProductDetailService.cs`：移除 `p.Mr1` / `p.mr_1` 兜底，仅 OEM NO 1 / OEM3 / OEM2。

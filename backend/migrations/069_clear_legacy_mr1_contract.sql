@@ -64,9 +64,12 @@ BEGIN
     END IF;
 
     v_old := $q$'mr1', v_oem_key, 'trigger', 'catalog_override'$q$;
-    v_new := $q$'mr1', NULL, 'trigger', 'catalog_override'$q$;
+    v_new := $q$'oem_no_1', v_oem_key, 'trigger', 'catalog_override'$q$;
     IF position(v_old IN v_def) > 0 THEN
         v_def := replace(v_def, v_old, v_new);
+    ELSIF position($q$'mr1', NULL, 'trigger', 'catalog_override'$q$ IN v_def) > 0 THEN
+        -- 兼容已应用过 069 初版的库（初版曾把 mr1 置 NULL），幂等收敛到 oem_no_1
+        v_def := replace(v_def, $q$'mr1', NULL, 'trigger', 'catalog_override'$q$, v_new);
     ELSIF position(v_new IN v_def) = 0 THEN
         RAISE EXCEPTION '069: apply_oem_product_override 预期 pending payload 片段未找到，中止以免漏改';
     END IF;

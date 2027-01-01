@@ -461,7 +461,7 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
                 await using (var checkPending = new NpgsqlCommand("""
                     SELECT count(*) FROM search_index_pending
                      WHERE payload->>'trigger' = 'catalog_override'
-                       AND payload->>'mr1' = @key
+                       AND payload->>'oem_no_1' = @key
                     """, verify))
                 {
                     checkPending.Parameters.AddWithValue("key", catalogKey);
@@ -672,7 +672,7 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
             }
 
             await using (var pending = new NpgsqlCommand(
-                "SELECT count(*) FROM search_index_pending WHERE payload->>'trigger' = 'catalog_override' AND payload->>'mr1' = @oem", connection))
+                "SELECT count(*) FROM search_index_pending WHERE payload->>'trigger' = 'catalog_override' AND payload->>'oem_no_1' = @oem", connection))
             {
                 pending.Parameters.AddWithValue("oem", oemNo1);
                 ((long)(await pending.ExecuteScalarAsync())!).Should().Be(1);
@@ -681,7 +681,7 @@ public sealed class AdminOemCatalogProductManagementIntegrationTests
         finally
         {
             await using (var pending = new NpgsqlCommand(
-                "DELETE FROM search_index_pending WHERE payload->>'trigger' = 'catalog_override' AND payload->>'mr1' = @oem", connection))
+                "DELETE FROM search_index_pending WHERE payload->>'trigger' = 'catalog_override' AND payload->>'oem_no_1' = @oem", connection))
             {
                 pending.Parameters.AddWithValue("oem", oemNo1);
                 await pending.ExecuteNonQueryAsync();

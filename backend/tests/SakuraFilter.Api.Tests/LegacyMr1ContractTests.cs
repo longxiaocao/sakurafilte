@@ -21,7 +21,7 @@ public class LegacyMr1ContractTests
         sql.Should().Contain("NULL::varchar(50) AS mr_1,");
         sql.Should().Contain("mr_1                = NULL,");
         sql.Should().Contain("pg_get_functiondef(");
-        sql.Should().Contain("'mr1', NULL, 'trigger', 'catalog_override'");
+        sql.Should().Contain("'oem_no_1', v_oem_key, 'trigger', 'catalog_override'");
     }
 
     [Fact]
