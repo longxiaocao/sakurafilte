@@ -1957,8 +1957,8 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - `MeiliSearchProvider.cs`：`BuildMr1DocumentAsync` 写 `Mr1: null`，从 filterable/searchable 移除 `"mr_1"`，白名单/精确补位改按 `ProductId` 判断，去掉 `p.Mr1` 投影。
   - `IndexReplayWorker.cs`：移除按 `mr_1` 反查产品的旧 payload 兼容分支；`PublicCompareController.cs` 内部 DTO 的 Mr1 传 `null`。
   - 保留非缺陷：已下线的 legacy 图片服务 `AdminProductImageService`（ADR #69 端点 405/404、生产 0 张 legacy 图片）与后台兼容服务中的 `mr_1` 读取，不纳入本次主路径改动。
-  - 测试：`LegacyMr1ContractTests.cs` 新增 4 项契约守卫；更新 `AdminOemCatalogEndpointsContractTests` 与 `AdminOemCatalogProductManagementIntegrationTests` 中过时的「legacy mr_1 存 catalog 键」断言。
+  - 测试：`LegacyMr1ContractTests.cs` 新增 4 项契约守卫；更新 `AdminOemCatalogEndpointsContractTests`、`AdminOemCatalogProductManagementIntegrationTests`（含 pending payload 按 `oem_no_1` 断言）与 `CatalogPublishPublicProjectionIntegrationTests` 中过时的「legacy mr_1 存 OEM 键」断言。
 验证:
-  ① 后端 build 0 警告 0 错误；非集成 803/803；集成 129/129（隔离库 25432 `sakurafilter_int_tests` 完整应用 069，重复执行幂等通过）。
+  ① 后端 build 0 警告 0 错误；非集成 803/803；API 集成 129/129 + ETL 集成 2/2（隔离库 25432 `sakurafilter_int_tests` 完整应用 069，重复执行幂等通过）。
   ② 生产只读锚点校验：069 的 5 处函数定义替换片段在 `publish_oem_clean_batch(bigint)` / `apply_oem_product_override` 中全部命中。
 关联文件: backend/migrations/069_clear_legacy_mr1_contract.sql, backend/src/SakuraFilter.Api/Endpoints/SitemapEndpoints.cs, backend/src/SakuraFilter.Api/Services/IProductDetailService.cs, backend/src/SakuraFilter.Api/Pages/Products/Detail.cshtml.cs, backend/src/SakuraFilter.Api/Controllers/PublicSearchController.cs, backend/src/SakuraFilter.Search/MeiliSearchProvider.cs, backend/tests/SakuraFilter.Api.Tests/LegacyMr1ContractTests.cs

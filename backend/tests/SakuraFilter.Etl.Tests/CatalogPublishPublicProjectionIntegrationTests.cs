@@ -68,9 +68,10 @@ public sealed class CatalogPublishPublicProjectionIntegrationTests
                 "SELECT id FROM public.products WHERE oem_no_normalized = @oem", ("oem", oem));
             legacyProductId = legacyId;
 
-            // 产品投影：主键/名称/规格/分类/回指列与 036+065 口径一致
-            (await ScalarAsync<string>(connection, "SELECT mr_1 FROM public.products WHERE id = @id", ("id", legacyId)))
-                .Should().Be(oem);
+            // 产品投影：主键/名称/规格/分类/回指列与 036+065+069 口径一致
+            // ADR #103: 客户 MR.1 未定义，legacy mr_1 恒 NULL，不得写入 OEM 锚点键
+            (await ScalarAsync<bool>(connection, "SELECT mr_1 IS NULL FROM public.products WHERE id = @id", ("id", legacyId)))
+                .Should().BeTrue("legacy products.mr_1 必须保持 NULL");
             (await ScalarAsync<string>(connection, "SELECT product_name_1 FROM public.products WHERE id = @id", ("id", legacyId)))
                 .Should().Be("Hydraulic Filter");
             (await ScalarAsync<decimal>(connection, "SELECT d1_mm FROM public.products WHERE id = @id", ("id", legacyId)))
