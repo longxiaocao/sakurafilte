@@ -107,6 +107,20 @@ public sealed class PublicOemCatalogEndpointsContractTests
     }
 
     [Fact]
+    public void PublicCatalogSearchBeyondLastPageSkipsDetailQuery()
+    {
+        // 2027-01-01 客户行程实测：带 page=99999 的搜索链接会让明细查询 OFFSET 数十万行，耗时 20s 并偶发 500。
+        // 总数已知后必须在明细查询之前短路返回空页。
+        var source = File.ReadAllText(FindRepoFile("backend", "src", "SakuraFilter.Api", "Endpoints", "PublicOemCatalogEndpoints.cs"));
+        var guardIndex = source.IndexOf("if (offset >= total)", StringComparison.Ordinal);
+        var detailQueryIndex = source.IndexOf("WITH matched AS MATERIALIZED", StringComparison.Ordinal);
+
+        guardIndex.Should().BeGreaterThan(-1, "搜索端点在返回明细前必须判断 offset 是否已越过 total");
+        detailQueryIndex.Should().BeGreaterThan(guardIndex, "越界分页的短路判断必须位于明细查询 SQL 构造之前");
+        source[guardIndex..detailQueryIndex].Should().Contain("hits = Array.Empty<object>()");
+    }
+
+    [Fact]
     public void PublicCatalogSearchRequestBindsD4AndH4SizeFilters()
     {
         var request = JsonSerializer.Deserialize<CatalogSearchRequest>("""

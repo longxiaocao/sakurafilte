@@ -1767,3 +1767,23 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 前端：type-check 0 error；vitest 44 files 423 passed 1 skipped（新增 `useCompareStoreCatalog` 映射用例）；build 成功；lint 0 警告。
   - 已知未穷尽项：非 Chrome 浏览器未实测；公开对比浮层未测图片 hover 放大（当前测试数据无图或用例未覆盖）。
 关联文件: backend/src/SakuraFilter.Api/Endpoints/PublicOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/PublicOemCatalogEndpointsContractTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/PublicOemCatalogSearchIntegrationTests.cs, frontend/src/composables/useCompareStore.ts, frontend/src/api/types.ts, frontend/tests/unit/useCompareStoreCatalog.test.ts
+
+#97 公开搜索重复请求去重、越界分页短路与后台登录失败提示修正 (2027-01-01)
+决策:
+  - 公开搜索页 `AggregateSearchView.vue` 的 `doSearch` 增加请求指纹去重：同一次搜索操作经「回车/搜索按钮」「q 输入防抖」「URL 回写 watch(route.query.q)」多路触发时，同键请求在飞行中或 1.5s 内已发出则直接跳过；回车/搜索按钮统一走 `submitSearch()`（先清除输入防抖计时器再搜索）；失败时清空去重记忆以允许立即重试；被更晚搜索取代的旧请求无论返回还是失败都不覆盖新状态；URL 中的非法 `page`（非数字/0/负数/小数）回落第 1 页。
+  - 公开搜索接口 `POST /api/public/oem-catalog/search` 在 `COUNT(*)` 得到 `total` 后、构造明细查询前判 `offset >= total` 直接返回空 `hits`（`total/totalPages/page/pageSize` 照常返回）；前端收到「非加载更多、page>1、total>0、hits 为空」时自动回退第 1 页并清理 URL 中的越界 page。
+  - 后台登录 `authApi.login` 传 `suppressErrorToast: true`：登录页已按后端 `errorCode` 在内联红色提示中给出「用户名或密码错误 / 账号已锁定 / 账号已停用」等准确原因，拦截器不再叠加把 `ERR_AUTH_FAILED` 兜底成「请求失败, 请检查网络」的通用 toast。
+理由:
+  - 真实浏览器模拟客户操作（Playwright + 门禁后端 5148 + 真实 PG）发现：一次回车搜索实际发出 3 个相同 POST（q 搜索单次耗时 1~6s，等于让客户白等并放大后端负载），条件被判 400 时连续弹两次「请求参数错误」。
+  - 带 `page=99999` 的链接/手改 URL 会让明细查询 `ORDER BY ... OFFSET 599,988`，实测耗时 20.25s 并偶发 500（客户只看到「搜索中…」直到超时）；即使修了后端短路，若前端不回落第 1 页，客户会看到「未找到匹配结果 + 加载更多(已显示 0 / 43689)」的误导空页。
+  - 登录取证：错误账号登录时页面内联提示为「用户名或密码错误」，同时拦截器又弹出「请求失败, 请检查网络」，前后矛盾且把用户引向排查网络。
+排除方案:
+  - 只在前端加 300ms 防抖延迟回车: 无法消除 URL 回写 watch 与 watch(page) 的重复触发，且让客户多等；不采用。
+  - 后端把越界 page 钳制到最后一页返回数据: 客户请求第 99999 页却收到最后一页内容，语义错误；不采用。
+  - 修改 `common.feedback.error_029` 文案（登录页专用历史文案）: 该 key 仍被错误码兜底测试引用，只改文案会让拦截器与页面内联提示重复出现两条；直接抑制登录请求的通用 toast 更干净；不采用。
+验证:
+  - 后端：`dotnet build SakuraFilter.sln` 0 警告 0 错误；`Category!=Integration` 793 passed；新增契约测试 `PublicCatalogSearchBeyondLastPageSkipsDetailQuery`、集成测试 `SearchBeyondLastPageReturnsEmptyHitsInsteadOfTimeoutOrServerError`（2/2 通过，隔离库 sakurafilter_int_tests）；门禁后端 Release 重建后实测 `q=SH 93055&page=99999` 0.04s 返回 `200 {total:1,totalPages:1,hits:[]}`（原 20.25s），`q=a&page=99999` 3.08s 仅跑 count。
+  - 前端：type-check 0 error；vitest 46 files 429 passed 1 skipped（新增 `aggregate-search-request-dedupe.test.ts`、`login-error-feedback.test.ts`）；lint 0 警告；build 成功。
+  - 真实浏览器（门禁）：`_dup_search_probe.mjs` 单次回车 POST 3→1、特殊字符 400 POST 3→1 且 toast 2→1；`_customer_public_journey.mjs` 29/29 PASS（搜索/详情/后退/深链/空态/特殊字符/加载更多/高级搜索联想/机型目录/加入对比浮层/不存在详情/中英切换/移动端 390px 无溢出无报错/无死链/越界 page 自动回第 1 页/非法 page=abc 回落）；`_customer_admin_journey.mjs` 21/21 PASS（错误账号登录只显示内联「用户名或密码错误」且无网络提示、正确登录、列表查询、空表单拦截、新建落库与规格/备注持久化、重复 OEM 友好提示、编辑抽屉 MR.1 设/清/再设、批量粘贴解析与全屏结果、退出登录后守卫拦回登录页），清理后基线 `catalog=48733 legacy=10021 pending=0 dead=0 meili=10038` 前后一致。
+  - 已知未穷尽项：非 Chrome 浏览器未实测；公开站点 SSR 旧版 `/products/...` 页面仍按 legacy `oem_2` 展示「OEM 2 = OEM NO.1」（历史数据口径，与 SPA `/seo/...` 展示 `—` 不一致，未在本次改动范围）。
+关联文件: backend/src/SakuraFilter.Api/Endpoints/PublicOemCatalogEndpoints.cs, backend/tests/SakuraFilter.Api.Tests/PublicOemCatalogEndpointsContractTests.cs, backend/tests/SakuraFilter.Api.Tests/Integration/PublicOemCatalogSearchIntegrationTests.cs, frontend/src/views/public/AggregateSearchView.vue, frontend/src/api/index.ts, frontend/tests/unit/aggregate-search-request-dedupe.test.ts, frontend/tests/unit/login-error-feedback.test.ts, frontend/tests/unit/aggregate-batch-view-contract.test.ts

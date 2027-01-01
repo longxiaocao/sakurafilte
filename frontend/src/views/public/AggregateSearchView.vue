@@ -41,7 +41,10 @@ const { t } = useI18n()
 
 // ===== 搜索表单 =====
 const q = ref<string>((route.query.q as string) || '')
-const page = ref<number>(route.query.page ? Number(route.query.page) : 1)
+// 分享/刷新链接里的 page 可能是非法值（?page=abc、?page=0、负数、小数）；非法值一律回落第 1 页，
+// 否则会拿 NaN/负数去请求后端（JSON 序列化为 null 触发 400 绑定错误）。
+const initialPage = Number(route.query.page)
+const page = ref<number>(Number.isFinite(initialPage) && initialPage >= 1 ? Math.floor(initialPage) : 1)
 // 🔧 fix(2026-08-23 走查): pageSize 20 → 6 (首屏仅 6 张图并发 ≈ 100ms 完, 避免 20 张图冷启动 ~500ms 卡顿)
 //   配合页面底部"加载更多"按钮, 用户主动翻页, 每次 +6 条/图, 显著降低返回时感知卡顿
 const pageSize = ref<number>(6)
@@ -374,13 +377,20 @@ watch(() => route.query.advanced, (value) => {
 // ===== 防抖 + AbortController (Task 1.3.5) =====
 let debounceTimer: number | null = null
 let abortCtrl: AbortController | null = null
+// 搜索去重记忆（2027-01-01 客户行程实测修复）
+//   WHY: 一次客户搜索会经由「回车/搜索按钮」「q 输入防抖」「URL 回写 watch(route.query.q)」
+//   多条路径先后调用 doSearch。后端搜索在 4.8 万产品库上耗时 1~6s，重复请求会让客户等待翻倍；
+//   条件被后端判为 400 时还会连弹两次同样的错误提示（实测单次回车发出 3 个 POST、2 条 toast）。
+//   同键请求正在飞行或 1.5s 内已发过 → 直接跳过；失败则清空记忆允许立即重试。
+const SEARCH_DEDUPE_WINDOW_MS = 1500
+let inflightSearchKey = ''
+let lastSearchKey = ''
+let lastSearchAt = 0
 
 async function doSearch() {
-  // 取消前序请求 (快速连续搜索时只保留最后一次)
-  if (abortCtrl) abortCtrl.abort()
-  abortCtrl = new AbortController()
-
   if (!hasCondition.value) {
+    // 清空条件：中止在途请求并清空结果，不发起搜索
+    if (abortCtrl) abortCtrl.abort()
     // W5: 合并面板后条件来源变多, 空条件提示不能只提关键词 (见 t('common.feedback.warn_empty_form'))
     ElMessage.warning(t('common.feedback.warn_empty_form'))
     results.value = []
@@ -390,42 +400,54 @@ async function doSearch() {
     return
   }
 
+  // V24-F38: 改用 searchWithFallback, 支持聚合 API 404 时降级到旧 API
+  //   WHY 不直接用 publicSearchApi.aggregate: 降级逻辑封装在 searchWithFallback 中
+  //   降级时 wasLastSearchLegacyFallback() 返回 true, 设置 isLegacyFallback 标志
+  const requestBody = {
+    q: q.value.trim() || undefined,
+    page: page.value,
+    pageSize: pageSize.value,
+    tolerance: advancedForm.tolerance,
+    type: advancedForm.type || undefined,
+    machineCategory: advancedForm.machineCategory || undefined,
+    machineName: advancedForm.machineName || undefined,
+    // W4/W5: 8 字段多框条件 (后端任一非空 → 走 PG 精确过滤; 与 q 可叠加)
+    oemBrand: advancedForm.oemBrand.trim() || undefined,
+    oemNo3: advancedForm.oemNo3.trim() || undefined,
+    machineBrand: advancedForm.machineBrand.trim() || undefined,
+    machineModel: advancedForm.machineModel.trim() || undefined,
+    modelName: advancedForm.modelName.trim() || undefined,
+    engineBrand: advancedForm.engineBrand.trim() || undefined,
+    engineType: advancedForm.engineType.trim() || undefined,
+    // 尺寸字段独立过滤；undefined 表示不参与。
+    d1: advancedForm.d1 ?? undefined,
+    d2: advancedForm.d2 ?? undefined,
+    d3: advancedForm.d3 ?? undefined,
+    d4: advancedForm.d4 ?? undefined,
+    h1: advancedForm.h1 ?? undefined,
+    h2: advancedForm.h2 ?? undefined,
+    h3: advancedForm.h3 ?? undefined,
+    h4: advancedForm.h4 ?? undefined
+  }
+  const requestKey = JSON.stringify(requestBody)
+  if (requestKey === inflightSearchKey) return
+  if (requestKey === lastSearchKey && Date.now() - lastSearchAt < SEARCH_DEDUPE_WINDOW_MS) return
+
+  // 取消前序请求 (快速连续搜索时只保留最后一次)
+  if (abortCtrl) abortCtrl.abort()
+  const controller = new AbortController()
+  abortCtrl = controller
+  inflightSearchKey = requestKey
+  lastSearchKey = requestKey
+  lastSearchAt = Date.now()
+
   const isLoadMore = _loadMoreInFlight.value
   loading.value = true
   lastError.value = ''
   try {
-    // V24-F38: 改用 searchWithFallback, 支持聚合 API 404 时降级到旧 API
-    //   WHY 不直接用 publicSearchApi.aggregate: 降级逻辑封装在 searchWithFallback 中
-    //   降级时 wasLastSearchLegacyFallback() 返回 true, 设置 isLegacyFallback 标志
-    const resp: AggregateSearchResponse = await searchWithFallback(
-      {
-        q: q.value.trim() || undefined,
-        page: page.value,
-        pageSize: pageSize.value,
-        tolerance: advancedForm.tolerance,
-        type: advancedForm.type || undefined,
-        machineCategory: advancedForm.machineCategory || undefined,
-        machineName: advancedForm.machineName || undefined,
-        // W4/W5: 8 字段多框条件 (后端任一非空 → 走 PG 精确过滤; 与 q 可叠加)
-        oemBrand: advancedForm.oemBrand.trim() || undefined,
-        oemNo3: advancedForm.oemNo3.trim() || undefined,
-        machineBrand: advancedForm.machineBrand.trim() || undefined,
-        machineModel: advancedForm.machineModel.trim() || undefined,
-        modelName: advancedForm.modelName.trim() || undefined,
-        engineBrand: advancedForm.engineBrand.trim() || undefined,
-        engineType: advancedForm.engineType.trim() || undefined,
-        // 尺寸字段独立过滤；undefined 表示不参与。
-        d1: advancedForm.d1 ?? undefined,
-        d2: advancedForm.d2 ?? undefined,
-        d3: advancedForm.d3 ?? undefined,
-        d4: advancedForm.d4 ?? undefined,
-        h1: advancedForm.h1 ?? undefined,
-        h2: advancedForm.h2 ?? undefined,
-        h3: advancedForm.h3 ?? undefined,
-        h4: advancedForm.h4 ?? undefined
-      },
-      abortCtrl.signal
-    )
+    const resp: AggregateSearchResponse = await searchWithFallback(requestBody, controller.signal)
+    // 已被更晚的搜索取代：旧响应必须丢弃，否则先发后到的旧结果会覆盖新结果
+    if (controller.signal.aborted) return
     // V24-F38: 检查是否降级, 降级时隐藏 oemList/machineList 展开按钮
     isLegacyFallback.value = wasLastSearchLegacyFallback()
     if (isLegacyFallback.value) {
@@ -435,6 +457,14 @@ async function doSearch() {
       if (shouldShowLegacyFallbackWarn()) {
         ElMessage.warning(t('pub.aggDegraded'))
       }
+    }
+    // 分享/旧书签页码已超出当前命中范围（数据变少或手改 URL）：空页会让客户以为"没货"。
+    //   非「加载更多」场景回退第 1 页重新给出结果；加载更多返回空页按已到底处理。
+    if (!isLoadMore && page.value > 1 && resp.total > 0 && (resp.hits || []).length === 0) {
+      page.value = 1
+      syncUrl()
+      void doSearch()
+      return
     }
     // 🔧 fix(2026-08-23 走查): 加载更多累积结果, 新搜索/筛选仍重置
     // 2026-12-15: 累积时按 key 去重 —— 翻页期间后台 ETL 可能重排，旧偏移会重复返回同一条，
@@ -454,14 +484,33 @@ async function doSearch() {
   } catch (e: any) {
     // AbortError 静默 (用户快速输入时正常取消)
     if (e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED') return
+    // 被新搜索取代的旧请求失败不应覆盖新搜索状态
+    if (controller.signal.aborted) return
+    // 失败允许客户立即用同一条件重试（否则去重窗口会挡掉重试）
+    if (lastSearchKey === requestKey) lastSearchKey = ''
     lastError.value = e?.problem?.detail || e?.response?.data?.detail || e?.response?.data?.error || e?.message || t('pub.searchFailed')
     results.value = []
     total.value = 0
     totalPages.value = 0
     reachedEnd.value = false
   } finally {
-    loading.value = false
+    // 只有「当前最新一次请求」才有权关闭 loading / 清空在途记忆
+    if (abortCtrl === controller) {
+      loading.value = false
+      if (inflightSearchKey === requestKey) inflightSearchKey = ''
+    }
   }
+}
+
+// 回车 / 点击「搜索」：取消尚未触发的输入防抖，立即以当前条件搜索（只发一次请求）
+function submitSearch() {
+  if (debounceTimer) {
+    window.clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
+  if (page.value !== 1) page.value = 1
+  syncUrl()
+  void doSearch()
 }
 
 // 🔧 fix(2026-08-22 走查 P2-1): 已在聚合搜索页时, 用顶部全局搜索框输入回车
@@ -1043,9 +1092,9 @@ onBeforeUnmount(() => {
           clearable
           size="large"
           class="flex-1 min-w-[12rem]"
-          @keyup.enter="page = 1; syncUrl(); doSearch()"
+          @keyup.enter="submitSearch"
         />
-        <el-button type="primary" size="large" @click="page = 1; syncUrl(); doSearch()" :loading="loading">
+        <el-button type="primary" size="large" @click="submitSearch" :loading="loading">
           {{ t('pub.search') }}
         </el-button>
         <el-button size="large" @click="clearSearch">{{ t('pub.clear') }}</el-button>

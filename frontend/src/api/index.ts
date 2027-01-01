@@ -49,7 +49,10 @@ import type {
 //   changePassword: POST /api/auth/change-password    { oldPassword, newPassword }   (需 Authorization)
 export const authApi = {
   login(username: string, password: string, turnstileToken?: string): Promise<LoginResponse> {
-    return http.post('/auth/login', { username, password, turnstileToken }).then((r) => r.data)
+    // 登录页已按 errorCode 在内联红色提示里给出准确原因（如「用户名或密码错误」），
+    // 这里抑制拦截器的通用 toast —— 它会把 ERR_AUTH_FAILED 兜底成「请求失败, 请检查网络」，
+    // 客户输错密码时会误以为网络故障（2027-01-01 客户行程实测）。
+    return http.post('/auth/login', { username, password, turnstileToken }, { suppressErrorToast: true }).then((r) => r.data)
   },
   // 🔧 fix(审查): Turnstile 站点配置 (未配置返回空 siteKey, 前端不渲染验证码)
   turnstileConfig(): Promise<{ siteKey: string }> {

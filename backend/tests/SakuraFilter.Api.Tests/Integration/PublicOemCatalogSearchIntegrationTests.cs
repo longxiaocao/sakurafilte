@@ -150,6 +150,39 @@ public sealed class PublicOemCatalogSearchIntegrationTests
     }
 
     [RequiresIsolatedOemCatalogDatabaseFact]
+    public async Task SearchBeyondLastPageReturnsEmptyHitsInsteadOfTimeoutOrServerError()
+    {
+        var connectionString = GetRequiredConnectionString();
+
+        var suffix = Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
+        var normalized = $"SH57212{suffix}";
+        var display = $"SH 57212 {suffix}";
+        long? batchId = null;
+        await using var dataSource = new NpgsqlDataSourceBuilder(connectionString).Build();
+        try
+        {
+            batchId = await CreateFixtureAsync(normalized, display);
+            using var host = await CreateHostAsync(dataSource);
+            using var response = await host.GetTestClient().PostAsync("/api/public/oem-catalog/search",
+                new StringContent(JsonSerializer.Serialize(new { q = display, page = 99999, pageSize = 10 }), Encoding.UTF8, "application/json"));
+
+            // 越界页属于正常分页结果（空页），不是 500，也不能依赖明细查询 OFFSET 数十万行
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            body.RootElement.GetProperty("total").GetInt64().Should().Be(1);
+            body.RootElement.GetProperty("page").GetInt32().Should().Be(99999);
+            body.RootElement.GetProperty("pageSize").GetInt32().Should().Be(10);
+            body.RootElement.GetProperty("totalPages").GetInt32().Should().Be(1);
+            body.RootElement.GetProperty("hits").GetArrayLength().Should().Be(0);
+        }
+        finally
+        {
+            if (batchId is long createdBatchId)
+                await DeleteFixtureAsync(normalized, createdBatchId);
+        }
+    }
+
+    [RequiresIsolatedOemCatalogDatabaseFact]
     public async Task SearchMatchesAndReturnsManualProductNameOverride()
     {
         var connectionString = GetRequiredConnectionString();

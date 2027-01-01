@@ -184,12 +184,13 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(view).toContain("{ key: 'oemNo2',       label: 'OEM 2 NO.'")
     expect(view).toContain('data-testid="oem-no2-disabled-input"')
     expect(view).toContain('data-testid="oem-no2-unavailable"')
-    const requestBlock = view.slice(view.indexOf('searchWithFallback('), view.indexOf('abortCtrl.signal'))
+    // 请求体在 doSearch 内先组装为 requestBody（用于同键去重），再交给 searchWithFallback
+    const requestBlock = view.slice(view.indexOf('const requestBody = {'), view.indexOf('const requestKey = JSON.stringify(requestBody)'))
     expect(requestBlock).not.toContain('oemNo2: advancedForm.oemNo2')
   })
 
   it('公开高级搜索将 D4/H4 从链接状态和表单一路提交到搜索请求', () => {
-    const requestBlock = view.slice(view.indexOf('searchWithFallback('), view.indexOf('abortCtrl.signal'))
+    const requestBlock = view.slice(view.indexOf('const requestBody = {'), view.indexOf('const requestKey = JSON.stringify(requestBody)'))
     const aggregateRequest = read('src/api/types.ts').slice(
       read('src/api/types.ts').indexOf('export interface AggregateSearchRequest'),
       read('src/api/types.ts').indexOf('\n}', read('src/api/types.ts').indexOf('export interface AggregateSearchRequest'))

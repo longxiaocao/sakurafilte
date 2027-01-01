@@ -258,6 +258,23 @@ public static class PublicOemCatalogEndpoints
             AddParameters(countCommand, filters, request, tolerance);
             var total = (long)(await countCommand.ExecuteScalarAsync(ct) ?? 0L);
 
+            // WHY: 客户刷新/分享带 page 的链接（或加载更多越界）时，offset 可能已超过命中总数。
+            //   原实现依旧执行 ORDER BY ... OFFSET 数十万行的明细查询，实测 page=99999 需 20s（并偶发 500），
+            //   客户只能盯着「搜索中…」直到超时。总数已知后直接返回空页，不再跑明细查询。
+            if (offset >= total)
+            {
+                return Results.Ok(new
+                {
+                    total,
+                    page,
+                    pageSize,
+                    totalPages = (int)((total + pageSize - 1) / pageSize),
+                    elapsedMs = stopwatch.ElapsedMilliseconds,
+                    countMode = "exact",
+                    hits = Array.Empty<object>()
+                });
+            }
+
             // WHY 先 MATERIALIZED 出命中产品 id 再排序:
             //   原写法 ORDER BY p.oem_no_1_normalized 会让 PG 走 oem_products 排序索引 + 半连接，
             //   过滤条件在 join filter 里逐条重算 → 实测 Rows Removed by Join Filter 1.45 亿行、18.2s
@@ -328,7 +345,7 @@ public static class PublicOemCatalogEndpoints
                 });
             }
 
-            return Results.Ok(new { total, page, pageSize, totalPages = (int)Math.Ceiling(total / (double)pageSize), elapsedMs = stopwatch.ElapsedMilliseconds, countMode = "exact", hits });
+            return Results.Ok(new { total, page, pageSize, totalPages = (int)((total + pageSize - 1) / pageSize), elapsedMs = stopwatch.ElapsedMilliseconds, countMode = "exact", hits });
         }).WithName("PublicOemCatalogSearch").WithOpenApi().RequireRateLimiting("search");
 
         group.MapGet("/typeahead", async (string? field, string? q, NpgsqlDataSource dataSource, CancellationToken ct) =>
