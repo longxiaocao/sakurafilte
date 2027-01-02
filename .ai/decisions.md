@@ -2093,4 +2093,5 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 - 生产 will-change 注入对照（同一数据）：退出 123→64ms、进入 68→49ms；几何一致（全屏 hit 748px / 底距 24px、内联 hit 480px、主列表 top 831 不变）。
 - e2e 栈（120 行）：首次退出与后续切换 27-37ms、无 longtask，主列表 top 全程 831 不动；`tests/e2e/admin-record-cost-flow.spec.ts` 4/4 通过；`shot-fs.mjs` 截图正常（全屏 748 / 底距 24、内联 3 行 156、多行封顶 480）。
 - 本地：`vue-tsc` 0 错；vitest 52 文件 444 通过 / 1 跳过。
+- 生产最终部署（WEB 1.0.121-e79cd73，180 行 / 主列表 92 行，1440×900）：首次与后续退出全屏 62-63ms（TaskDuration 73-74ms，longtask 60-61ms；部署前 150-155ms / 168-173ms），回到全屏 48-49ms（TaskDuration 59-63ms，无 longtask；部署前 76-84ms / 96-100ms）；主列表顶部进入前/后/退出后全程 831px 不动；Esc 退出与「回到全屏」正常，0 console error；1920×1080 全屏 hit 928px / 底距 24px。回滚目标 WEB 1.0.120-ee9ace3。
 关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/tests/unit/aggregate-batch-view-contract.test.ts
