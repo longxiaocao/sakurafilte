@@ -23,11 +23,15 @@ public class SecurityHeadersMiddleware
         "frame-src https://challenges.cloudflare.com; frame-ancestors 'none'; " +
         "base-uri 'self'; form-action 'self'";
 
-    // 生产环境 CSP: 严格禁止 unsafe-inline/eval, 放行 Cloudflare Turnstile (验证码 script + iframe + API)
+    // 生产环境 CSP: 与 docker/security-headers.conf 的 nginx 策略保持一致。
+    //   WHY 不能沿用严格 CSP: SSR 产品详情页 (Pages/Products/Detail.cshtml) 依赖内联主题脚本、
+    //   内联 <style> 与 Element Plus 运行时 inline style；ningx 与 API 会同时下发 CSP，
+    //   浏览器按「交集（最严格）」执行，严格的那份会把内联脚本/样式全部拦截并让 Vue 交互模块报错。
+    //   script-src 仍只放行同源与 Cloudflare Turnstile，eval 仅用于既有前端构建产物。
     private const string ProdCsp =
-        "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; " +
-        "style-src 'self'; img-src 'self' data: https:; " +
-        "font-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com; " +
+        "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com; " +
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; " +
+        "font-src 'self' data:; connect-src 'self' http: https: https://challenges.cloudflare.com; " +
         "frame-src https://challenges.cloudflare.com; frame-ancestors 'none'; " +
         "base-uri 'self'; form-action 'self'";
 

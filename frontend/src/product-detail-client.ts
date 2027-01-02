@@ -11,6 +11,8 @@
 //   子组件实现在 Task 4.5 (GalleryApp.vue / CompareApp.vue / InquiryApp.vue)
 
 import { createApp, type App, type Component } from 'vue'
+import ElementPlus from 'element-plus'
+import i18n from '@/i18n'
 import { captureException } from '@/utils/errorMonitor'
 
 // ============================================================================
@@ -73,6 +75,11 @@ function safeMount(elementId: string, component: Component, props: Record<string
     el.innerHTML = ''
 
     const app: App = createApp(component, props)
+    // WHY: GalleryApp/CompareApp/InquiryApp 都在 setup() 调用 useI18n()，InquiryApp 还使用
+    //   el-dialog/el-form 等 Element Plus 组件。SSR 详情页是独立 Vue 实例（不复用 main.ts），
+    //   不安装插件会让三个交互模块在 setup 阶段抛 SyntaxError(MUST_BE_CALL_SETUP_TOP) 并渲染为空。
+    app.use(i18n)
+    app.use(ElementPlus)
     app.mount(el)
   } catch (err) {
     // F2-8/F3-9: 降级 UI + 上报 errorMonitor

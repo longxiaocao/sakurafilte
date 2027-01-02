@@ -8,6 +8,10 @@
 import { ref, reactive, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
+// SSR 详情页是独立入口，不加载 SPA 的 main.ts 全局样式；在异步 chunk 内引入 Element Plus 样式，
+// Vite 会随 InquiryApp chunk 的 CSS 依赖一起预加载（弹窗/表单/消息组件正常渲染）。
+import 'element-plus/dist/index.css'
+import 'element-plus/theme-chalk/dark/css-vars.css'
 
 const { t } = useI18n()
 
