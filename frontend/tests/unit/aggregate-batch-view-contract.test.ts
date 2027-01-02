@@ -280,6 +280,17 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).not.toContain('.batch-fullscreen [data-testid="batch-hit-section"]')
     expect(admin).not.toContain(':deep(.batch-fullscreen')
     expect(admin).not.toContain('batchTableStyle')
+    // 全屏期间用外层 flow 容器钉住进入前高度，避免结果区脱离文档流导致下方主列表重排（退出/进入卡顿主因）
+    expect(admin).toContain('class="batch-results-flow"')
+    expect(admin).toContain(':style="batchFlowStyle"')
+    expect(admin).toContain('ref="batchSectionRef"')
+    expect(admin).toContain('const batchInlineReserveHeight = ref(0)')
+    expect(admin).toContain('const batchFlowStyle = computed')
+    expect(admin).toContain('function setBatchFullscreen(next: boolean)')
+    expect(admin).toContain('setBatchFullscreen(true)')
+    expect(admin).toContain('setBatchFullscreen(false)')
+    // 全新查询直接全屏时不能沿用上一轮占位高度（此前结果区并未在内联布局中占位）
+    expect(searchBlock).toContain('batchInlineReserveHeight.value = 0')
   })
 
   it('全屏 Esc 分层：弹窗/进度条/抽屉打开时不同时关闭全屏', () => {

@@ -2070,3 +2070,28 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 - e2e 交互：退出→回到全屏双向切换、批量行编辑抽屉打开→改产品名 1→保存覆盖值 PUT `/override/SH56212` 200 + toast「目录覆盖值已保存」且保持全屏，0 console error；测试覆盖值/审计已清理，e2e 基线 overrides/audit/pending 均 0。
 - 本地：`vue-tsc` 0 错；vitest 52 文件 **444 通过 / 1 跳过**；`npm run build` 成功（入口 CSS 顺序保持 css-vars → main）。
 关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/tests/unit/aggregate-batch-view-contract.test.ts, frontend/tests/e2e/admin-record-cost-flow.spec.ts
+
+---
+
+#108 批量查询全屏切换：全屏期间保留等高占位（2027-01-02 #107 上线后生产仍有残留卡顿）
+
+## 问题
+#107 上线（WEB 1.0.119-789b775）后，生产 `/admin/products` 批量查询 180 行（90 个重复 OEM `SH 87132`）实测切换仍有可感知卡顿：
+退出全屏 twoFrames 150-155ms / TaskDuration 173ms（longtask ~150ms）；进入全屏 80-84ms / TaskDuration 100ms（longtask ~80ms）。
+
+## 根因（生产拆解实验）
+结果区切 `position:fixed` 后脱离文档流；退出时重新参与内联布局，把下方主列表（约 50 行）整体推下去并触发重排重绘；进入时主列表被拉回原位再排一次。
+把主列表隐藏后同一操作降到 EXIT 41ms / ENTER 49ms，证明残余耗时主要来自主列表重排，而不是结果表本身。
+
+## 改动（前端 AdminProductsView.vue + 契约单测）
+1. 批量结果 `<section>` 外包一层 `<div class="batch-results-flow" :style="batchFlowStyle" data-testid="batch-results-flow">`。
+2. 新增 `batchSectionRef` + `batchInlineReserveHeight` + `setBatchFullscreen(next)`：进入全屏前用 `getBoundingClientRect().height + margin-bottom`（保留小数，避免取整造成 1px 抖动）快照内联占位高度；全屏期间 flow 容器保持该高度，主列表位置/尺寸不变；退出与清空时清零。
+3. 入口统一：`enterBatchFullscreen()`、`exitBatchFullscreen()`、Esc、`clearBatch()` 全部走 `setBatchFullscreen(...)`；全新查询 `doBatchSearch()` 直接 `batchFullscreen.value = true` 且 `batchInlineReserveHeight.value = 0`（此前不在内联布局中占位，不沿用旧值）。
+4. 契约单测补断言：flow 容器/`batchFlowStyle`/`batchSectionRef`/`setBatchFullscreen` 及全新查询清零占位高度。
+
+## 验证
+- e2e 栈（1440×900）：120 行退出 44-57ms / 进入 42-46ms，无 longtask；Layout 0.3ms、RecalcStyle 1.8ms。60 行退出 23-31ms / 进入 24-28ms；3 行退出 10-15ms / 进入 7-14ms。
+- 占位效果：全屏期间主列表顶部位置保持不动（进入前后同一位置，退出恢复原状）；几何不回退——全屏 hit 748px / 底距 24px，内联 3 行 156px、多行封顶 480px。
+- 交互：`batchui.mjs` 退出↔回到全屏、批量行编辑保存 PUT `/override/SH56212` 200 + toast「目录覆盖值已保存」且保持全屏，0 console error；`tests/e2e/admin-record-cost-flow.spec.ts` 4/4 通过；e2e 测试数据已清理回基线（overrides/audit/pending/images 均 0）。
+- 本地：`vue-tsc` 0 错；vitest 52 文件 444 通过 / 1 跳过。
+关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/tests/unit/aggregate-batch-view-contract.test.ts

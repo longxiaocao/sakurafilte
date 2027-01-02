@@ -649,6 +649,16 @@ const visibleBatchRows = computed(() => batchRows.value.filter((r) => !batchRemo
 const BATCH_RENDER_LIMIT = resolveBatchRenderLimit()
 const renderedBatchRows = computed(() => visibleBatchRows.value.slice(0, BATCH_RENDER_LIMIT))
 const batchRenderTruncated = computed(() => Math.max(0, visibleBatchRows.value.length - BATCH_RENDER_LIMIT))
+// WHY 全屏时保留等高占位：结果区切 position:fixed 后脱离文档流，下方主列表会整体上移再重排
+//   （生产 180 行实测退出全屏 155ms / 进入 84ms，其中约 110ms / 35ms 来自主列表重排）。
+//   外层 flow 容器在进入全屏前拍下内联总高度（含 margin-bottom）并在全屏期间钉住该高度，
+//   主列表位置与尺寸不变；退出时容器回归 auto，结果区按当前行数自然回位。
+const batchSectionRef = ref<HTMLElement | null>(null)
+const batchInlineReserveHeight = ref(0)
+const batchFlowStyle = computed<CSSProperties | undefined>(() => {
+  if (!batchFullscreen.value || batchInlineReserveHeight.value <= 0) return undefined
+  return { height: `${batchInlineReserveHeight.value}px` }
+})
 // WHY 全屏切换全部走内联 style、绝不切祖先 class：
 //   本应用内任意祖先元素 class 变更都会让 Chrome 对整页 ~7500 个元素重算样式（实测 33ms/轮，
 //   一次切换 5 轮≈110ms；根因是全局样式对 class 属性变更的通用失效，连给 html 加不存在的类名都一样）。
@@ -792,18 +802,33 @@ async function doBatchSearch() {
   await runBatchLookup(oems)
   if (!batchError.value && !batchCancelled.value) {
     batchDialogOpen.value = false
+    // 全新一次查询：结果区此前不在内联布局里占过位，不沿用上一次的占位高度
+    batchInlineReserveHeight.value = 0
     batchFullscreen.value = true
   }
 }
 
+// 进入全屏前先量出结果区当前的内联占位高度（rect 高含 padding/边框，再加 margin-bottom），
+// 供外层 flow 容器在全屏期间钉住，避免下方主列表重排；用 rect 小数避免取整造成主列表 1px 抖动。
+function setBatchFullscreen(next: boolean) {
+  if (next && batchSectionRef.value) {
+    const el = batchSectionRef.value
+    const mb = parseFloat(getComputedStyle(el).marginBottom || '0') || 0
+    batchInlineReserveHeight.value = Math.round((el.getBoundingClientRect().height + mb) * 100) / 100
+  } else {
+    batchInlineReserveHeight.value = 0
+  }
+  batchFullscreen.value = next
+}
+
 function exitBatchFullscreen() {
-  batchFullscreen.value = false
+  setBatchFullscreen(false)
 }
 
 // WHY: 退出全屏后结果仅以内联区块保留在产品管理页，此前没有任何回到全屏的入口；
 //   补齐「退出 ↔ 进入」双向切换，客户可随时回到全屏核对，无需重新粘贴查询。
 function enterBatchFullscreen() {
-  if (batchTotal.value > 0) batchFullscreen.value = true
+  if (batchTotal.value > 0) setBatchFullscreen(true)
 }
 
 // 刷新已展示的批量结果（保留当前全屏/内联状态与已移除集合并按原顺序回加）
@@ -824,7 +849,7 @@ function onBatchFullscreenKeydown(e: KeyboardEvent) {
     && !catalogEditOpen.value && !batchDetailOpen.value && !quickAddVisible.value
     && !batchDialogOpen.value && !batchProgressOpen.value
     && !pairDialogOpen.value && !historyOpen.value) {
-    batchFullscreen.value = false
+    setBatchFullscreen(false)
   }
 }
 
@@ -834,7 +859,7 @@ function clearBatch() {
   batchRemovedKeys.value = new Set()
   batchError.value = ''
   batchTotal.value = 0; batchHits.value = 0; batchMiss.value = 0; batchElapsedMs.value = 0
-  batchFullscreen.value = false
+  setBatchFullscreen(false)
 }
 
 // 仅从本次结果列表移出该行，方便客户筛选/对比；不调用任何删除产品接口
@@ -1036,7 +1061,9 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 批量粘贴 / 搜索逐行明细（客户确认范例样式）：按粘贴顺序逐行平铺完整产品明细 + 每行独立操作 -->
-    <section v-if="batchTotal > 0 || batchLoading || batchError" class="hairline p-3 mb-3 batch-results-section" :style="batchFullscreenStyle" :data-batch-fullscreen="batchFullscreen ? '1' : undefined" data-testid="batch-results-section">
+    <!-- 外层 flow 容器：全屏时按进入前高度占位，避免下方主列表重排（见 setBatchFullscreen） -->
+    <div class="batch-results-flow" :style="batchFlowStyle" data-testid="batch-results-flow">
+    <section ref="batchSectionRef" v-if="batchTotal > 0 || batchLoading || batchError" class="hairline p-3 mb-3 batch-results-section" :style="batchFullscreenStyle" :data-batch-fullscreen="batchFullscreen ? '1' : undefined" data-testid="batch-results-section">
       <div class="flex items-center justify-between mb-2">
         <div>
           <h2 class="text-sm font-medium leading-tight">{{ t('pub.batchTitle') }}</h2>
@@ -1148,6 +1175,7 @@ onBeforeUnmount(() => {
         <div v-if="visibleBatchRows.length === 0" class="text-xs text-muted py-2">{{ t('pub.allRemoved') }}</div>
       </div>
     </section>
+    </div>
 
     <!-- 🔧 fix(审查): 高级筛选页内展开区块 (原 el-drawer 侧边栏; 用户反馈: 筛选应在列表界面直接展示) -->
     <!-- V24-F105: 紧凑布局优化 - 减少留白, 更合理利用页面空间 -->
