@@ -2073,25 +2073,24 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 
 ---
 
-#108 批量查询全屏切换：全屏期间保留等高占位（2027-01-02 #107 上线后生产仍有残留卡顿）
+#108 批量查询全屏切换卡顿优化二期：常驻合成层 + 全屏等高占位 + 首屏先内联量高（2027-01-02 #107 上线后生产复测仍有残留卡顿）
 
 ## 问题
-#107 上线（WEB 1.0.119-789b775）后，生产 `/admin/products` 批量查询 180 行（90 个重复 OEM `SH 87132`）实测切换仍有可感知卡顿：
-退出全屏 twoFrames 150-155ms / TaskDuration 173ms（longtask ~150ms）；进入全屏 80-84ms / TaskDuration 100ms（longtask ~80ms）。
+#107（WEB 1.0.119-789b775）上线后生产实测（1440×900，90 个 `SH 87132` → 180 行，主列表 92 行）：退出全屏 150-155ms / TaskDuration 168-173ms（longtask ~150ms），回到全屏 76-84ms / TaskDuration 96-100ms（longtask ~72ms），体感仍「卡一下」。
 
-## 根因（生产拆解实验）
-结果区切 `position:fixed` 后脱离文档流；退出时重新参与内联布局，把下方主列表（约 50 行）整体推下去并触发重排重绘；进入时主列表被拉回原位再排一次。
-把主列表隐藏后同一操作降到 EXIT 41ms / ENTER 49ms，证明残余耗时主要来自主列表重排，而不是结果表本身。
+## 根因（Chrome tracing 600ms 窗口拆解）
+1. **固定定位合成层销毁/重建**：退出全屏时 section 由 position:fixed（自动合成层）切回 static，Chrome 销毁该层并让整页（含 92 行主列表）重新层化/绘制：Layerize 12 次 total 101ms（max 72ms）、Paint 152 次 total 112ms（max 23ms）；而 Layout 仅 1ms、UpdateLayoutTree 4ms。
+2. **主列表位移重排**：结果区脱离文档流后退出时重新占位，把下方主列表整体推下去再排一次；全新查询后的首次退出同样发生（主列表顶部 173↔831px）。
 
-## 改动（前端 AdminProductsView.vue + 契约单测）
-1. 批量结果 `<section>` 外包一层 `<div class="batch-results-flow" :style="batchFlowStyle" data-testid="batch-results-flow">`。
-2. 新增 `batchSectionRef` + `batchInlineReserveHeight` + `setBatchFullscreen(next)`：进入全屏前用 `getBoundingClientRect().height + margin-bottom`（保留小数，避免取整造成 1px 抖动）快照内联占位高度；全屏期间 flow 容器保持该高度，主列表位置/尺寸不变；退出与清空时清零。
-3. 入口统一：`enterBatchFullscreen()`、`exitBatchFullscreen()`、Esc、`clearBatch()` 全部走 `setBatchFullscreen(...)`；全新查询 `doBatchSearch()` 直接 `batchFullscreen.value = true` 且 `batchInlineReserveHeight.value = 0`（此前不在内联布局中占位，不沿用旧值）。
-4. 契约单测补断言：flow 容器/`batchFlowStyle`/`batchSectionRef`/`setBatchFullscreen` 及全新查询清零占位高度。
+## 改动（仅前端 AdminProductsView.vue + 契约单测）
+1. **常驻合成层**：`.batch-results-section { will-change: transform; }`，固定/内联两种状态共用同一层，切换只重绘变化区域。生产同数据注入 CSS 对照：退出 123→64ms（中位）、进入 68→49ms；几何与截图核对无变化（内部弹窗/提示均 teleport 到 body，不受包含块影响）。
+2. **全屏等高占位**：section 外包 `<div class="batch-results-flow" :style="batchFlowStyle" data-testid="batch-results-flow">`；`setBatchFullscreen(next)` 在进入全屏前用 `getBoundingClientRect().height + margin-bottom`（保留 2 位小数，避免取整造成 1px 抖动）快照内联占位高度，全屏期间 flow 容器钉住该高度，主列表位置/尺寸不变；退出与清空时清零。
+3. **首次全屏也先量高**：`doBatchSearch()` 在结果写入后 `await nextTick()`，先让结果区按内联态完成一次 DOM 更新再 `setBatchFullscreen(true)`（同一帧内完成，无中间闪烁），使首次退出全屏也保留占位、主列表不位移。
+4. 入口统一：`enterBatchFullscreen` / `exitBatchFullscreen` / Esc / `clearBatch` 全走 `setBatchFullscreen`。
 
 ## 验证
-- e2e 栈（1440×900）：120 行退出 44-57ms / 进入 42-46ms，无 longtask；Layout 0.3ms、RecalcStyle 1.8ms。60 行退出 23-31ms / 进入 24-28ms；3 行退出 10-15ms / 进入 7-14ms。
-- 占位效果：全屏期间主列表顶部位置保持不动（进入前后同一位置，退出恢复原状）；几何不回退——全屏 hit 748px / 底距 24px，内联 3 行 156px、多行封顶 480px。
-- 交互：`batchui.mjs` 退出↔回到全屏、批量行编辑保存 PUT `/override/SH56212` 200 + toast「目录覆盖值已保存」且保持全屏，0 console error；`tests/e2e/admin-record-cost-flow.spec.ts` 4/4 通过；e2e 测试数据已清理回基线（overrides/audit/pending/images 均 0）。
+- 生产（WEB 1.0.120-ee9ace3，180 行，1440×900）：占位已生效（全屏与内联主列表顶部均 831px，零位移）；退出 120-139ms、进入 60-76ms（加 will-change 前，仍受根因 1 限制）。
+- 生产 will-change 注入对照（同一数据）：退出 123→64ms、进入 68→49ms；几何一致（全屏 hit 748px / 底距 24px、内联 hit 480px、主列表 top 831 不变）。
+- e2e 栈（120 行）：首次退出与后续切换 27-37ms、无 longtask，主列表 top 全程 831 不动；`tests/e2e/admin-record-cost-flow.spec.ts` 4/4 通过；`shot-fs.mjs` 截图正常（全屏 748 / 底距 24、内联 3 行 156、多行封顶 480）。
 - 本地：`vue-tsc` 0 错；vitest 52 文件 444 通过 / 1 跳过。
 关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/tests/unit/aggregate-batch-view-contract.test.ts

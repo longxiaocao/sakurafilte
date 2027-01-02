@@ -250,7 +250,8 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
   it('批量查询完毕后原地全屏展示结果，复用现有布局并可退出', () => {
     // 覆盖: 本次迭代「查询完毕后直接全屏显示一个界面进行处理」，不另开页面增加认知负担
     const searchBlock = admin.slice(admin.indexOf('async function doBatchSearch'), admin.indexOf('function exitBatchFullscreen'))
-    expect(searchBlock).toContain('batchFullscreen.value = true')
+    expect(searchBlock).toContain('setBatchFullscreen(true)')
+    expect(searchBlock).toContain('batchFullscreen.value = next')
     // 全屏态用内联 style 而非切换祖先 class：class 变更在全局样式下会触发整页 ~7500 元素样式重算（卡顿）
     expect(admin).toContain(":data-batch-fullscreen=\"batchFullscreen ? '1' : undefined\"")
     expect(admin).toContain(':style="batchFullscreenStyle"')
@@ -289,8 +290,13 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).toContain('function setBatchFullscreen(next: boolean)')
     expect(admin).toContain('setBatchFullscreen(true)')
     expect(admin).toContain('setBatchFullscreen(false)')
-    // 全新查询直接全屏时不能沿用上一轮占位高度（此前结果区并未在内联布局中占位）
-    expect(searchBlock).toContain('batchInlineReserveHeight.value = 0')
+    // 常驻合成层避免每次全屏切换销毁/重建层并连带主列表整页重排层化
+    expect(admin).toContain('will-change: transform')
+    // 全新查询：先按内联态渲染量出真实高度再切全屏，首次退出全屏同样不移动主列表
+    const searchFn = admin.slice(admin.indexOf('async function doBatchSearch'), admin.indexOf('function setBatchFullscreen'))
+    expect(searchFn).toContain('await nextTick()')
+    expect(searchFn).toContain('setBatchFullscreen(true)')
+    expect(searchFn).not.toContain('batchInlineReserveHeight.value = 0')
   })
 
   it('全屏 Esc 分层：弹窗/进度条/抽屉打开时不同时关闭全屏', () => {
