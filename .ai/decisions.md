@@ -2037,3 +2037,36 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 对比页 `oem-compare?oemNo1=SH56212&oemNo1=E2E-SECOND-01`：上传主图后 SH56212 列显示可见缩略图、无图列显示 `—`、0 error；删除测试图片 204 复原。
 - 产品管理编辑（新增/覆盖/MR.1 映射/导入）与批量查询行编辑均走同一 `catalog-edit-drawer` 与同一保存接口，前轮 `writes.mjs` 6/6 + 本轮批量行编辑实测均通过。
 关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/views/admin/AdminOemCatalogCompareView.vue, frontend/src/api/types.ts, backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, frontend/nginx.conf, frontend/tests/unit/{aggregate-batch-view-contract,oem-catalog-compare}.test.ts, frontend/tests/e2e/admin-record-cost-flow.spec.ts, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs
+
+---
+
+#107 批量查询全屏切换卡顿优化（2027-01-02 客户反馈「退出/进入全屏会卡一两秒」）
+
+## 问题
+批量查询结果全屏 ↔ 内联切换时明显卡顿（等待 1-2 秒）；结果行数越多越明显（实测 e2e 栈 120 行约 130ms，400 行约 80-90ms 改造后；生产旧实现 180 行约 200ms、按行数线性放大）。
+
+## 根因（Chrome trace + Performance.getMetrics 实测拆解）
+1. **切 EP 表格高度 prop**：`:height`/`:max-height` 变化触发 `layout.setHeight → updateScrollY` 强制布局 → `tableInnerWrapper` ResizeObserver → `scrollBarRef.update()`（scrollbar `bar.update()` 121ms）→ `doLayout/updateColumnsWidth` → rAF `syncPosition`（53ms），一次切换对整表多轮强制重排。
+2. **切祖先 class**：给 section 加/删 `.batch-fullscreen` 时，本应用内**任何祖先元素 class 变更都会让 Chrome 对整页 ~7500 元素通用标记样式失效并重算**（一次 33ms，切全屏 5 轮 ≈110ms；即使给 `html` 加一个不存在的类名也如此，根因是全局样式中 Tailwind `space-y-*`/`divide-y` 等 `~ :not([hidden])` 兄弟选择器使失效集合退化为「子树全量失效」）。
+3. **切 `display`**：`display` 在 block↔flex 之间切换会让浏览器重算整张表 7466 个元素的样式（~45ms）并触发全表布局（~35ms）。
+
+## 改动（仅前端 AdminProductsView.vue + 测试）
+1. **表格高度恒定**：`el-table` 固定 `height="100%"`，不再绑定 `:height`/`:max-height`；由外层容器定高（内联按行数 `min(480, 60 + 行数×32)` px，小结果集不留空白；全屏 `flex:1; min-height:0` 撑满视口）。
+2. **全屏态只用内联样式，不切 class**：`batchFullscreenStyle`（section：position fixed / inset / zIndex / height 100vh + maxHeight 100dvh / overflow / background / border / margin）与 `batchHitSectionStyle`（hit 容器 height ↔ flex/minHeight）两个 computed 下发；表格根不再需要样式切换。状态另以 `data-batch-fullscreen="1"` 属性输出供测试断言（data 属性变更实测 0ms 重算）。
+3. **`display` 两模式静态一致**：`.batch-results-section { display:flex; flex-direction:column }`、`.batch-hit-section { display:flex; flex-direction:column; overflow:hidden }` 写死为静态类，不再随全屏切换；切换只改 position/height/flex 等实测 0ms 样式重算的几何属性。
+4. 同步更新契约单测（断言无双绑 `:height/:max-height`、无 `.batch-fullscreen` 类切换、存在 `data-batch-fullscreen` 与静态 display 类）与 e2e 用例（`toHaveClass(/batch-fullscreen/)` → `toHaveAttribute('data-batch-fullscreen','1')`）。
+
+## 验证（e2e 栈 120 行结果集，Playwright + CDP metrics + Chrome trace）
+| 指标 | 改造前 | 改造后 |
+|---|---|---|
+| 退出全屏（点击→连续两帧完成） | 133ms，longtask [81,52] | 47ms，无 longtask |
+| 回到全屏 | 122ms，longtask [74] | 43ms，无 longtask |
+| TaskDuration（单次切换主线程） | 145ms | 69-73ms |
+| RecalcStyleDuration | 43ms（9 轮） | 1.6ms |
+| LayoutDuration | 31ms | 0.2ms |
+| 3 行 / 400 行 切换 | — | 7-14ms / 82-93ms（无长任务 >100ms） |
+- 全屏几何不回退：1440×900 表格 748px、底部间距 24px；1920×1080 表格 928px。
+- 内联几何：3 行 156px（=60+3×32，紧凑无空白）、多行封顶 480px；「回到全屏」按钮正常。
+- e2e 交互：退出→回到全屏双向切换、批量行编辑抽屉打开→改产品名 1→保存覆盖值 PUT `/override/SH56212` 200 + toast「目录覆盖值已保存」且保持全屏，0 console error；测试覆盖值/审计已清理，e2e 基线 overrides/audit/pending 均 0。
+- 本地：`vue-tsc` 0 错；vitest 52 文件 **444 通过 / 1 跳过**；`npm run build` 成功（入口 CSS 顺序保持 css-vars → main）。
+关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/tests/unit/aggregate-batch-view-contract.test.ts, frontend/tests/e2e/admin-record-cost-flow.spec.ts

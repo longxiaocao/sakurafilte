@@ -5,6 +5,7 @@
 //   - 行操作: 编辑 / 软删 / 恢复 / 查看历史
 //   - 批量对比
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import type { CSSProperties } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
@@ -648,6 +649,35 @@ const visibleBatchRows = computed(() => batchRows.value.filter((r) => !batchRemo
 const BATCH_RENDER_LIMIT = resolveBatchRenderLimit()
 const renderedBatchRows = computed(() => visibleBatchRows.value.slice(0, BATCH_RENDER_LIMIT))
 const batchRenderTruncated = computed(() => Math.max(0, visibleBatchRows.value.length - BATCH_RENDER_LIMIT))
+// WHY 全屏切换全部走内联 style、绝不切祖先 class：
+//   本应用内任意祖先元素 class 变更都会让 Chrome 对整页 ~7500 个元素重算样式（实测 33ms/轮，
+//   一次切换 5 轮≈110ms；根因是全局样式对 class 属性变更的通用失效，连给 html 加不存在的类名都一样）。
+//   内联 style 变更只影响被设置的元素本身（实测样式重算 0ms），所以全屏态样式集中用 computed 下发。
+//   （el-table 的 height/max-height prop 同样不随切换变化，恒为 height="100%" 由容器定高。）
+const BATCH_FULLSCREEN_STYLE: CSSProperties = {
+  position: 'fixed',
+  inset: '0',
+  zIndex: '40',
+  height: '100vh',
+  maxHeight: '100dvh',
+  overflow: 'hidden',
+  background: 'var(--color-bg)',
+  border: '0',
+  borderRadius: '0',
+  margin: '0',
+}
+const batchFullscreenStyle = computed(() => (batchFullscreen.value ? BATCH_FULLSCREEN_STYLE : undefined))
+// 内联高度按行数收紧（上限 480px），小结果集不留大块空白，与旧 max-height:480 的观感一致。
+// 容器 display:flex 是静态样式（两种模式一致），切换只改 height ↔ flex/minHeight，不切 display。
+const BATCH_INLINE_MAX_HEIGHT = 480
+// 表头实测 55px + 1px 底边框，留 4px 余量避免窄屏表头换行时误出内部滚动条
+const BATCH_TABLE_HEADER_HEIGHT = 60
+const BATCH_TABLE_ROW_HEIGHT = 32
+const batchHitSectionStyle = computed<CSSProperties>(() => {
+  if (batchFullscreen.value) return { flex: '1', minHeight: '0' }
+  const h = Math.min(BATCH_INLINE_MAX_HEIGHT, BATCH_TABLE_HEADER_HEIGHT + renderedBatchRows.value.length * BATCH_TABLE_ROW_HEIGHT)
+  return { height: `${h}px` }
+})
 // 单个 OEM 命中超过 30 个配对时后端只返回前 30 行，需明确告知客户并可进「查看」分页浏览全部
 const batchTruncatedOrderCount = computed(() => {
   const orders = new Set<number>()
@@ -1006,7 +1036,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 批量粘贴 / 搜索逐行明细（客户确认范例样式）：按粘贴顺序逐行平铺完整产品明细 + 每行独立操作 -->
-    <section v-if="batchTotal > 0 || batchLoading || batchError" :class="['hairline p-3 mb-3', { 'batch-fullscreen': batchFullscreen }]" data-testid="batch-results-section">
+    <section v-if="batchTotal > 0 || batchLoading || batchError" class="hairline p-3 mb-3 batch-results-section" :style="batchFullscreenStyle" :data-batch-fullscreen="batchFullscreen ? '1' : undefined" data-testid="batch-results-section">
       <div class="flex items-center justify-between mb-2">
         <div>
           <h2 class="text-sm font-medium leading-tight">{{ t('pub.batchTitle') }}</h2>
@@ -1049,10 +1079,9 @@ onBeforeUnmount(() => {
         {{ t('pub.batchRenderTruncated', { rows: visibleBatchRows.length, shown: BATCH_RENDER_LIMIT }) }}
       </div>
 
-      <div v-if="batchTotal > 0" class="overflow-x-auto" data-testid="batch-hit-section">
+      <div v-if="batchTotal > 0" class="overflow-x-auto batch-hit-section" :style="batchHitSectionStyle" data-testid="batch-hit-section">
         <el-table :data="renderedBatchRows" size="small" border data-testid="batch-rows-table"
-          :height="batchFullscreen ? '100%' : undefined"
-          :max-height="batchFullscreen ? undefined : 480"
+          height="100%"
           :row-class-name="batchRowClassName">
           <!-- 列宽按客户确认范例收紧，使 MEDIA / MEDIA MODEL / 状态 / 操作在 1440px+ 宽屏完整可见 -->
           <el-table-column :label="t('pub.batchOrder')" width="44" align="center">
@@ -1625,36 +1654,18 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 查询完毕后原地全屏展示结果：复用当前结果区布局，不另开页面增加认知负担
-   WHY flex 列 + 表格 height=100%：旧实现用 max-height 只设上限，行数少时表格下方留大片空白；
-   改为结果区占满视口、表格撑满剩余高度并内部滚动，行数/提示条数量变化都自适应 */
-.batch-fullscreen {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
+/* 查询完毕后原地全屏展示结果：复用当前结果区布局，不另开页面增加认知负担。
+   WHY 全屏切换只改内联 style 且 display 保持静态：实测本应用里切祖先 class 会整页重算 ~7500 元素
+   （~30ms/次），改 display 会重算整表子树并触发全表布局（~45ms + 35ms）；而 position/height/flex 等
+   属性变更样式重算 0ms。所以按「display/flex-direction 两模式一致 + 只切几何属性」实现。 */
+.batch-results-section {
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  height: 100dvh;
-  overflow: hidden;
-  background: var(--color-bg);
-  border: 0;
-  border-radius: 0;
-  margin: 0;
 }
-.batch-fullscreen [data-testid="batch-hit-section"] {
-  flex: 1;
-  min-height: 0;
+.batch-hit-section {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-.batch-fullscreen [data-testid="batch-hit-section"] .el-table {
-  flex: 1;
-  min-height: 0;
-  /* WHY !important: EP 在 max-height 属性由 480 变为 undefined 时不会清除旧的内联 max-height，
-     导致全屏下表格仍被 480px 截断；CSS 强制解除上限后由 flex 高度撑满 */
-  max-height: none !important;
 }
 /* 主列表操作列：首行含「查看全部配对 / 查看 / 编辑」多个按钮，禁止换行避免文本被列宽裁剪 */
 :deep(.admin-action-col .cell) {

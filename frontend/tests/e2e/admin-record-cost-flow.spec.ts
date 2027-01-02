@@ -141,7 +141,7 @@ test.describe('降低录入成本交互', () => {
     const section = page.getByTestId('batch-results-section')
     const table = page.getByTestId('batch-rows-table')
     await expect(section).toBeVisible()
-    await expect(section).toHaveClass(/batch-fullscreen/)
+    await expect(section).toHaveAttribute('data-batch-fullscreen', '1')
     await expect(section.getByTestId('batch-exit-fullscreen-btn')).toBeVisible()
 
     // 命中行「添加」已改为「编辑」，点击后复用产品列表的目录编辑抽屉
@@ -154,21 +154,21 @@ test.describe('降低录入成本交互', () => {
     // 边界: 抽屉打开时 Esc 只关闭抽屉，全屏覆盖层保持不动
     await page.keyboard.press('Escape')
     await expect(drawer).toBeHidden()
-    await expect(section).toHaveClass(/batch-fullscreen/)
+    await expect(section).toHaveAttribute('data-batch-fullscreen', '1')
 
     // 再次 Esc 退出全屏，结果区恢复嵌入布局
     await page.keyboard.press('Escape')
-    await expect(section).not.toHaveClass(/batch-fullscreen/)
+    await expect(section).not.toHaveAttribute('data-batch-fullscreen', '1')
 
     // 内联结果提供「回到全屏」入口：点击后回到全屏，无需重新粘贴查询
     const enterFullscreenBtn = section.getByTestId('batch-enter-fullscreen-btn')
     await expect(enterFullscreenBtn).toBeVisible()
     await enterFullscreenBtn.click()
-    await expect(section).toHaveClass(/batch-fullscreen/)
+    await expect(section).toHaveAttribute('data-batch-fullscreen', '1')
     await expect(section.getByTestId('batch-exit-fullscreen-btn')).toBeVisible()
     // 再退出一次，回到内联布局继续后续断言
     await page.keyboard.press('Escape')
-    await expect(section).not.toHaveClass(/batch-fullscreen/)
+    await expect(section).not.toHaveAttribute('data-batch-fullscreen', '1')
 
     // 未命中行「＋ 快捷添加」保留语义（新建），不改成编辑
     await expect(table.getByTestId('quick-add-btn')).toBeVisible()
@@ -211,6 +211,6 @@ test.describe('降低录入成本交互', () => {
     await drawer.getByRole('button', { name: '保存覆盖值' }).click()
     await expect.poll(() => putCalls).toBe(2)
     await expect(drawer).toBeHidden()
-    await expect(page.getByTestId('batch-results-section')).toHaveClass(/batch-fullscreen/)
+    await expect(page.getByTestId('batch-results-section')).toHaveAttribute('data-batch-fullscreen', '1')
   })
 })

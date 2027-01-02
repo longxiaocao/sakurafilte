@@ -251,7 +251,17 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     // 覆盖: 本次迭代「查询完毕后直接全屏显示一个界面进行处理」，不另开页面增加认知负担
     const searchBlock = admin.slice(admin.indexOf('async function doBatchSearch'), admin.indexOf('function exitBatchFullscreen'))
     expect(searchBlock).toContain('batchFullscreen.value = true')
-    expect(admin).toContain("'batch-fullscreen': batchFullscreen")
+    // 全屏态用内联 style 而非切换祖先 class：class 变更在全局样式下会触发整页 ~7500 元素样式重算（卡顿）
+    expect(admin).toContain(":data-batch-fullscreen=\"batchFullscreen ? '1' : undefined\"")
+    expect(admin).toContain(':style="batchFullscreenStyle"')
+    expect(admin).toContain('const BATCH_FULLSCREEN_STYLE')
+    expect(admin).toContain('const batchFullscreenStyle = computed')
+    expect(admin).toContain('class="hairline p-3 mb-3 batch-results-section"')
+    expect(admin).toContain('class="overflow-x-auto batch-hit-section"')
+    expect(admin).toContain('.batch-results-section {')
+    expect(admin).toContain('.batch-hit-section {')
+    expect(admin).not.toContain("'batch-fullscreen': batchFullscreen")
+    expect(admin).not.toContain('.batch-fullscreen {')
     expect(admin).toContain('data-testid="batch-exit-fullscreen-btn"')
     expect(admin).toContain("t('pub.batchExitFullscreen')")
     // 退出全屏后内联结果可一键回到全屏（双向切换，客户退出后不再只能重新查询）
@@ -260,11 +270,16 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).toContain("t('pub.batchEnterFullscreen')")
     expect(admin).toContain("window.addEventListener('keydown', onBatchFullscreenKeydown)")
     expect(admin).toContain("window.removeEventListener('keydown', onBatchFullscreenKeydown)")
-    expect(admin).toContain('.batch-fullscreen {')
-    // 全屏结果区占满视口高度：flex 列布局 + 表格 height=100%（旧 max-height 写法行数少时底部留白）
-    expect(admin).toContain(":height=\"batchFullscreen ? '100%' : undefined\"")
-    expect(admin).toContain(':max-height="batchFullscreen ? undefined : 480"')
-    expect(admin).toContain('.batch-fullscreen [data-testid="batch-hit-section"]')
+    // 全屏结果区占满视口高度：flex 列布局 + 表格恒定 height=100%，容器高度按模式/行数由内联 style 决定
+    //   WHY 不再切 :height/:max-height prop：EP 每次 prop 变化会触发多轮整表强制重排，切换全屏卡顿
+    expect(admin).toContain('height="100%"')
+    expect(admin).not.toContain(":height=\"batchFullscreen")
+    expect(admin).not.toContain(':max-height="batchFullscreen')
+    expect(admin).toContain(':style="batchHitSectionStyle"')
+    expect(admin).toContain('const batchHitSectionStyle = computed')
+    expect(admin).not.toContain('.batch-fullscreen [data-testid="batch-hit-section"]')
+    expect(admin).not.toContain(':deep(.batch-fullscreen')
+    expect(admin).not.toContain('batchTableStyle')
   })
 
   it('全屏 Esc 分层：弹窗/进度条/抽屉打开时不同时关闭全屏', () => {
