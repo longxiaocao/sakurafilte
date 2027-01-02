@@ -1978,5 +1978,6 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 回归守卫：`backend/tests/SakuraFilter.Api.Tests/SecurityHeadersMiddlewareTests.cs`（生产环境 CSP 必须允许 SSR 内联脚本/样式）；`frontend/tests/unit/product-detail-client-plugins.test.ts`（SSR 入口必须安装 i18n 与 ElementPlus）。
 验证:
   - 本地：后端 build 0 警告 0 错误；非集成 804/804；前端 type-check 0 错、vitest 427 passed / 1 skipped。
-  - 生产复验（部署后）：SSR 详情页 Chromium 控制台 0 error、0 pageerror；`gallery-app`/`compare-app`/`inquiry-app` 均有实际子节点、无 mount-fallback；点击「加入对比」写入 catalog 对比集合并出现浮动栏；点击「立即询价」弹出 Element Plus 弹窗且样式正常；`/search/aggregate`、`/public/search`、`/seo/AC10062R`、首页仍 0 控制台错误、0 HTTP>=400。
+  - 生产复验（部署后）：SSR 详情页 Chromium 控制台 0 error、0 pageerror；`gallery-app`/`compare-app`/`inquiry-app` 均有实际子节点、无 mount-fallback；点击「加入对比」写入 catalog 对比集合并出现浮动栏（`已加入查看最近对比 (1) (1/6)`）；点击「立即询价」弹出 Element Plus 弹窗且样式正常（标题「产品询盘」、4 个表单输入）；`/search/aggregate` 输入 `AC10062R` 返回 1 张结果卡片并点击跳到 `/seo/SH%2056212?q=AC10062R`；`/public/search` featured 20 行、`/seo/AC10062R`、首页均 0 控制台错误、0 HTTP>=400。
+  - 部署记录：CI / E2E Tests / docker / Frontend Audit Regression 四工作流全 success（提交 `ac2c020`）；`.env.prod` 递增至 `API_IMAGE_TAG=1.0.104-ac2c020` / `WEB_IMAGE_TAG=1.0.116-ac2c020`（回滚 `1.0.103-4359e36` / `1.0.115-4359e36`）；迁移 0 应用、schema 闸门 59/59、`/health/ready` 与业务探针通过。
 关联文件: frontend/src/product-detail-client.ts, frontend/src/components/InquiryApp.vue, backend/src/SakuraFilter.Api/Services/SecurityHeadersMiddleware.cs, backend/tests/SakuraFilter.Api.Tests/SecurityHeadersMiddlewareTests.cs, frontend/tests/unit/product-detail-client-plugins.test.ts
