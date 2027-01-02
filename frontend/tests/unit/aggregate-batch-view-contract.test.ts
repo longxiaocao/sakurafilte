@@ -361,6 +361,14 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(refreshBlock).toContain('await runBatchLookup(oems)')
     expect(refreshBlock).toContain('batchRemovedKeys.value = removedSnapshot')
     const saveCatchBlock = admin.slice(admin.indexOf('async function saveCatalogEdit'), admin.indexOf('function viewCatalogProduct'))
-    expect(saveCatchBlock).toContain('await refreshBatchResults()')
+    // 编辑/MR.1 保存后仅局部刷新受影响行：全量 refreshBatchResults 在粘贴项 >80 时会弹分块查询进度窗，打扰且无必要
+    expect(saveCatchBlock).not.toContain('await refreshBatchResults()')
+    expect(saveCatchBlock).toContain('await refreshBatchRowsForProduct(catalogEditOemNo1.value)')
+    const localRefreshBlock = admin.slice(admin.indexOf('async function refreshBatchRowsForProduct'), admin.indexOf('function onBatchFullscreenKeydown'))
+    expect(localRefreshBlock).toContain('oemCatalogApi.batchLookup(inputs)')
+    // 局部刷新不弹进度窗、不置 batchLoading、失败静默
+    expect(localRefreshBlock).not.toContain('batchProgressOpen.value = true')
+    expect(localRefreshBlock).not.toContain('batchLoading.value = true')
+    expect(localRefreshBlock).toContain('batchRows.value = next')
   })
 })

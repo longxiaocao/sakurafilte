@@ -2129,3 +2129,46 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 - `BATCH_VIRTUAL_OVERSCAN` 10 → 24、`BATCH_WINDOW_ROWS` 64 → 80（仍为与视口/数据量无关的固定窗口，切换 `:data` 身份稳定）。
 
 **验证**：快速交替滚动（每次 6×900px 甩动、双向交替 12 轮）168 帧中占位行露出 **0 帧**（修复前 36 帧）；渲染行高 unique 集合仅 {32.00}；切换 22/20ms（80 行窗口仍恒定）；`admin-record-cost-flow.spec.ts` 4/4、batchui 冒烟 PUT 200/保持全屏/0 error、vitest 445 通过、vue-tsc 0 错。
+
+## ADR #110 — 批量结果编辑保存后的「全量重查 + 分块进度窗」改为局部静默刷新
+
+- 日期：2027-01-02
+- 状态：已实施并部署（WEB `1.0.124`）
+
+### 背景 / 问题
+
+客户反馈（继 #109 虚拟滚动之后）：全屏批量结果中编辑一条明细并保存覆盖值时，
+页面弹出「正在查询批量 OEM x/y 批」进度窗，但表格内容不动，令人困惑。
+
+根因：`saveCatalogEdit` / `saveCatalogEditMr1` 保存成功后调用 `refreshBatchResults()` →
+`runBatchLookup(全部粘贴项)`。粘贴项 > `BATCH_CHUNK_SIZE`(80) 时走分块并发查询并
+`batchProgressOpen=true` 弹出进度窗。客户实际场景一次粘贴 300-500 个 OEM，
+只编辑 1 行却触发 300-500 个 OEM 的全量重查（4-7 批请求、约 1-3 秒），
+期间页面数据保持旧值（查询完成后才整体替换），且刷新中再次编辑会与未完成查询竞争。
+
+### 改动（仅前端，`AdminProductsView.vue`）
+
+新增 `refreshBatchRowsForProduct(oemNo1)`，两个保存成功分支改用它（`onFullProductSaved`
+的新建场景影响面不明，保留全量 `refreshBatchResults`）：
+
+1. 扫描 `batchRows` 中 `oemNo1` 匹配的行，收集受影响的 `order` 集合与去重后的 `inputOem` 列表；
+2. 发**一个**小 `batch-lookup` 请求（去重输入数 ≤500），按 `inputOem` 建新行模板；
+3. 原地重建 `batchRows`：受影响 order 的行用新模板展开替换（同一输入重复粘贴的每个 order
+   各自展开一份），其余行保持原对象引用不变；
+4. 与分块路径同口径全局重算 `duplicate` 标志（规范化键首个出现为非重复）；
+5. 不置 `batchLoading`、不弹进度窗；失败静默保留旧值（保存本身已成功）。
+
+### 已知边界（未改，与原行为一致）
+
+- 后端 `batch-lookup` 只对 d1-d4/h1-h4/d7/d8/media/mediaModel/oem2/productName1 应用覆盖值，
+  `oemBrand/oemNo3/type` 直接取自 `oem_cross_references`/产品行——编辑品牌/OEM NO.3 后
+  批量表仍显示交叉引用原值（主列表口径不同）。此为既有跨页面口径差异，如需统一需改后端 SQL。
+
+### 验证
+
+- e2e（100 个粘贴项 → 200 行，全屏编辑保存）：
+  - 保存后 batch-lookup 请求 **1 个**（1 个输入项；改动前 2 个分块请求共 100 输入 + 进度窗）；
+  - 进度窗不出现；全屏状态保持；虚拟窗口内全部可见行的 OEM 2 列原地更新为新值；
+  - 0 console/page error；`admin-record-cost-flow.spec.ts` 4/4 通过；e2e 数据清回基线。
+- 本地 `vue-tsc` 0 错；vitest 52 文件 445 通过 1 跳过（契约测试新增：保存分支不再调用
+  `refreshBatchResults`、局部刷新不弹进度窗/不置 loading）。

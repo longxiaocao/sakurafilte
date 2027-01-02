@@ -397,7 +397,7 @@ async function saveCatalogEditMr1() {
     catalogEditMr1Original.value = next
     ElMessage.success(t('admin.productsview.string.mr1_saved'))
     await load()
-    await refreshBatchResults()
+    await refreshBatchRowsForProduct(catalogEditOemNo1.value)
   } catch (error: any) {
     const code = error?.response?.data?.code
     if (code === 'MR1_ALREADY_MAPPED' || error?.response?.status === 409) {
@@ -496,8 +496,8 @@ async function saveCatalogEdit() {
     catalogEditOpen.value = false
     ElMessage.success(t('admin.productsview.string.cat_override_saved'))
     await load()
-    // 批量结果与主列表同源：编辑保存后同步刷新结果行，保留已移除集合与全屏状态
-    await refreshBatchResults()
+    // 批量结果与主列表同源：编辑保存后仅局部刷新受影响行（全量刷新会弹分块查询进度窗），保留全屏状态
+    await refreshBatchRowsForProduct(catalogEditOemNo1.value)
   } catch (error: any) {
     if (error?.response?.status === 409 || error?.response?.data?.code === 'CATALOG_OVERRIDE_CONFLICT') {
       ElMessage.error(t('admin.productsview.string.cat_override_conflict'))
@@ -925,6 +925,50 @@ async function refreshBatchResults() {
   const removedSnapshot = batchRemovedKeys.value
   await runBatchLookup(oems)
   batchRemovedKeys.value = removedSnapshot
+}
+
+// 编辑保存后仅局部刷新受该产品影响的粘贴项组：
+// WHY 全量 refreshBatchResults 在粘贴项 >80 时走分块查询并弹出「正在查询批量 OEM」进度窗——
+//   用户只改了 1 行却看到整页重新查询且页面数据不变（旧结果在查询完成前保持显示），造成困惑；
+//   且刷新期间再次编辑会与未完成的旧查询竞争覆盖。改为按 oemNo1 定位受影响 order 组，
+//   单个小请求重查后原地替换行，不弹进度窗、不置 batchLoading；失败时静默保留旧值
+//   （保存本身已成功，行数据由下一次全量刷新校正）。
+async function refreshBatchRowsForProduct(oemNo1: string) {
+  if (batchTotal.value <= 0 || !oemNo1) return
+  const affectedOrders = new Set<number>()
+  const inputs: string[] = []
+  for (const r of batchRows.value) {
+    if (r.oemNo1 !== oemNo1) continue
+    affectedOrders.add(r.order)
+    if (!inputs.includes(r.inputOem)) inputs.push(r.inputOem)
+  }
+  if (affectedOrders.size === 0 || inputs.length === 0 || inputs.length > 500) return
+  try {
+    const resp = await oemCatalogApi.batchLookup(inputs)
+    const rowsByInput = new Map<string, BatchLookupRow[]>()
+    for (const row of resp.rows) {
+      const list = rowsByInput.get(row.inputOem) ?? []
+      list.push(row)
+      rowsByInput.set(row.inputOem, list)
+    }
+    const next: BatchLookupRow[] = []
+    for (const r of batchRows.value) {
+      const fresh = rowsByInput.get(r.inputOem)
+      // 同一输入被重复粘贴（多个 order）时每个 order 各自展开一份新行
+      if (!affectedOrders.has(r.order) || !fresh) { next.push(r); continue }
+      for (const tpl of fresh) next.push({ ...tpl, order: r.order })
+    }
+    // 与分块路径同口径：按规范化键全局重算 duplicate（响应内的 duplicate 只覆盖单请求范围）
+    const seen = new Set<string>()
+    for (const row of next) {
+      const key = row.inputOem.replace(/[^A-Za-z0-9]/g, '').toUpperCase() || row.inputOem.toUpperCase()
+      row.duplicate = seen.has(key)
+      seen.add(key)
+    }
+    batchRows.value = next
+  } catch {
+    // 静默失败：行数据保持旧值
+  }
 }
 
 // Esc 退出全屏；抽屉/弹窗/进度条打开时交给 Element Plus 处理，避免一次按键同时关闭两层
