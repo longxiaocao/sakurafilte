@@ -174,26 +174,25 @@ public class OemBrandDictService : BaseDictService<XrefOemBrand>
             return;
         }
 
-        // 2. 查询受影响产品的 Mr1 (用于 payload, IndexReplayWorker 重建时用)
-        //   WHY 查 Mr1: search_index_pending.payload 是 Mr1IndexDoc JSON, 需预先构建
-        //   优化: 仅查 Mr1 + Id, payload 由 IndexReplayWorker 调 BuildMr1DocumentAsync 构建
+        // 2. 查询受影响产品 Id (IndexReplayWorker 按 product_id 从库里重读产品并重建文档)
+        //   优化: 仅查 Id, payload 由 IndexReplayWorker 调 BuildMr1DocumentAsync 构建
         //        (避免此处重复构建 payload, 且 BuildMr1DocumentAsync 内部查 XrefOemBrands 取最新 sort_order)
         var products = await _db.Products
             .AsNoTracking()
             .Where(p => productIds.Contains(p.Id))
-            .Select(p => new { p.Id, p.Mr1 })
+            .Select(p => new { p.Id })
             .ToListAsync(ct);
 
         // 3. 批量写入 search_index_pending (一次 SaveChanges)
         //   WHY Operation="index" 而非 "delete": 字典变更不删除产品, 仅重建文档
-        //   payload: 简化为 { "product_id": id, "mr1": "..." }, IndexReplayWorker 内部调 BuildMr1DocumentAsync
+        //   payload: 简化为 { "product_id": id, "trigger": "..." }, IndexReplayWorker 内部调 BuildMr1DocumentAsync
         //   注: 当前 IndexReplayWorker 的 payload 格式是完整的 Mr1IndexDoc JSON,
         //       此处写入简化 payload, 由 IndexReplayWorker 检测 product_id 字段后调 BuildMr1DocumentAsync 重建
         var now = DateTime.UtcNow;
         var pendingRecords = products.Select(p => new SearchIndexPending
         {
             Operation = "index",
-            Payload = JsonSerializer.Serialize(new { product_id = p.Id, mr1 = p.Mr1, trigger = "oem_brand_dict_change" }),
+            Payload = JsonSerializer.Serialize(new { product_id = p.Id, trigger = "oem_brand_dict_change" }),
             CreatedAt = now,
             NextRetryAt = now,
             RetryCount = 0

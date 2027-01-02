@@ -222,7 +222,7 @@ public class AdminProductService
             _db.SearchIndexPending.Add(new SearchIndexPending
             {
                 Operation = "index",
-                Payload = JsonSerializer.Serialize(new { product_id = product.Id, mr1 = product.Mr1, trigger = "admin_create" }),
+                Payload = JsonSerializer.Serialize(new { product_id = product.Id, trigger = "admin_create" }),
                 CreatedAt = indexNow,
                 NextRetryAt = indexNow,
                 RetryCount = 0
@@ -478,7 +478,7 @@ public class AdminProductService
             _db.SearchIndexPending.Add(new SearchIndexPending
             {
                 Operation = "index",
-                Payload = JsonSerializer.Serialize(new { product_id = product.Id, mr1 = product.Mr1, trigger = "admin_update" }),
+                Payload = JsonSerializer.Serialize(new { product_id = product.Id, trigger = "admin_update" }),
                 CreatedAt = indexNow,
                 NextRetryAt = indexNow,
                 RetryCount = 0
@@ -527,7 +527,7 @@ public class AdminProductService
         var indexNow = DateTime.UtcNow;
         _db.SearchIndexPending.Add(new SearchIndexPending
         {
-            Operation = "index", Payload = JsonSerializer.Serialize(new { product_id = id, mr1 = p.Mr1, trigger = "admin_discontinue" }),
+            Operation = "index", Payload = JsonSerializer.Serialize(new { product_id = id, trigger = "admin_discontinue" }),
             CreatedAt = indexNow, NextRetryAt = indexNow, RetryCount = 0
         });
         await _db.SaveChangesAsync(ct);
@@ -552,7 +552,7 @@ public class AdminProductService
         var indexNow = DateTime.UtcNow;
         _db.SearchIndexPending.Add(new SearchIndexPending
         {
-            Operation = "index", Payload = JsonSerializer.Serialize(new { product_id = id, mr1 = p.Mr1, trigger = "admin_restore" }),
+            Operation = "index", Payload = JsonSerializer.Serialize(new { product_id = id, trigger = "admin_restore" }),
             CreatedAt = indexNow, NextRetryAt = indexNow, RetryCount = 0
         });
         await _db.SaveChangesAsync(ct);

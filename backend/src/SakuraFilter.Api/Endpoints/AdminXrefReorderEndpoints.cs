@@ -817,9 +817,8 @@ public static class AdminXrefReorderEndpoints
     private static async Task EnqueueIndexRebuildAsync(
         NpgsqlConnection conn, NpgsqlTransaction tx, long productId, ILogger logger, CancellationToken ct)
     {
-        // 查询产品 Mr1 (用于 payload, IndexReplayWorker 重建时用)
-        string? mr1;
-        await using (var query = new NpgsqlCommand("SELECT mr_1 FROM public.products WHERE id = @pid;", conn, tx))
+        // 确认产品存在 (IndexReplayWorker 按 product_id 从库里重读产品并重建文档)
+        await using (var query = new NpgsqlCommand("SELECT 1 FROM public.products WHERE id = @pid;", conn, tx))
         {
             query.Parameters.AddWithValue("pid", productId);
             await using var reader = await query.ExecuteReaderAsync(ct);
@@ -828,7 +827,6 @@ public static class AdminXrefReorderEndpoints
                 logger.LogWarning("xref 变更触发索引重建: productId={ProductId} 未找到, 跳过", productId);
                 return;
             }
-            mr1 = reader.IsDBNull(0) ? null : reader.GetString(0);
         }
 
         // 写入 search_index_pending (Operation="index", 由 IndexReplayWorker 消费重建)
@@ -840,7 +838,7 @@ public static class AdminXrefReorderEndpoints
             """, conn, tx))
         {
             insert.Parameters.AddWithValue("payload",
-                JsonSerializer.Serialize(new { product_id = productId, mr1, trigger = "xref_item_change" }));
+                JsonSerializer.Serialize(new { product_id = productId, trigger = "xref_item_change" }));
             insert.Parameters.AddWithValue("now", now);
             await insert.ExecuteNonQueryAsync(ct);
         }

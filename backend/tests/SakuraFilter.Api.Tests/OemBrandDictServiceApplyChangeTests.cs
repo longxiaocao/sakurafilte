@@ -18,7 +18,7 @@ namespace SakuraFilter.Api.Tests;
 ///   - ApplyChangeAsync 为引用该 brand 的产品写入 search_index_pending 记录
 ///   - 无受影响产品时不写入 (避免无效记录)
 ///   - 1 产品多 xref 同 brand 时仅写 1 条 (distinct product_id)
-///   - payload 格式含 product_id + mr1 + trigger (IndexReplayWorker 兼容)
+///   - payload 格式含 product_id + trigger (IndexReplayWorker 兼容)
 ///   - UpdateOemBrandAsync/RestoreOemBrandAsync/DeleteOemBrandAsync 触发 ApplyChangeAsync
 ///
 /// WHY 单元测试: ApplyChangeAsync 是字典变更→索引重建的关键链路
@@ -136,10 +136,9 @@ public class OemBrandDictServiceApplyChangeTests
         pending.Should().HaveCount(1);
         pending[0].Operation.Should().Be("index");
 
-        // payload 含 product_id + mr1 + trigger
+        // payload 含 product_id + trigger
         var payload = JsonDocument.Parse(pending[0].Payload);
         payload.RootElement.GetProperty("product_id").GetInt64().Should().Be(1);
-        payload.RootElement.GetProperty("mr1").GetString().Should().Be("MR001");
         payload.RootElement.GetProperty("trigger").GetString().Should().Be("oem_brand_dict_change");
     }
 
@@ -216,7 +215,6 @@ public class OemBrandDictServiceApplyChangeTests
         pending.Should().HaveCount(1);
         var payload = JsonDocument.Parse(pending[0].Payload);
         payload.RootElement.GetProperty("product_id").GetInt64().Should().Be(2);
-        payload.RootElement.GetProperty("mr1").GetString().Should().Be("MR002");
     }
 
     [Fact]
@@ -236,7 +234,6 @@ public class OemBrandDictServiceApplyChangeTests
         var payload = JsonDocument.Parse(pending.Payload);
         payload.RootElement.GetProperty("trigger").GetString().Should().Be("oem_brand_dict_change");
         payload.RootElement.GetProperty("product_id").GetInt64().Should().Be(1);
-        payload.RootElement.GetProperty("mr1").GetString().Should().Be("MR001");
     }
 
     [Fact]

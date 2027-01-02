@@ -131,7 +131,7 @@ public class IndexReplayWorker : BackgroundService
             {
                 // V24-F51 (spec Task 5.1.21): 兼容两种 payload 格式
                 //   1. 完整 Mr1IndexDoc JSON (ETL/产品编辑写入): 直接反序列化
-                //   2. 简化 { product_id, mr1, trigger } (字典变更写入): 调 BuildMr1DocumentAsync 重建
+                //   2. 简化 { product_id, trigger } (字典/后台写入): 调 BuildMr1DocumentAsync 重建
                 //   WHY 兼容: OemBrandDictService.ApplyChangeAsync 不构建完整 Mr1IndexDoc (避免重复逻辑),
                 //            而是写入 product_id, 由 IndexReplayWorker 调 BuildMr1DocumentAsync 重建
                 var fullDocs = new List<Mr1IndexDoc>();
