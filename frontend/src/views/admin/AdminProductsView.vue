@@ -638,7 +638,8 @@ const batchParsedPreview = computed(() => {
 function batchRowKey(row: BatchLookupRow): string {
   return `${row.order}|${row.oemNo3 ?? ''}|${row.oemNo1 ?? ''}|${row.oemBrand ?? ''}`
 }
-function batchRowClassName({ row }: { row: BatchLookupRow }): string {
+function batchRowClassName({ row }: { row: BatchTableRow }): string {
+  if (row.__pad) return 'batch-pad-row'
   if (row.duplicate) return 'batch-duplicate-row'
   return row.hit ? '' : 'batch-miss-row'
 }
@@ -649,6 +650,82 @@ const visibleBatchRows = computed(() => batchRows.value.filter((r) => !batchRemo
 const BATCH_RENDER_LIMIT = resolveBatchRenderLimit()
 const renderedBatchRows = computed(() => visibleBatchRows.value.slice(0, BATCH_RENDER_LIMIT))
 const batchRenderTruncated = computed(() => Math.max(0, visibleBatchRows.value.length - BATCH_RENDER_LIMIT))
+// WHY 虚拟滚动（窗口化渲染）：300-500 个粘贴项展开后表格可达 600-1000 行 ≈ 8-9 万 DOM 节点，
+//   全屏↔内联切换时 Chrome 要对整页走一遍 PrePaint/Paint（生产 500 行 4x CPU 节流实测 600-700ms），
+//   成本随总行数线性放大。只渲染视口 ±OVERSCAN 行的真实行，其余用恒定 32px 的隐藏占位行
+//   （batch-pad-row，visibility:hidden 不参与绘制）撑住滚动条与总高，DOM 恒定不随数据量增长。
+//   行数不超过阈值时直接全量渲染，避免小结果集引入额外开销。
+const BATCH_VIRTUAL_THRESHOLD = 200
+const BATCH_VIRTUAL_OVERSCAN = 10
+// 窗口行数必须与视口无关（固定 64 行，覆盖全屏视口 ~22 行 + 余量）：
+// WHY 若按 clientHeight 动态计算，全屏↔内联切换会改变窗口大小 → :data 数组变化 →
+//   EP 表体整批重渲染（250 行实测切换 866ms）；固定窗口则切换时 start/end 不变，
+//   :data 身份稳定，EP 不会重渲染表体，切换开销回到与全量渲染时相同量级。
+const BATCH_WINDOW_ROWS = 64
+type BatchTableRow = BatchLookupRow & { __pad?: boolean; __padHeight?: number }
+const batchVirtualEnabled = computed(() => renderedBatchRows.value.length > BATCH_VIRTUAL_THRESHOLD)
+const batchVirtualStart = ref(0)
+const batchVirtualEnd = ref(0)
+const batchTableRef = ref<{ $el?: HTMLElement } | null>(null)
+let batchScrollWrap: HTMLElement | null = null
+let batchScrollRo: ResizeObserver | null = null
+const windowedBatchRows = computed<BatchTableRow[]>(() => {
+  const rows = renderedBatchRows.value
+  if (!batchVirtualEnabled.value) return rows
+  const start = Math.max(0, Math.min(batchVirtualStart.value, rows.length))
+  const end = Math.max(start, Math.min(batchVirtualEnd.value || start, rows.length))
+  // WHY 单个大占位行而不是逐行 32px 占位：逐行占位仍会让 DOM 随总行数线性增长
+  //   （900 行时 836 个占位 tr ≈ 3.3 万节点），用一个 tr 撑住 (缺口行数 × 32px) 后，
+  //   表格行数恒定 ≤ 窗口 + 2，任何数据量下切换/滚动开销都是常量。
+  const out: BatchTableRow[] = []
+  if (start > 0) out.push({ __pad: true, firstOfOrder: false, hit: false, __padHeight: start * BATCH_TABLE_ROW_HEIGHT } as unknown as BatchTableRow)
+  out.push(...rows.slice(start, end))
+  if (rows.length - end > 0) out.push({ __pad: true, firstOfOrder: false, hit: false, __padHeight: (rows.length - end) * BATCH_TABLE_ROW_HEIGHT } as unknown as BatchTableRow)
+  return out
+})
+// 占位行高度走 el-table :row-style 内联下发（tr height 即行高）
+function batchRowStyle({ row }: { row: BatchTableRow }): CSSProperties | undefined {
+  if (!row.__pad || !row.__padHeight) return undefined
+  return { height: `${row.__padHeight}px` }
+}
+function updateBatchWindow() {
+  const rows = renderedBatchRows.value
+  if (!batchVirtualEnabled.value || !batchScrollWrap) {
+    batchVirtualStart.value = 0
+    batchVirtualEnd.value = rows.length
+    return
+  }
+  const needed = Math.ceil(batchScrollWrap.clientHeight / BATCH_TABLE_ROW_HEIGHT) + BATCH_VIRTUAL_OVERSCAN * 2
+  const visible = Math.max(BATCH_WINDOW_ROWS, needed)
+  const rawStart = Math.floor(batchScrollWrap.scrollTop / BATCH_TABLE_ROW_HEIGHT) - BATCH_VIRTUAL_OVERSCAN
+  batchVirtualStart.value = Math.max(0, Math.min(rawStart, rows.length - visible))
+  batchVirtualEnd.value = Math.min(rows.length, batchVirtualStart.value + visible)
+}
+function onBatchTableScroll() {
+  if (!batchVirtualEnabled.value) return
+  requestAnimationFrame(updateBatchWindow)
+}
+function resolveBatchScrollWrap() {
+  const root = batchTableRef.value?.$el
+  const wrap = (root?.querySelector('.el-table__body-wrapper .el-scrollbar__wrap') as HTMLElement | null) ?? null
+  if (!wrap) return
+  if (wrap !== batchScrollWrap) {
+    batchScrollWrap?.removeEventListener('scroll', onBatchTableScroll)
+    batchScrollRo?.disconnect()
+    wrap.addEventListener('scroll', onBatchTableScroll, { passive: true })
+    batchScrollRo = new ResizeObserver(() => updateBatchWindow())
+    batchScrollRo.observe(wrap)
+    batchScrollWrap = wrap
+  }
+  updateBatchWindow()
+}
+watch(batchVirtualEnabled, () => nextTick(resolveBatchScrollWrap))
+watch(renderedBatchRows, () => nextTick(resolveBatchScrollWrap))
+// 新查询/清空后回到表格顶部，窗口与滚动位置同步复位
+function resetBatchTableView() {
+  if (batchScrollWrap) batchScrollWrap.scrollTop = 0
+  nextTick(resolveBatchScrollWrap)
+}
 // WHY 全屏时保留等高占位：结果区切 position:fixed 后脱离文档流，下方主列表会整体上移再重排
 //   （生产 180 行实测退出全屏 155ms / 进入 84ms，其中约 110ms / 35ms 来自主列表重排）。
 //   外层 flow 容器在进入全屏前拍下内联总高度（含 margin-bottom）并在全屏期间钉住该高度，
@@ -806,6 +883,8 @@ async function doBatchSearch() {
     // 全屏期间 flow 容器即可钉住该高度，首次「退出全屏」时主列表不必再位移重排（两次更新同一帧内完成，无中间闪烁）。
     await nextTick()
     setBatchFullscreen(true)
+    // 全新查询从表格顶部开始核对，虚拟滚动窗口与滚动位置同步复位
+    resetBatchTableView()
   }
 }
 
@@ -861,6 +940,7 @@ function clearBatch() {
   batchError.value = ''
   batchTotal.value = 0; batchHits.value = 0; batchMiss.value = 0; batchElapsedMs.value = 0
   setBatchFullscreen(false)
+  resetBatchTableView()
 }
 
 // 仅从本次结果列表移出该行，方便客户筛选/对比；不调用任何删除产品接口
@@ -1019,6 +1099,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onBatchFullscreenKeydown)
   loadAbort?.abort()
+  batchScrollWrap?.removeEventListener('scroll', onBatchTableScroll)
+  batchScrollRo?.disconnect()
 })
 </script>
 
@@ -1108,7 +1190,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="batchTotal > 0" class="overflow-x-auto batch-hit-section" :style="batchHitSectionStyle" data-testid="batch-hit-section">
-        <el-table :data="renderedBatchRows" size="small" border data-testid="batch-rows-table"
+        <el-table ref="batchTableRef" :data="windowedBatchRows" :row-style="batchRowStyle" size="small" border class="batch-rows-table" data-testid="batch-rows-table"
           height="100%"
           :row-class-name="batchRowClassName">
           <!-- 列宽按客户确认范例收紧，使 MEDIA / MEDIA MODEL / 状态 / 操作在 1440px+ 宽屏完整可见 -->
@@ -1159,7 +1241,8 @@ onBeforeUnmount(() => {
           </el-table-column>
           <el-table-column :label="t('pub.action')" width="224" fixed="right">
             <template #default="{ row }">
-              <div class="flex items-center gap-0.5">
+              <!-- 虚拟滚动占位行不渲染任何按钮组件实例，行高由 .batch-pad-row 的 CSS 固定 -->
+              <div v-if="!row.__pad" class="flex items-center gap-0.5">
                 <template v-if="row.hit">
                   <el-button size="small" link type="primary" data-testid="batch-locate-btn" @click.stop="openBatchDetailDialog(row)">{{ t('common.view') }}</el-button>
                   <el-button size="small" link :type="isBatchRowInCompare(row) ? 'success' : 'primary'" data-testid="batch-add-compare-btn" @click.stop="addBatchRowToCompare(row)">
@@ -1699,6 +1782,15 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+/* 虚拟滚动占位行：单个大行撑住缺口高度（行高由 :row-style 内联下发），
+   内容不绘制（visibility:hidden 不产生绘制碎片），表格几何与全量渲染时一致 */
+.batch-hit-section :deep(.el-table .batch-pad-row > td) {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.batch-hit-section :deep(.el-table .batch-pad-row .cell) {
+  visibility: hidden;
 }
 /* 主列表操作列：首行含「查看全部配对 / 查看 / 编辑」多个按钮，禁止换行避免文本被列宽裁剪 */
 :deep(.admin-action-col .cell) {

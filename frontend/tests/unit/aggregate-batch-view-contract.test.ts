@@ -236,7 +236,7 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).toContain('const BATCH_RENDER_LIMIT = resolveBatchRenderLimit()')
     expect(admin).toContain("from '@/config/runtime'")
     expect(admin).toContain('const renderedBatchRows = computed(() => visibleBatchRows.value.slice(0, BATCH_RENDER_LIMIT))')
-    expect(admin).toContain(':data="renderedBatchRows"')
+    expect(admin).toContain(':data="windowedBatchRows"')
     expect(admin).toContain('data-testid="batch-render-hint"')
     expect(admin).toContain("t('pub.batchRenderTruncated'")
     // 预览重复数与结果表标红使用同一规范化口径（大小写/符号差异也算重复）
@@ -245,6 +245,40 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     // 主列表操作列按钮不再换行截断
     expect(admin).toContain('class-name="admin-action-col"')
     expect(admin).toContain(':deep(.admin-action-col .cell)')
+  })
+
+  it('批量结果表虚拟滚动：行数超阈值只渲染视口窗口，占位行恒定 32px 不参与绘制', () => {
+    // 300-500 个粘贴项展开后 600-1000 行 ≈ 8-9 万 DOM 节点，全屏切换的 PrePaint/Paint 随总行数线性放大；
+    // 窗口化渲染让 DOM 恒定为视口行数，切回全屏/退出不再随数据量变卡
+    expect(admin).toContain('const BATCH_VIRTUAL_THRESHOLD = 200')
+    expect(admin).toContain('const BATCH_VIRTUAL_OVERSCAN = 10')
+    // 窗口行数与视口无关：按 clientHeight 动态计算会让全屏↔内联切换改变窗口 → EP 表体整批重渲染（卡顿）
+    expect(admin).toContain('const BATCH_WINDOW_ROWS = 64')
+    expect(admin).toContain('const visible = Math.max(BATCH_WINDOW_ROWS, needed)')
+    expect(admin).toContain('const batchVirtualEnabled = computed(() => renderedBatchRows.value.length > BATCH_VIRTUAL_THRESHOLD)')
+    // 占位行用单个大行撑住缺口高度（:row-style 内联下发），DOM 恒定不随总行数增长
+    expect(admin).toContain('const windowedBatchRows = computed<BatchTableRow[]>')
+    expect(admin).toContain('__padHeight: start * BATCH_TABLE_ROW_HEIGHT')
+    expect(admin).toContain('(rows.length - end) * BATCH_TABLE_ROW_HEIGHT')
+    expect(admin).toContain('function batchRowStyle({ row }: { row: BatchTableRow })')
+    expect(admin).toContain(':row-style="batchRowStyle"')
+    // 占位行不渲染操作按钮组件实例（el-button 每行多个，900 行时是主要组件开销）
+    expect(admin).toContain('function updateBatchWindow()')
+    expect(admin).toContain('function resetBatchTableView()')
+    // 占位行仅撑高度：行类名 batch-pad-row、恒定 32px、内容 visibility:hidden 不产生绘制碎片
+    expect(admin).toContain("if (row.__pad) return 'batch-pad-row'")
+    expect(admin).toContain('.batch-hit-section :deep(.el-table .batch-pad-row > td)')
+    expect(admin).toContain('.batch-hit-section :deep(.el-table .batch-pad-row .cell)')
+    expect(admin).toContain('visibility: hidden;')
+    // 占位行不渲染操作按钮组件实例（el-button 每行多个，900 行时是主要组件开销）
+    expect(admin).toContain('<div v-if="!row.__pad" class="flex items-center gap-0.5">')
+    // 滚动/容器尺寸变化驱动窗口更新，组件卸载时解绑监听
+    expect(admin).toContain("wrap.addEventListener('scroll', onBatchTableScroll, { passive: true })")
+    expect(admin).toContain('batchScrollRo = new ResizeObserver(() => updateBatchWindow())')
+    expect(admin).toContain('batchScrollWrap?.removeEventListener(\'scroll\', onBatchTableScroll)')
+    expect(admin).toContain('batchScrollRo?.disconnect()')
+    // 新查询/清空后窗口与滚动复位
+    expect(admin).toContain('resetBatchTableView()')
   })
 
   it('批量查询完毕后原地全屏展示结果，复用现有布局并可退出', () => {

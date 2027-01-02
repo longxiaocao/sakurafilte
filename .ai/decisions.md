@@ -2095,3 +2095,22 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
 - 本地：`vue-tsc` 0 错；vitest 52 文件 444 通过 / 1 跳过。
 - 生产最终部署（WEB 1.0.121-e79cd73，180 行 / 主列表 92 行，1440×900）：首次与后续退出全屏 62-63ms（TaskDuration 73-74ms，longtask 60-61ms；部署前 150-155ms / 168-173ms），回到全屏 48-49ms（TaskDuration 59-63ms，无 longtask；部署前 76-84ms / 96-100ms）；主列表顶部进入前/后/退出后全程 831px 不动；Esc 退出与「回到全屏」正常，0 console error；1920×1080 全屏 hit 928px / 底距 24px。回滚目标 WEB 1.0.120-ee9ace3。
 关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/tests/unit/aggregate-batch-view-contract.test.ts
+
+### ADR #109 — 批量查询结果表虚拟滚动：切换/滚动开销与数据量解耦（2027-01-02）
+
+**背景**：ADR #108 上线（WEB 1.0.121）后客户复测：一次粘贴 300-500 个 OEM（展开 600-1000 行）时，硬刷新后首次全屏切换约 2-3 秒，之后每次约 1 秒，仍有明显卡顿。
+
+**根因**（生产/e2e 有头 Chrome + DPR 1.5 + 4x CPU 节流矩阵复测）：#107/#108 已消除样式重算与层重建，剩余成本是 **PrePaint/Paint/HitTest 随整页 DOM 总量线性放大**：900 行 × 20 列 ≈ 8-9 万节点（Chrome trace 全页 totalObjects 53k@500 行）。500 行 + 4x 节流实测切换 600-730ms，与客户体感吻合。浏览器环境（Chrome、硬件加速开、无 DevTools）已排除。
+
+**改动**（`AdminProductsView.vue` + 契约单测）：
+- 批量结果表窗口化渲染：`renderedBatchRows.length > 200`（`BATCH_VIRTUAL_THRESHOLD`）时只渲染滚动窗口内真实行（`BATCH_WINDOW_ROWS = 64` 固定 + 上下各 10 行 `BATCH_VIRTUAL_OVERSCAN` 余量），缺口高度用**单个大占位行**（`batch-pad-row`，`:row-style` 内联下发 `缺口行数 × 32px`，`.cell` visibility:hidden 不产生绘制碎片）撑住，表格行数恒定 ≤ 窗口 + 2，DOM 与总数据量无关。
+- 占位行不渲染操作列按钮组件实例（`v-if="!row.__pad"`），状态/标签分支天然不命中。
+- 滚动窗口更新：body wrap `scroll`（passive，rAF 节流）+ `ResizeObserver`；新查询/清空 `resetBatchTableView()` 复位滚动与窗口。
+- **窗口行数固定 64 而非按 clientHeight 动态计算**：动态值会让全屏↔内联切换改变窗口 → `:data` 数组变化 → EP 表体整批重渲染（250 行实测切换 866ms 的教训）；固定窗口切换时 start/end 不变、数组身份稳定，EP 不重渲染表体。
+
+**验证**（e2e 隔离栈 + 生产只读，数据已清回基线）：
+- 250 行：DOM 从 250 tr → 恒定 65 tr（64 真实 + 1 个 5952px 占位行），切换 79/72ms（逐行占位方案）→ **31/27ms**（单大占位行方案）；滚动到第 50/100 行窗口与行序正确、行高 32px、主列表位置不动。
+- e2e 450 行 + 4x CPU 节流（有头 DPR1.5）：切换 **125/118ms**（此前 500 行同条件 600-730ms）。
+- 功能回归：`admin-record-cost-flow.spec.ts` 4/4、`batchui.mjs`（回到全屏/编辑保存 PUT 200/保持全屏/0 console error）、vitest 52 文件 445 通过 1 跳过、`vue-tsc` 0 错。
+
+**后果**：任意批量规模（含 500 输入项 × 2 = 1000 行上限）下切换开销恒定；首次查询渲染也从全量 900+ 行降到 ≤66 行，粘贴大清单后的首次出结果同样提速。风险：占位行总高按 32px/行估算与真实行高（32.x）有亚像素累计偏差（900 行约 ±30px 滚动条误差，可忽略）；若未来行高改为可变行高需同步调整估算。
