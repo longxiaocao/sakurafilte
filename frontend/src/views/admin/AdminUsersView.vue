@@ -410,7 +410,7 @@ onMounted(() => {
     </el-dialog>
 
     <!-- 编辑用户对话框 -->
-    <el-dialog v-model="editOpen" :title="`t('admin.usersview.title.edit_user_user', { user: editForm.username })`" width="480px">
+    <el-dialog v-model="editOpen" :title="t('admin.usersview.title.edit_user_user', { user: editForm.username })" width="480px">
       <el-form :model="editForm" label-width="80px" size="small">
         <el-form-item :label="t('common.field.username')">
           <el-input :model-value="editForm.username" disabled />
@@ -442,7 +442,7 @@ onMounted(() => {
     </el-dialog>
 
     <!-- 重置密码对话框 -->
-    <el-dialog v-model="resetOpen" :title="`t('admin.usersview.title.reset_password_user', { user: resetForm.username })`" width="480px">
+    <el-dialog v-model="resetOpen" :title="t('admin.usersview.title.reset_password_user', { user: resetForm.username })" width="480px">
       <el-form :model="resetForm" label-width="80px" size="small">
         <el-form-item :label="t('admin.usersview.label.password_v2')" required>
           <el-input

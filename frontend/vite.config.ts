@@ -7,6 +7,7 @@ import process from 'node:process'
 //   用途: define __API_VERSION__ 全局常量, http.ts 请求拦截器读取后写入 X-Client-Version 头
 //   后端可根据 X-Client-Version 路由到对应 API (灰度发布兼容, 旧前端走旧 API)
 import pkg from './package.json' with { type: 'json' }
+import { appCssOrderPlugin } from './build/appCssOrderPlugin'
 
 const apiProxyTarget = process.env.SAKURA_API_PROXY_TARGET || 'http://localhost:5148'
 
@@ -21,7 +22,9 @@ const apiProxyTarget = process.env.SAKURA_API_PROXY_TARGET || 'http://localhost:
 //       产物 /assets/product-detail-client.js, 由 Detail.cshtml 静态引用 (无 hash)
 //     - manualChunks: vue/vue-router/pinia 单独 chunk, 主 bundle 更小
 export default defineConfig({
-  plugins: [vue()],
+  // ADR #105: 入口 main-*.css (Tailwind) 必须排在共享 chunk 抽出的 Element Plus CSS 之后,
+  //   否则 .el-autocomplete 等基础规则会覆盖 w-60/hidden 等工具类 (页头导航消失)。
+  plugins: [vue(), appCssOrderPlugin()],
   // V24-F44 (spec F3-13 修复方案 4): build flag 标记 API 版本
   //   __API_VERSION__ 在构建时被替换为 package.json 的 version 字符串
   //   http.ts 请求拦截器读取后写入 X-Client-Version 头, 后端可选择性路由
