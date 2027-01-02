@@ -218,6 +218,8 @@ export interface OemCatalogManagementPage extends PageResp<OemCatalogManagementI
 export interface OemCatalogCompareItem {
   oemNo1: string
   oemNo1Display: string
+  /** 产品图片（slot=1 为主图）；后台目录对比与公开对比同口径，无图时为空数组或省略 */
+  images?: PublicProductImageInfo[]
   oemBrand: string | null
   oemNo3: string | null
   productName1: string | null

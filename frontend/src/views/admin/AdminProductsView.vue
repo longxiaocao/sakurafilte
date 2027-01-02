@@ -770,6 +770,12 @@ function exitBatchFullscreen() {
   batchFullscreen.value = false
 }
 
+// WHY: 退出全屏后结果仅以内联区块保留在产品管理页，此前没有任何回到全屏的入口；
+//   补齐「退出 ↔ 进入」双向切换，客户可随时回到全屏核对，无需重新粘贴查询。
+function enterBatchFullscreen() {
+  if (batchTotal.value > 0) batchFullscreen.value = true
+}
+
 // 刷新已展示的批量结果（保留当前全屏/内联状态与已移除集合并按原顺序回加）
 //   WHY: 不能在编辑保存或快捷添加保存后直接调用 doBatchSearch——它会用残留输入发起查询
 //   并强制进入全屏，从右上角「新增产品」保存时会把用户带到意外的批量全屏界面。
@@ -1008,6 +1014,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="flex items-center gap-2">
           <el-button v-if="batchFullscreen" size="small" data-testid="batch-exit-fullscreen-btn" @click="exitBatchFullscreen">{{ t('pub.batchExitFullscreen') }}</el-button>
+          <el-button v-else-if="batchTotal > 0" size="small" data-testid="batch-enter-fullscreen-btn" @click="enterBatchFullscreen">{{ t('pub.batchEnterFullscreen') }}</el-button>
           <el-button size="small" data-testid="batch-clear-btn" @click="clearBatch">{{ t('pub.clearBatch') }}</el-button>
           <el-button size="small" @click="openBatchPaste">{{ t('pub.batchRetry') }}</el-button>
         </div>
@@ -1044,7 +1051,8 @@ onBeforeUnmount(() => {
 
       <div v-if="batchTotal > 0" class="overflow-x-auto" data-testid="batch-hit-section">
         <el-table :data="renderedBatchRows" size="small" border data-testid="batch-rows-table"
-          :max-height="batchFullscreen ? 'calc(100vh - 240px)' : 480"
+          :height="batchFullscreen ? '100%' : undefined"
+          :max-height="batchFullscreen ? undefined : 480"
           :row-class-name="batchRowClassName">
           <!-- 列宽按客户确认范例收紧，使 MEDIA / MEDIA MODEL / 状态 / 操作在 1440px+ 宽屏完整可见 -->
           <el-table-column :label="t('pub.batchOrder')" width="44" align="center">
@@ -1617,16 +1625,36 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 查询完毕后原地全屏展示结果：复用当前结果区布局，不另开页面增加认知负担 */
+/* 查询完毕后原地全屏展示结果：复用当前结果区布局，不另开页面增加认知负担
+   WHY flex 列 + 表格 height=100%：旧实现用 max-height 只设上限，行数少时表格下方留大片空白；
+   改为结果区占满视口、表格撑满剩余高度并内部滚动，行数/提示条数量变化都自适应 */
 .batch-fullscreen {
   position: fixed;
   inset: 0;
   z-index: 40;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   background: var(--color-bg);
   border: 0;
   border-radius: 0;
   margin: 0;
+}
+.batch-fullscreen [data-testid="batch-hit-section"] {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.batch-fullscreen [data-testid="batch-hit-section"] .el-table {
+  flex: 1;
+  min-height: 0;
+  /* WHY !important: EP 在 max-height 属性由 480 变为 undefined 时不会清除旧的内联 max-height，
+     导致全屏下表格仍被 480px 截断；CSS 强制解除上限后由 flex 高度撑满 */
+  max-height: none !important;
 }
 /* 主列表操作列：首行含「查看全部配对 / 查看 / 编辑」多个按钮，禁止换行避免文本被列宽裁剪 */
 :deep(.admin-action-col .cell) {

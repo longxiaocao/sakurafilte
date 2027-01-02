@@ -595,7 +595,13 @@ public static class AdminOemCatalogEndpoints
                         FROM catalog.oem_machine_applications a WHERE a.oem_product_id = p.id), '[]'::jsonb),
                        (SELECT m.mr1 FROM catalog.oem_mr1_mappings m
                          WHERE m.oem_product_id = p.id AND m.ended_at IS NULL LIMIT 1),
-                       o.override_values->>'oem2'
+                       o.override_values->>'oem2',
+                       -- 与公开对比/旧后台对比同口径返回产品图片，供对比页展示主图缩略图
+                       COALESCE((SELECT jsonb_agg(jsonb_build_object('slot', i.slot, 'imageKey', i.image_key,
+                           'imageUrl', '/api/public/images/' || i.image_key, 'isPrimary', i.slot = 1,
+                           'imageRole', CASE WHEN i.slot = 1 THEN 'primary' ELSE 'secondary' END, 'showDimension', false)
+                        ORDER BY i.slot)
+                        FROM catalog.oem_product_images i WHERE i.oem_product_id = p.id), '[]'::jsonb)
                 FROM requested r
                 -- 批量检索容错仅用于匹配，不改变 oem_key 的存储与唯一性。
                 -- WHY 客户常从不同来源复制，SL5678 / SL 5678 / SL-5678 应定位到同一展示记录。
@@ -632,7 +638,8 @@ public static class AdminOemCatalogEndpoints
                     h1Mm = ReadDecimal(reader, 10), h2Mm = ReadDecimal(reader, 11), h3Mm = ReadDecimal(reader, 12), h4Mm = ReadDecimal(reader, 13),
                     d7Thread = reader.IsDBNull(14) ? null : reader.GetString(14), d8Thread = reader.IsDBNull(15) ? null : reader.GetString(15),
                     media = reader.IsDBNull(16) ? null : reader.GetString(16), mediaModel = reader.IsDBNull(17) ? null : reader.GetString(17),
-                    crossReferences = ReadJson(reader, 18), machineApplications = ReadJson(reader, 19)
+                    crossReferences = ReadJson(reader, 18), machineApplications = ReadJson(reader, 19),
+                    images = ReadJson(reader, 22)
                 });
             }
             return Results.Ok(new { count = items.Count, items });

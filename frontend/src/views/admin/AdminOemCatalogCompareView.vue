@@ -31,6 +31,14 @@ function display(item: OemCatalogCompareItem, key: string) {
   return value === null || value === undefined || value === '' ? '—' : String(value)
 }
 
+// 与公开对比/旧后台对比同口径：slot=1 为主线图，无主图时回退第一张；无图返回 null 由模板显示占位
+function primaryImage(item: OemCatalogCompareItem): string | null {
+  const images = item.images
+  if (!images || images.length === 0) return null
+  const primary = images.find((img) => img.slot === 1 || img.isPrimary)
+  return primary?.imageUrl || images.find((img) => img.imageUrl)?.imageUrl || null
+}
+
 async function load() {
   if (oemNo1.value.length < 2) return
   loading.value = true
@@ -72,6 +80,21 @@ onMounted(load)
       <div v-else class="hairline overflow-x-auto">
         <table class="w-full text-sm">
           <tbody>
+            <!-- 主图行：与公开对比/旧后台对比同设计，有图显示 60x60 缩略图，无图显示占位 -->
+            <tr class="border-b">
+              <th class="text-left p-2 bg-[var(--color-bg-table-stripe)] whitespace-nowrap">{{ t('admin.oemcatalogcompareview.field_image') }}</th>
+              <td v-for="item in items" :key="item.oemNo1 + '-image'" class="p-2 min-w-[160px]" data-testid="oem-compare-primary-image">
+                <img
+                  v-if="primaryImage(item)"
+                  :src="primaryImage(item)!"
+                  :alt="item.oemNo1Display"
+                  class="w-12 h-12 object-contain rounded border"
+                  loading="lazy"
+                  @error="(e) => { const target = e.target as HTMLImageElement; if (target) target.style.display = 'none' }"
+                />
+                <span v-else class="text-muted">—</span>
+              </td>
+            </tr>
             <tr v-for="[key, label] in fields" :key="key" class="border-b">
               <th class="text-left p-2 bg-[var(--color-bg-table-stripe)] whitespace-nowrap">{{ label }}</th>
               <td v-for="item in items" :key="item.oemNo1 + key" class="p-2 min-w-[160px]">{{ display(item, key) }}</td>

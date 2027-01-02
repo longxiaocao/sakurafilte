@@ -1442,6 +1442,7 @@ export default {
       need_two: 'Select at least 2 OEM catalog records to start comparing.',
       not_found: '{count} OEM numbers not matched',
       need_two_matched: 'Only {count} catalog record(s) matched; at least 2 are required to compare.',
+      field_image: 'Primary image',
     },
     oemqualityview: {
       load_failed: 'Failed to load data quality; please retry later',
@@ -2172,6 +2173,7 @@ export default {
     batchAddedCompare: 'In compare',
     batchAdd: 'Add',
     batchExitFullscreen: 'Exit fullscreen',
+    batchEnterFullscreen: 'Back to fullscreen',
     batchRemove: 'Remove',
     batchRemoveHint: 'Note: "Remove" does NOT delete the product. It only hides this row from the current result list to help you filter and compare products; product data in the database is untouched.',
     batchRowRemoved: 'Row removed from the result list (product not deleted)',

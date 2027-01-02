@@ -89,6 +89,10 @@ public class AdminOemCatalogEndpointsContractTests
         // 对比页 MR.1 / OEM 2 列必须来自目录真实来源（映射表 / 覆盖值），不返回恒 null
         endpoint.Should().Contain("(SELECT m.mr1 FROM catalog.oem_mr1_mappings m");
         endpoint.Should().Contain("o.override_values->>'oem2'");
+        // 对比页主图行：与公开对比同口径返回 images（slot=1 为主线图），无图返回空数组
+        endpoint.Should().Contain("'imageUrl', '/api/public/images/' || i.image_key");
+        endpoint.Should().Contain("FROM catalog.oem_product_images i WHERE i.oem_product_id = p.id), '[]'::jsonb)");
+        endpoint.Should().Contain("images = ReadJson(reader, 22)");
         endpoint.Should().Contain("NormalizeCatalogOemKey(value)");
         var keyNormalizer = endpoint.Substring(endpoint.IndexOf("private static string? NormalizeCatalogOemKey", StringComparison.Ordinal));
         keyNormalizer = keyNormalizer[..keyNormalizer.IndexOf("private static void AddManagementFilters", StringComparison.Ordinal)];

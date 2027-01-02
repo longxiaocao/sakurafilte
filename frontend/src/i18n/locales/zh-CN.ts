@@ -1450,6 +1450,7 @@ export default {
       need_two: '至少需要选择 2 个 OEM 目录记录才能开始对比。',
       not_found: '未匹配 {count} 个 OEM 编号',
       need_two_matched: '当前只匹配到 {count} 个目录记录，至少需要 2 个匹配项才能对比。',
+      field_image: '产品主图',
     },
     oemqualityview: {
       load_failed: '数据质量加载失败，请稍后重试',
@@ -2183,6 +2184,7 @@ export default {
     batchAddedCompare: '✓ 已加入对比',
     batchAdd: '添加',
     batchExitFullscreen: '退出全屏',
+    batchEnterFullscreen: '回到全屏',
     batchRemove: '移除',
     batchRemoveHint: '⚠️ 关于「移除」：「移除」不是删除产品，只是把这一行从本次结果列表中移出，方便筛选、对比产品；数据库中的产品数据不受任何影响。',
     batchRowRemoved: '已从本次结果列表移出该行（产品未删除）',

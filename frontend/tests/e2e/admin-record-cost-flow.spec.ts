@@ -160,6 +160,16 @@ test.describe('降低录入成本交互', () => {
     await page.keyboard.press('Escape')
     await expect(section).not.toHaveClass(/batch-fullscreen/)
 
+    // 内联结果提供「回到全屏」入口：点击后回到全屏，无需重新粘贴查询
+    const enterFullscreenBtn = section.getByTestId('batch-enter-fullscreen-btn')
+    await expect(enterFullscreenBtn).toBeVisible()
+    await enterFullscreenBtn.click()
+    await expect(section).toHaveClass(/batch-fullscreen/)
+    await expect(section.getByTestId('batch-exit-fullscreen-btn')).toBeVisible()
+    // 再退出一次，回到内联布局继续后续断言
+    await page.keyboard.press('Escape')
+    await expect(section).not.toHaveClass(/batch-fullscreen/)
+
     // 未命中行「＋ 快捷添加」保留语义（新建），不改成编辑
     await expect(table.getByTestId('quick-add-btn')).toBeVisible()
   })

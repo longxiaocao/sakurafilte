@@ -71,4 +71,34 @@ describe('OEM 目录批量对比结果映射', () => {
     expect(wrapper.text()).toContain('2 / 3 个目录记录已匹配')
     expect(wrapper.findAll('table tbody tr')[0].findAll('td')).toHaveLength(2)
   })
+
+  it('对比表主图行：slot=1 优先、无主图回退第一张、无图显示占位', async () => {
+    const { oemCatalogApi } = await import('@/api')
+    vi.mocked(oemCatalogApi.compare).mockResolvedValueOnce({
+      count: 2,
+      items: [
+        {
+          oemNo1: 'SH56212', oemNo1Display: 'SH 56212',
+          images: [
+            { slot: 2, imageKey: 'k2', imageUrl: '/api/public/images/second.jpg', isPrimary: false },
+            { slot: 1, imageKey: 'k1', imageUrl: '/api/public/images/primary.jpg', isPrimary: true }
+          ]
+        },
+        { oemNo1: 'SN001', oemNo1Display: 'SN 001', images: [] }
+      ]
+    })
+    const wrapper = mount(AdminOemCatalogCompareView, {
+      global: {
+        plugins: [createTestI18n()],
+        stubs: { ElButton: { template: '<button><slot /></button>' } }
+      }
+    })
+    await flushPromises()
+
+    const cells = wrapper.findAll('[data-testid="oem-compare-primary-image"]')
+    expect(cells).toHaveLength(2)
+    expect(cells[0].find('img').attributes('src')).toBe('/api/public/images/primary.jpg')
+    expect(cells[1].find('img').exists()).toBe(false)
+    expect(cells[1].text()).toContain('—')
+  })
 })

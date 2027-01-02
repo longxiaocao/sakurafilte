@@ -254,9 +254,17 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).toContain("'batch-fullscreen': batchFullscreen")
     expect(admin).toContain('data-testid="batch-exit-fullscreen-btn"')
     expect(admin).toContain("t('pub.batchExitFullscreen')")
+    // 退出全屏后内联结果可一键回到全屏（双向切换，客户退出后不再只能重新查询）
+    expect(admin).toContain('function enterBatchFullscreen()')
+    expect(admin).toContain('data-testid="batch-enter-fullscreen-btn"')
+    expect(admin).toContain("t('pub.batchEnterFullscreen')")
     expect(admin).toContain("window.addEventListener('keydown', onBatchFullscreenKeydown)")
     expect(admin).toContain("window.removeEventListener('keydown', onBatchFullscreenKeydown)")
     expect(admin).toContain('.batch-fullscreen {')
+    // 全屏结果区占满视口高度：flex 列布局 + 表格 height=100%（旧 max-height 写法行数少时底部留白）
+    expect(admin).toContain(":height=\"batchFullscreen ? '100%' : undefined\"")
+    expect(admin).toContain(':max-height="batchFullscreen ? undefined : 480"')
+    expect(admin).toContain('.batch-fullscreen [data-testid="batch-hit-section"]')
   })
 
   it('全屏 Esc 分层：弹窗/进度条/抽屉打开时不同时关闭全屏', () => {

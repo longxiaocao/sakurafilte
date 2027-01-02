@@ -2007,3 +2007,33 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   ⑥ 复验（2027-01-02 12:50，用户要求「需要重测的进行测试，ADR #103 的修复再确认有没有影响」）：
     - 写操作重测（隔离 e2e 栈，干净基线，`writes.mjs` 扩展到 MR.1 映射）：**6/6 PASS、0 console error** —— ① 新增手工建档 POST `/api/admin/oem-catalog/products` 201（响应 `mr1:null`，toast「已创建」）；② 列表可检索 `QAMANUAL01`；③ 覆盖保存 PUT `/override/QAMANUAL01` 200（toast「目录覆盖值已保存」）；④ MR.1 映射保存 PUT `/mr1/QAMANUAL01` 204（toast「MR.1 已保存」）；⑤ 列表 MR.1 列回显 `QAMR1`；⑥ 三表导入 POST `/oem-import/jobs` 202 → 「导入成功」（目录产品 1 · 交叉号码 1 · 机型适配 1）。落库：`public.products` 4 行 `mr_1` 全 NULL（`QAMANUAL01` 已有 catalog 映射 `QAMR1` 仍不写 legacy `mr_1`）、`oem_product_overrides` pn1=`QA MANUAL FILTER V2`、xref `BOSCH/QAIMP01XREF`、应用 `DEUTZ/D5297/Primary filter`、`search_index_pending` 0、覆盖审计 1 行。契约校验（API）：override 提交 `mr1` 被拒 400 `CATALOG_OVERRIDE_INVALID`（"OEM NO 1 和 MR.1 不是可编辑字段"）；MR.1 指向已被占用的 `QAMR1` 返回 409 `MR1_ALREADY_MAPPED`；MR.1 解除/重设均 204 且映射表旧行 `ended_at` 置位、仅一条 active。
     - ADR #103 影响复核（生产只读）：`public.products` 48735 行 **mr_1 全 NULL**（0 非空；48734 行挂 `catalog_product_id`，余 1 行为历史测试行 `ZZ`）；`catalog.oem_products` 48735 / 活跃 `oem_mr1_mappings` 0 / `search_index_pending` 0 / overrides 1 / catalog_xrefs 529500 / legacy_xrefs 529492 / catalog_apps 709843；069 函数定义仍为契约版本（`publish_oem_clean_batch` 投影 `NULL::varchar(50) AS mr_1`；`apply_oem_product_override` pending payload 用 `'oem_no_1'`，并以 `p_values ?| ARRAY['oemNo1','oem_no_1','mr1','mr_1']` 拒绝覆盖 MR.1；`set_oem_mr1_mapping` 存在）。sitemap 48734 条（与 ADR #103 修复后一致）；抽样 12 条详情页 12/12 状态 200、canonical 与 sitemap URL 逐字一致且位于 sitemap 内；`/api/public/oem-catalog/search` 与 `/api/public/search/aggregate` 响应不出现 `mr1` 字段；compare `AC10062R` 返回 1 项且 `mr1:null`；featured 20；`/seo/AC10062R` 200；Meili `products_v3` 48735 文档、抽样 `mr_1` 全 null、`mr_1` 不在 searchable/filterable。静态扫描后端：仅手工建档 INSERT 以 `legacyMr1 = null` 引用 `mr_1`（另有 ADR #69 已下线 legacy 图片服务 `AdminProductImageService` 的旧枚举）。回归：后端 `LegacyMr1ContractTests` + `AdminOemCatalogEndpointsContractTests` **40/40 通过**；生产 SSR 详情页 `gallery-app/compare-app/inquiry-app` 挂载正常、加入对比成功（`已加入 查看最近对比 (1) (1/6)`）、立即询盘弹窗可开（标题「产品询盘」）、0 console error（ADR #104/#105 无回归）。e2e 测试数据已清除（`oem_products` 2 / `products` 2 / `oem_mr1_mappings` 0 / overrides 0 / pending 0）。
+
+---
+
+#106 批量查询全屏自适应 + 回到全屏入口 + 批量对比主图行（2027-01-02 客户实测）
+
+## 背景
+客户在生产 `/admin/products` 实测批量查询后反馈 4 点：
+① 全屏结果区行数少时表格下方留大片空白，希望自适应页面高度；
+② 确认产品管理编辑与批量查询行编辑可正常显示并保存；
+③ 确认批量对比「有图片时显示产品主图」；
+④ 退出全屏后结果回落到产品管理页内联区块，但没有「回到全屏」的入口，要求补齐（保持现有原地全屏设计，不另开页面）。
+
+## 决策与改动
+1. **全屏自适应（AdminProductsView.vue）**：`.batch-fullscreen` 由 `position:fixed; inset:0; overflow-y:auto` 改为 `display:flex; flex-direction:column; height:100vh; 100dvh; overflow:hidden`；结果区 `[data-testid="batch-hit-section"]` `flex:1; min-height:0`；表格由 `:max-height="calc(100vh - 240px)"` 改为全屏时 `height="100%"`、非全屏保持 `max-height:480`。
+   - 坑：Element Plus 在 `max-height` 属性由 480 变为 `undefined` 时**不清除旧内联 `max-height:480px`**（table-layout.setHeight 对 null 直接跳过），导致全屏下表格仍被截断 480；补 CSS `.batch-fullscreen [data-testid="batch-hit-section"] .el-table { max-height:none !important; }` 强制解除。
+2. **回到全屏入口（AdminProductsView.vue）**：新增 `enterBatchFullscreen()`；批量结果头部按钮区在非全屏且 `batchTotal>0` 时显示 `data-testid="batch-enter-fullscreen-btn"`「回到全屏」（i18n `pub.batchEnterFullscreen`，zh「回到全屏」/en「Back to fullscreen」）；与「退出全屏」形成双向切换，Esc 退出逻辑不变。
+3. **批量对比主图行（AdminOemCatalogEndpoints.cs + AdminOemCatalogCompareView.vue）**：
+   - `/admin/oem-compare`（批量查询/产品管理「批量对比」的落地页）此前不返回也不渲染任何图片（旧 `/admin/compare` 与公开对比已有主图）。后端 `/products/compare` SQL 追加 `images` 子查询（复用公开对比口径：`slot/imageKey/imageUrl('/api/public/images/'||image_key)/isPrimary/imageRole/showDimension`，`ORDER BY slot`，无图 `COALESCE(...,'[]'::jsonb)`，列序号 22，`images = ReadJson(reader, 22)`）。
+   - 前端 `OemCatalogCompareItem.images?: PublicProductImageInfo[]`；对比表新增首行「产品主图」（`data-testid="oem-compare-primary-image"`），`slot=1`（或 `isPrimary`）优先、否则第一张，48×48 缩略图，无图显示 `—`；i18n `admin.oemcatalogcompareview.field_image`。
+4. **e2e 前端 nginx 修正（frontend/nginx.conf）**：`location /api/` 改 `location ^~ /api/`。原 `location ~* \.(js|css|png|...)$` 正则优先级高于前缀匹配，把 `/api/public/images/*.png` 当静态文件处理返回 404（图片裂图）；生产 `docker/nginx.conf` 无此正则、不受影响（生产探测返回后端 404 带 `X-Correlation-Id`）。
+
+## 验证
+- 本地：`vue-tsc` 0 错；vitest 52 文件 **444 通过 / 1 跳过**（新增主图行单测：slot=1 优先+无图占位；契约测试补回到全屏/自适应断言）；后端 `*ContractTests` **100/100** 通过；`npm run build` 成功。
+- 隔离 e2e 栈 UI 实测（`batchui.mjs` / `compareui.mjs`）：
+  - 全屏 1440×900 表格高 748（视口−内边距 24px 底部）、1920×1080 表格高 928，底部无留白；0 console error；
+  - 退出全屏后 `batch-enter-fullscreen-btn` 可见，点击回到全屏、`batch-exit-fullscreen-btn` 可见；
+  - 批量行「编辑」抽屉打开 → 改产品名 1 → 「保存覆盖值」PUT `/override/SH56212` 200、toast「目录覆盖值已保存」、抽屉关闭且保持全屏；测试覆盖值/审计/图片已清理，e2e 基线 images/overrides/audit/pending 均 0；
+  - 对比页 `oem-compare?oemNo1=SH56212&oemNo1=E2E-SECOND-01`：上传主图后 SH56212 列显示可见缩略图、无图列显示 `—`、0 error；删除测试图片 204 复原。
+- 产品管理编辑（新增/覆盖/MR.1 映射/导入）与批量查询行编辑均走同一 `catalog-edit-drawer` 与同一保存接口，前轮 `writes.mjs` 6/6 + 本轮批量行编辑实测均通过。
+关联文件: frontend/src/views/admin/AdminProductsView.vue, frontend/src/views/admin/AdminOemCatalogCompareView.vue, frontend/src/api/types.ts, backend/src/SakuraFilter.Api/Endpoints/AdminOemCatalogEndpoints.cs, frontend/nginx.conf, frontend/tests/unit/{aggregate-batch-view-contract,oem-catalog-compare}.test.ts, frontend/tests/e2e/admin-record-cost-flow.spec.ts, backend/tests/SakuraFilter.Api.Tests/AdminOemCatalogEndpointsContractTests.cs
