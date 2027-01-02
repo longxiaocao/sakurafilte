@@ -656,12 +656,14 @@ const batchRenderTruncated = computed(() => Math.max(0, visibleBatchRows.value.l
 //   （batch-pad-row，visibility:hidden 不参与绘制）撑住滚动条与总高，DOM 恒定不随数据量增长。
 //   行数不超过阈值时直接全量渲染，避免小结果集引入额外开销。
 const BATCH_VIRTUAL_THRESHOLD = 200
-const BATCH_VIRTUAL_OVERSCAN = 10
-// 窗口行数必须与视口无关（固定 64 行，覆盖全屏视口 ~22 行 + 余量）：
+// OVERSCAN 上下各 24 行：快速甩动/变向滚动时滚动事件→Vue 补渲染有 1-2 帧滞后，
+// 缓冲必须盖过滞后距离，否则视口会短暂露出占位空白区（生产实测 10 行缓冲不够）。
+const BATCH_VIRTUAL_OVERSCAN = 24
+// 窗口行数必须与视口无关（固定 80 行，覆盖全屏视口 ~22 行 + OVERSCAN 余量）：
 // WHY 若按 clientHeight 动态计算，全屏↔内联切换会改变窗口大小 → :data 数组变化 →
 //   EP 表体整批重渲染（250 行实测切换 866ms）；固定窗口则切换时 start/end 不变，
 //   :data 身份稳定，EP 不会重渲染表体，切换开销回到与全量渲染时相同量级。
-const BATCH_WINDOW_ROWS = 64
+const BATCH_WINDOW_ROWS = 80
 type BatchTableRow = BatchLookupRow & { __pad?: boolean; __padHeight?: number }
 const batchVirtualEnabled = computed(() => renderedBatchRows.value.length > BATCH_VIRTUAL_THRESHOLD)
 const batchVirtualStart = ref(0)
@@ -703,7 +705,9 @@ function updateBatchWindow() {
 }
 function onBatchTableScroll() {
   if (!batchVirtualEnabled.value) return
-  requestAnimationFrame(updateBatchWindow)
+  // 同步更新（不走 rAF）：虚拟滚动的补渲染必须尽早开始，rAF 会多滞后一帧，
+  // 快速变向滚动时视口会短暂露出生成中的占位空白；同步赋值后 Vue 在微任务里立刻 patch。
+  updateBatchWindow()
 }
 function resolveBatchScrollWrap() {
   const root = batchTableRef.value?.$el
@@ -1791,6 +1795,14 @@ onBeforeUnmount(() => {
 }
 .batch-hit-section :deep(.el-table .batch-pad-row .cell) {
   visibility: hidden;
+}
+/* 行高严格一致（32px）：重复/模糊标签的默认高度会把所在行撑到 32.75px，
+   占位行按 32px/行估算会随滚动漂移（250 行差 47px），导致变向滚动时占位区对位不准。
+   标签压到 20px、顶部对齐后所有行恒为 32px，与 BATCH_TABLE_ROW_HEIGHT 完全一致 */
+.batch-hit-section :deep(.el-table .cell .el-tag) {
+  height: 20px;
+  line-height: 19px;
+  vertical-align: top;
 }
 /* 主列表操作列：首行含「查看全部配对 / 查看 / 编辑」多个按钮，禁止换行避免文本被列宽裁剪 */
 :deep(.admin-action-col .cell) {

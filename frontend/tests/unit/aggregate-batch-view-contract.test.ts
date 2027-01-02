@@ -251,10 +251,13 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     // 300-500 个粘贴项展开后 600-1000 行 ≈ 8-9 万 DOM 节点，全屏切换的 PrePaint/Paint 随总行数线性放大；
     // 窗口化渲染让 DOM 恒定为视口行数，切回全屏/退出不再随数据量变卡
     expect(admin).toContain('const BATCH_VIRTUAL_THRESHOLD = 200')
-    expect(admin).toContain('const BATCH_VIRTUAL_OVERSCAN = 10')
+    expect(admin).toContain('const BATCH_VIRTUAL_OVERSCAN = 24')
     // 窗口行数与视口无关：按 clientHeight 动态计算会让全屏↔内联切换改变窗口 → EP 表体整批重渲染（卡顿）
-    expect(admin).toContain('const BATCH_WINDOW_ROWS = 64')
+    expect(admin).toContain('const BATCH_WINDOW_ROWS = 80')
     expect(admin).toContain('const visible = Math.max(BATCH_WINDOW_ROWS, needed)')
+    // 滚动回调同步更新（不走 rAF）：快速变向滚动时 rAF 会多滞后一帧导致视口露出占位空白
+    expect(admin).toContain('// 同步更新（不走 rAF）')
+    expect(admin).not.toContain('requestAnimationFrame(updateBatchWindow)')
     expect(admin).toContain('const batchVirtualEnabled = computed(() => renderedBatchRows.value.length > BATCH_VIRTUAL_THRESHOLD)')
     // 占位行用单个大行撑住缺口高度（:row-style 内联下发），DOM 恒定不随总行数增长
     expect(admin).toContain('const windowedBatchRows = computed<BatchTableRow[]>')
@@ -270,6 +273,9 @@ describe('批量粘贴结果与快捷新建（已迁移至后台产品管理页�
     expect(admin).toContain('.batch-hit-section :deep(.el-table .batch-pad-row > td)')
     expect(admin).toContain('.batch-hit-section :deep(.el-table .batch-pad-row .cell)')
     expect(admin).toContain('visibility: hidden;')
+    // 行高严格一致：标签默认高度会把重复行撑到 32.75px，占位估算按 32px/行会漂移
+    expect(admin).toContain('.batch-hit-section :deep(.el-table .cell .el-tag)')
+    expect(admin).toContain('vertical-align: top;')
     // 占位行不渲染操作按钮组件实例（el-button 每行多个，900 行时是主要组件开销）
     expect(admin).toContain('<div v-if="!row.__pad" class="flex items-center gap-0.5">')
     // 滚动/容器尺寸变化驱动窗口更新，组件卸载时解绑监听
