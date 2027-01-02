@@ -1981,3 +1981,26 @@ v30-14 1M OFFSET 深分页专项压测验证数据 (2026-07-21, sakurafilter_per
   - 生产复验（部署后）：SSR 详情页 Chromium 控制台 0 error、0 pageerror；`gallery-app`/`compare-app`/`inquiry-app` 均有实际子节点、无 mount-fallback；点击「加入对比」写入 catalog 对比集合并出现浮动栏（`已加入查看最近对比 (1) (1/6)`）；点击「立即询价」弹出 Element Plus 弹窗且样式正常（标题「产品询盘」、4 个表单输入）；`/search/aggregate` 输入 `AC10062R` 返回 1 张结果卡片并点击跳到 `/seo/SH%2056212?q=AC10062R`；`/public/search` featured 20 行、`/seo/AC10062R`、首页均 0 控制台错误、0 HTTP>=400。
   - 部署记录：CI / E2E Tests / docker / Frontend Audit Regression 四工作流全 success（提交 `ac2c020`）；`.env.prod` 递增至 `API_IMAGE_TAG=1.0.104-ac2c020` / `WEB_IMAGE_TAG=1.0.116-ac2c020`（回滚 `1.0.103-4359e36` / `1.0.115-4359e36`）；迁移 0 应用、schema 闸门 59/59、`/health/ready` 与业务探针通过。
 关联文件: frontend/src/product-detail-client.ts, frontend/src/components/InquiryApp.vue, backend/src/SakuraFilter.Api/Services/SecurityHeadersMiddleware.cs, backend/tests/SakuraFilter.Api.Tests/SecurityHeadersMiddlewareTests.cs, frontend/tests/unit/product-detail-client-plugins.test.ts
+
+#105 全站逐页逐按钮穷举 + 页头 CSS 级联顺序与用户弹窗标题修复（2027-01-02）
+决策: 回答用户「对整个系统进行逐页逐按钮穷举，后台写操作（新增/导入/覆盖）确认是否需要重测」后，在生产（只读交互）与隔离 e2e 栈（写操作）完成全量盘点，暴露并修复两处客户可见缺陷：① 生产所有页面页头 `el-autocomplete` 撑满把 `nav` 挤成 0 宽、导航项全部不可见/不可点（「更多」按钮超时点不到），窄屏本应隐藏的搜索框仍显示；② 后台用户管理「编辑用户 / 重置密码」弹窗标题显示未翻译的原始 `t(...)` 字符串。
+根因:
+  - CSS 顺序：ADR #104 新增 `product-detail-client` 入口后，Rollup 把 Element Plus 样式抽成共享 chunk (`css-vars-*.css`)，Vite 注入 `index.html` 时排在入口 `main-*.css`（Tailwind）之后；`.el-autocomplete{width:100%;display:inline-block}` 与 `.w-60`/`.hidden` 同优先级，后者被覆盖 → 页头搜索区拉满、导航被压扁、`hidden` 失效。1.0.115 及之前单文件产物里 EP 在前、Tailwind 在后，故开发态与此前生产未暴露。
+  - 模板写法：`AdminUsersView.vue` 两处写成 `:title="`t('...')`"`（模板字符串包裹 `t()`），被当作普通字符串求值，弹窗标题即显示 `t('admin.usersview.title.edit_user_user', { user: ... })`；应为 `:title="t('...')"`。
+实现:
+  - 新增 `frontend/build/appCssOrderPlugin.ts`（post 阶段 `generateBundle` 对 `.html` 调 `reorderAppCssLinks`：若入口 `main-*.css` 不在所有 stylesheet 之后，则移到末尾；已在末尾幂等返回），在 `vite.config.ts` 注册 `appCssOrderPlugin()`。
+  - `frontend/src/views/admin/AdminUsersView.vue`：`edit_user_user` 与 `reset_password_user` 两处弹窗 `title` 改为直接绑定 `t()`。
+  - 回归守卫：`frontend/tests/unit/app-css-order.test.ts`（移到末尾 / 幂等 / 单 link 或无入口 CSS 不变）；`frontend/tests/unit/no-raw-t-template.test.ts`（扫描 `src/**/*.vue` 断言不存在 `:\w+="\`t(` 写法，确认全仓仅此两处）。
+逐页逐按钮穷举（生产，部署修复后）:
+  - 范围：48 条路由（15 公开 + 31 后台含 6 个 ops tab + 2 条 sitemap 抽样 SSR 详情页），首轮枚举可交互元素 7057 个；`write` 类（删除/保存/重置密码/应用/确认修改/执行全量重建/立即询盘等）与 `download` 类（导出/下载模板）在生产不点击，`open` 类每组抽样 2 个（列表克隆行按钮行为一致），其余 safe/open 全点。
+  - 结果：48/48 页 HTTP 200（SSR 详情页 2/2 200）、0 console error、0 HTTP>=400、0 pageerror、0 favicon 外请求失败；共 416 次交互点击（safe 372 / open 44）0 次点击失败；打开弹窗/抽屉 82 次（标题均已正常翻译，含「新增产品」「新建产品」「批量粘贴 OEM 查询」「编辑 OEM 目录覆盖值」「OEM 目录详情」「新增品牌」等），弹窗内 safe 按钮点击 41 次 0 报错；6 次 `gone` 与 6 次 `disabled` 均为预期状态（切换 tab 后原面板按钮已不可见、列表翻到末页后「下一页」置灰）。「更多 10」在 46 个含页头页面均可点击（共 52 次成功）；分页可翻至第 975 页、`admin-oem-quality` 跨页 2..10 均正常。
+后台写操作重测评估与结果:
+  - 需要重测。依据：ADR #103（迁移 069）以函数级重定义了 `catalog.publish_oem_clean_batch(bigint)` 与 `catalog.apply_oem_product_override`，手工建档端点改为写 `mr_1 = null`，pending payload 改以 `oem_no_1` 承载 OEM 锚点 —— 这三类写路径（新增/覆盖/导入）的落库行为全部经由这些入口；此前只覆盖了后端集成测试与接口契约，未做浏览器 UI 端到端。
+  - 隔离 e2e 栈（前端 58080 / 后端 55148 / PG 55432 迁移至 069，`RATELIMIT` 不涉及）UI 实测 4 项全 PASS、0 console error：① 新增手工建档（`/admin/products` → 新建产品，POST `/api/admin/oem-catalog/products` 201，响应 `mr1:null`，toast「已创建」）；② 新增后列表搜索 `QAMANUAL01` 可见；③ 行「编辑」抽屉保存覆盖值（PUT `.../override/QAMANUAL01` 200，toast「目录覆盖值已保存」）；④ OEM 导入三表 xlsx（specs/oem-numbers/applications，POST upload 200 → POST jobs 202 → 状态至「导入成功」，展示「目录产品 1 · 交叉号码 1 · 机型适配 1」）。
+  - 落库校验：`public.products` 4 行 `mr_1` 全为 NULL（新建 `QAMANUAL01`、导入 `QAIMP01` 均挂 `catalog_product_id`）；`catalog.oem_product_overrides` `productName1="QA MANUAL FILTER V2"`；`catalog.oem_cross_references` 新增 `BOSCH/QAIMP01XREF`；`catalog.oem_machine_applications` 新增 `DEUTZ/D5297/Primary filter`；`catalog.oem_product_override_audit` 1 行（`changed_by=1`，`productName1` null→`QA MANUAL FILTER V2`）；索引待同步队列 0。测试数据随后已从 e2e 库清除（`catalog.oem_products` / `public.products` 回到 2 行）。
+验证:
+  ① 本地：前端 `vue-tsc --noEmit` 0 error；`vitest` 52 files / 443 passed | 1 skipped（含新增 4 项）；`npm run build` 产物 `index.html` 顺序为 `css-vars-*.css` → `main-*.css`。
+  ② e2e 修复镜像复验：w=1920/1440 导航 5 项可见，w=1024 `更多 3` 可点，w=768/390 搜索框 `display:none`、汉堡可见、无横向滚动；全站 48 页穷举功能报错 0（仅 e2e 种子缺少 AC10062R/图片导致的数据性 404）。
+  ③ CI / E2E Tests / docker / Frontend Audit Regression 四工作流全 success（提交 `472fd29`）；`.env.prod` 递增至 `API_IMAGE_TAG=1.0.105-472fd29` / `WEB_IMAGE_TAG=1.0.117-472fd29`（回滚 `1.0.104-ac2c020` / `1.0.116-ac2c020`）；镜像 revision 校验通过；迁移 EF 完成 + SQL 应用 0 跳过 59；schema 闸门通过；`/health/ready` 与业务探针通过。
+  ④ 生产复验：首页 stylesheet 顺序 `css-vars-CQKH-Kgd.css` → `main-D6na3wy4.css`；多视口页头 `nav` 宽 1181(1920)/701(1440)/285(1024)，`更多` 可点，768/390 搜索框隐藏且汉堡可见；`/admin/users` 首行「编辑」弹窗标题「编辑用户: operator」、「重置密码」弹窗标题「重置密码: operator」，0 console error；生产全站穷举 48 页 0 问题（见上）。
+关联文件: frontend/build/appCssOrderPlugin.ts, frontend/vite.config.ts, frontend/src/views/admin/AdminUsersView.vue, frontend/tests/unit/app-css-order.test.ts, frontend/tests/unit/no-raw-t-template.test.ts
